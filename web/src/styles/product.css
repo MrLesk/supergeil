@@ -555,3 +555,59 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* The webcam part of the Add clothes sheet (AddClothesSheet.tsx): an upright camera preview and one line of
+   text below it. */
+.kit-clothescam {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  animation: sg-rise var(--dur-slow) var(--ease-out);
+}
+
+/* The preview has the 3:4 shape of the photo. 40vh makes it smaller in a low window, so the buttons below it
+   stay on screen when the window is about 650px high or more. In a lower window the sheet scrolls. */
+.kit-clothescam__stage {
+  position: relative;
+  width: min(100%, 40vh);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--chrome-raised);
+}
+
+/* The camera picture, flipped like a mirror: the garment moves the way the user moves it.
+   "cover" shows the same middle part that the photo keeps. */
+.kit-clothescam__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+/* The photo that was taken. It lies over the camera picture and is not flipped: it shows the garment as it
+   goes into the wardrobe, so a print or a text on it reads the right way. */
+.kit-clothescam__photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The countdown number in the middle of the camera picture. The shadow keeps it readable on a bright picture. */
+.kit-clothescam__count {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--white);
+  font: var(--type-display);
+  text-shadow: 0 0 16px rgba(0, 0, 0, .6);
+  pointer-events: none;
+  animation: sg-pop var(--dur-base) var(--ease-pop);
+}

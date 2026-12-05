@@ -17,6 +17,7 @@ import { loadPreferences, savePreferences, type Preferences } from '../services/
 import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Outfit } from '../types';
 import { useVoiceControl } from '../voice/useVoiceControl';
 import { AccountSheet } from './AccountSheet';
+import { AddClothesSheet } from './AddClothesSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
@@ -64,7 +65,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
-  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'critics'>(null);
+  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
 
   // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
@@ -281,11 +282,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           <WardrobeDock
             layout={layout} garments={garments} outfit={outfit} filter={filter} onFilter={setFilter}
             tagFilter={tagFilter} onOpenTagFilter={() => setSheet('filter')}
-            onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} live={liveCamera !== null} onToggleLive={toggleLive}
+            onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} onOpenAddSheet={() => setSheet('clothes')} live={liveCamera !== null} onToggleLive={toggleLive}
           />
         </div>
         {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
+        {sheet === 'clothes' ? <AddClothesSheet onAddFiles={addClothes} onClose={() => setSheet(null)} /> : null}
         {sheet === 'filter' ? (
           <TagFilterSheet garments={garments} category={filter} selected={tagFilter} onChange={setTagFilter} onClose={() => setSheet(null)} />
         ) : null}

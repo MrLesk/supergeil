@@ -38,6 +38,8 @@ interface WardrobeDockProps {
   onToggle: (garment: Garment) => void;
   onRemove: (garment: Garment) => void;
   onAddFiles: (files: File[]) => void;
+  /** Opens the sheet where the user chooses between an upload and the webcam (AddClothesSheet.tsx). */
+  onOpenAddSheet: () => void;
   /** Live movement is on. */
   live: boolean;
   onToggleLive: () => void;
@@ -48,7 +50,7 @@ interface WardrobeDockProps {
  * "Live movement" button beneath. In the side layout it is a narrow column: no filters, and Live movement is an icon.
  */
 export function WardrobeDock({
-  layout, garments, outfit, filter, onFilter, tagFilter, onOpenTagFilter, onToggle, onRemove, onAddFiles, live, onToggleLive,
+  layout, garments, outfit, filter, onFilter, tagFilter, onOpenTagFilter, onToggle, onRemove, onAddFiles, onOpenAddSheet, live, onToggleLive,
 }: WardrobeDockProps) {
   const wardrobeRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +67,17 @@ export function WardrobeDock({
   useLayoutEffect(() => {
     railRef.current?.scrollTo({ left: 0, top: 0 });
   }, [firstShownId]);
+
+  // --- Add clothes ---
+  // On a phone or a tablet, the device's own file picker already offers "take a photo". So the button opens that
+  // picker. The file picker of a computer only shows files. There the button opens the sheet, which also offers
+  // the webcam.
+  const startAddingClothes = () => {
+    // "pointer: coarse" is true when the main way to point is a finger. It is false for a mouse or a trackpad.
+    const isPhoneOrTablet = window.matchMedia('(pointer: coarse)').matches;
+    if (isPhoneOrTablet) fileInputRef.current?.click();
+    else onOpenAddSheet();
+  };
 
   // --- Hint ---
   // The full name and the description of a garment show above its tile while the mouse pointer is over it, or while
@@ -117,11 +130,11 @@ export function WardrobeDock({
         ) : null}
         footer={side ? <IconButton icon="video" label="Live movement" size="sm" variant={live ? 'solid' : 'ghost'} aria-pressed={live} onClick={onToggleLive} /> : null}
       >
-        <button type="button" className="kit-add" aria-label="Add clothes" onClick={() => fileInputRef.current?.click()}>
+        <button type="button" className="kit-add" aria-label="Add clothes" onClick={startAddingClothes}>
           <span className="kit-add__ring"><Icon name="plus" size={18} /></span>
           {side ? null : <span>Add clothes</span>}
         </button>
-        {/* Resetting the value lets the user pick the same files again. */}
+        {/* Resetting the value lets the user pick the same files again. AddClothesSheet.tsx has the same input for computers. */}
         <input
           ref={fileInputRef} type="file" accept="image/*" multiple hidden
           onChange={event => { onAddFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}
