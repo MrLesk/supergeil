@@ -10,9 +10,10 @@
 // Only signed-in users can start one: the route in app.ts goes through forSignedInUser.
 //
 // The website's side is in web/src/services/garmentLabels.ts.
-// The website also describes this step to the audience, in the explainer bubbles "clothesNaming" and
-// "clothesSimulated" (web/src/explainer/explainerBubbles.ts). Their texts name OpenAI, the four labels and the
-// sign-in rule. When one of these changes here, change the texts in the same commit.
+// The website also describes this step to the audience, in the explainer bubbles "clothesBuildingAndNaming" and
+// "clothesBuildingOnly" (web/src/explainer/explainerBubbles.ts). Their texts say that an OpenAI model names and
+// tags the garment, and that this needs a sign-in. When one of these changes here, change the texts in the same
+// commit.
 // Reference: https://developers.openai.com/api/docs/guides/images-vision
 //            https://developers.openai.com/api/docs/guides/structured-outputs
 

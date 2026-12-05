@@ -75,14 +75,15 @@ export const EXPLAINER_BUBBLES = {
   // --- by head_worker/garment_pipeline.py, which server/src/garment3dRoutes.ts starts for every upload. A photo ---
   // --- that is not a clean cutout yet goes to the GPT image API first (normalize_clothing_cutout_if_needed). ---
   // --- The naming comes after the build, and it reads that clean cutout (addClothes in studio/Studio.tsx). ---
-  clothesNaming: {
+  // For a signed-in user: each garment is built and then named.
+  clothesBuildingAndNaming: {
     title: 'Building 3D clothes',
     text: 'Hunyuan3D-2mini Turbo shapes each photo into a 3D mesh on this Mac. An OpenAI vision model then names and tags the clean cutout of the garment for voice control.',
     place: 'wardrobe',
     kind: 'step',
   },
   // For the demo studio: nobody is signed in there, so no photo is named. The 3D garment is built in the same way.
-  clothesSimulated: {
+  clothesBuildingOnly: {
     title: 'Building 3D clothes',
     text: 'A photo with a background first goes to the GPT image API, which redraws it as a clean cutout. Hunyuan3D-2mini Turbo then shapes a 3D garment from it, on this Mac. Sign in so an OpenAI vision model also names and tags it.',
     place: 'wardrobe',

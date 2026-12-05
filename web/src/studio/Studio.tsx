@@ -243,7 +243,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     // Both parts of the filter are switched off, so the new tiles show. A new tile has no tags yet, and a tag filter would hide it.
     setFilter('all');
     setTagFilter([]);
-    explainer.show(signedIn ? 'clothesNaming' : 'clothesSimulated');
+    explainer.show(signedIn ? 'clothesBuildingAndNaming' : 'clothesBuildingOnly');
     let stillProcessing = uploads.length;
     const stop = api.batchUploadClothes(uploads, {
       // From this moment the progress ring on the tile fills (components/wardrobe/BuildProgressRing.tsx).
