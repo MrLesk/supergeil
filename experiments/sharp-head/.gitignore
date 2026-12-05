@@ -1,0 +1,8 @@
+# Everything below is downloaded or generated. The README explains how to create it again.
+.venv/
+vendor/
+weights/
+# The outputs are 3D copies of real faces. Keep them on this machine.
+outputs/
+viewer/node_modules/
+__pycache__/

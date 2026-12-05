@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Head contact sheet</title>
+  <style>
+    html, body { margin: 0; background: #1b1b1d; color: #eee; font: 13px system-ui, sans-serif; }
+    #sheet { display: block; }
+    #info { padding: 4px 8px; }
+  </style>
+  <!-- three.js and Spark are installed with "npm install" in this folder. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/",
+        "@sparkjsdev/spark": "./node_modules/@sparkjsdev/spark/dist/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="sheet"></canvas>
+  <div id="info">Loading…</div>
+  <script type="module" src="./contact_sheet.js"></script>
+</body>
+</html>

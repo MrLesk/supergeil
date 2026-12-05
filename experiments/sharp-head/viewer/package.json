@@ -1,0 +1,9 @@
+{
+  "name": "sharp-head-viewer",
+  "private": true,
+  "description": "Web page that shows a Gaussian splat head and lets you rotate it.",
+  "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
+    "three": "0.187.0"
+  }
+}

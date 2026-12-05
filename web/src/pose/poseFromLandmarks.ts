@@ -40,10 +40,9 @@ const MAX_HEAD_TURN = 1.2;
 const MAX_HEAD_NOD = 0.7;
 const MAX_HEAD_TILT = 0.6;
 
-// The tip of the nose is lower than the ears. When a person looks straight ahead, the line from the middle
-// between the ears to the nose points down by this angle (about 20 degrees).
-// Measured with MediaPipe on photos of people who look into the camera.
-const NOSE_BELOW_EARS = 0.35;
+// Fallback calibration when FaceLandmarker cannot see the face (e.g. far from camera):
+// in PoseLandmarker world landmarks, the nose sits ~11.5 degrees below the ear midpoint when looking straight ahead.
+const NOSE_BELOW_EARS = 0.2;
 
 /** A position or a direction in the avatar's space: x to the right of the screen, y up, z toward the viewer. Metres. */
 interface Vector {
@@ -155,10 +154,35 @@ function headAngles(nose: Landmark, leftEar: Landmark, rightEar: Landmark, lean:
 }
 
 /**
+ * Exact 3D head angles from MediaPipe FaceLandmarker's 4x4 column-major facial transformation matrix.
+ * Mirrors across the YZ plane (x -> -x) so the avatar turns and tilts like a mirror reflection.
+ */
+function headAnglesFromFaceMatrix(faceMatrix: readonly number[], lean: number, twist: number): HeadAngles {
+  const m = new Matrix4().fromArray(faceMatrix);
+  const e = m.elements;
+  // Reflect rotation R across x = 0: S * R * S with S = diag(-1, 1, 1) flips entries (1,0), (2,0), (0,1), and (0,2).
+  e[1] = -e[1];
+  e[2] = -e[2];
+  e[4] = -e[4];
+  e[8] = -e[8];
+  const rot = new Matrix4().extractRotation(m);
+  const angles = new Euler().setFromRotationMatrix(rot, 'YXZ');
+
+  return {
+    headTilt: limitAngle(angles.z - lean, MAX_HEAD_TILT),
+    headTurn: limitAngle(angles.y - twist, MAX_HEAD_TURN),
+    // In three.js a positive angle around x moves the face down. In `LivePose` a positive nod moves it up.
+    headNod: limitAngle(-angles.x, MAX_HEAD_NOD),
+  };
+}
+
+/**
  * The avatar pose for the body points of one person, or null when the camera does not see both shoulders.
  * Pass MediaPipe's "world" landmarks: they are in metres, so the result does not depend on the shape of the picture.
+ * When `faceMatrix` (FaceLandmarker's 4x4 column-major head transform) is provided, it drives accurate 3D head
+ * nod, turn, and tilt instead of the coarse nose-and-ears estimate from body landmarks.
  */
-export function poseFromLandmarks(landmarks: Landmark[]): LivePose | null {
+export function poseFromLandmarks(landmarks: Landmark[], faceMatrix?: readonly number[]): LivePose | null {
   /** The body point with this name. "Left" and "right" are the user's own sides. */
   const user = (name: keyof typeof POINT) => landmarks[POINT[name]];
   if (!isVisible(user('leftShoulder')) || !isVisible(user('rightShoulder'))) return null;
@@ -176,10 +200,14 @@ export function poseFromLandmarks(landmarks: Landmark[]): LivePose | null {
   // Seen from above: how far the shoulder line has turned away from "straight across the screen".
   const twist = limitAngle(Math.atan2(-shoulderLine.z, shoulderLine.x), MAX_TWIST);
 
+  const head = faceMatrix && faceMatrix.length === 16
+    ? headAnglesFromFaceMatrix(faceMatrix, lean, twist)
+    : headAngles(user('nose'), user('leftEar'), user('rightEar'), lean, twist);
+
   return {
     lean,
     twist,
-    ...headAngles(user('nose'), user('leftEar'), user('rightEar'), lean, twist),
+    ...head,
     // The mirror swaps the sides: the user's right arm and leg are the avatar's left arm and leg.
     leftArm: limbPose(user('rightShoulder'), user('rightElbow'), user('rightWrist')),
     rightArm: limbPose(user('leftShoulder'), user('leftElbow'), user('leftWrist')),

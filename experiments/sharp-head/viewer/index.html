@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Head splat viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, sans-serif; }
+    canvas { display: block; }
+    #info {
+      position: fixed; left: 12px; top: 10px; padding: 4px 8px; border-radius: 4px;
+      color: #eee; background: rgba(0, 0, 0, 0.45); pointer-events: none;
+    }
+  </style>
+  <!-- three.js and Spark are installed with "npm install" in this folder. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/",
+        "@sparkjsdev/spark": "./node_modules/@sparkjsdev/spark/dist/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="info">Loading…</div>
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

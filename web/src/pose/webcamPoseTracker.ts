@@ -6,7 +6,10 @@
 import { forEachCameraPicture } from '../cameraPictures';
 import type { LivePose } from '../types';
 import { poseFromLandmarks } from './poseFromLandmarks';
-import { loadPoseLandmarker } from './poseLandmarker';
+import { loadHeadFaceLandmarker, loadPoseLandmarker } from './poseLandmarker';
+
+// MediaPipe VIDEO mode requires strictly increasing millisecond timestamps across restarts in the same session.
+let lastFrameTimestamp = 0;
 
 /**
  * Starts to track the person in a camera stream. Returns the function that stops the tracking.
@@ -28,18 +31,38 @@ export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose |
   video.srcObject = stream;
 
   const start = async () => {
-    const landmarker = await loadPoseLandmarker();
+    const [landmarker, faceLandmarker] = await Promise.all([
+      loadPoseLandmarker(),
+      loadHeadFaceLandmarker().catch(error => {
+        console.warn('Face head tracking unavailable, falling back to body pose landmarks', error);
+        return null;
+      }),
+    ]);
     // The user may have stopped Live movement while the model was loading.
     if (stopped) return;
     await video.play();
     if (stopped) return;
 
     stopPictures = forEachCameraPicture(video, () => {
+      const now = Math.max(lastFrameTimestamp + 1, Math.round(performance.now()));
+      lastFrameTimestamp = now;
       // This call blocks the page for a few milliseconds while the model runs.
-      const result = landmarker.detectForVideo(video, performance.now());
+      const result = landmarker.detectForVideo(video, now);
       // The model looks for one person. Without a person the list is empty.
       const person = result.worldLandmarks[0];
-      onPose(person ? poseFromLandmarks(person) : null);
+      if (!person) {
+        onPose(null);
+        return;
+      }
+      let faceMatrix: number[] | undefined;
+      if (faceLandmarker) {
+        try {
+          faceMatrix = faceLandmarker.detectForVideo(video, now).facialTransformationMatrixes[0]?.data;
+        } catch {
+          faceMatrix = undefined;
+        }
+      }
+      onPose(poseFromLandmarks(person, faceMatrix));
     });
   };
 
