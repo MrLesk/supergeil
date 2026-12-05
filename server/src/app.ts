@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
+import { CATEGORIES } from '../../shared/garmentVocabulary.ts';
 import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
 import { parseSpeechRequest, speakCritiqueAtElevenLabs, type SpeakCritique } from './criticSpeech.ts';
@@ -133,11 +134,13 @@ export function createApp({
       response.status(400).json({ error: 'Send a JPEG image of the mirror outfit.' });
       return;
     }
+    const selected = (request.get('X-Outfit-Layers') ?? '').split(',');
+    const layers = CATEGORIES.filter(category => selected.includes(category));
     const controller = new AbortController();
     const abortReview = () => controller.abort();
     response.once('close', abortReview);
     try {
-      const result = await reviewOutfit(request.body, controller.signal);
+      const result = await reviewOutfit(request.body, controller.signal, layers);
       if (controller.signal.aborted) return;
       if ('error' in result) response.status(result.status).json({ error: result.error });
       else response.json(result);

@@ -24,6 +24,9 @@ the wardrobe. The mirror sends a JPEG of the rendered avatar to the local server
 six imagined critiques, one per personality. The pop-up shows the frame used for the review. The feature uses the
 server's `OPENAI_KEY`.
 
+Each critic explains a verdict using visible details. A strong outfit can get praise alone. A weak outfit gets a
+roast of the styling and one concrete fix.
+
 Select **Listen** on a comment to hear it with that critic’s assigned ElevenLabs voice. It uses the server’s
 `ELEVENLABS_KEY`. On a smaller screen, select a critic first to see their comment and Listen button.
 

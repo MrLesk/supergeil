@@ -9,14 +9,16 @@ const users = openUsersDb(':memory:');
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
 const generated = { cruella: 'A', anna: 'B', karl: 'C', coco: 'D', law: 'E', iris: 'F' };
 const images: Buffer[] = [];
+const selectedLayers: unknown[] = [];
 const spoken: unknown[] = [];
 const clip = Buffer.from('test audio');
 let result: Awaited<ReturnType<ReviewOutfit>> = { critiques: generated };
 const server = createApp({
   users,
   verifyToken: async token => token === 'test-token' ? { userId: 'test-user', email: null } : null,
-  reviewOutfit: async image => {
+  reviewOutfit: async (image, _signal, layers) => {
     images.push(image);
+    selectedLayers.push(layers);
     return result;
   },
   speakCritique: async speech => {
@@ -39,10 +41,10 @@ after(() => {
   users.close();
 });
 
-function review(image: Buffer, auth = true) {
+function review(image: Buffer, auth = true, layers = '') {
   return fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'image/jpeg', ...(auth ? { Authorization: 'Bearer test-token' } : {}) },
+    headers: { 'Content-Type': 'image/jpeg', 'X-Outfit-Layers': layers, ...(auth ? { Authorization: 'Bearer test-token' } : {}) },
     body: new Uint8Array(image),
   });
 }
@@ -55,10 +57,11 @@ test('requires a valid ID token and a bounded JPEG before requesting model feedb
 });
 
 test('passes the complete image through and returns the generated notes or the provider error', async () => {
-  const response = await review(jpeg);
+  const response = await review(jpeg, true, 'tops,something-else,bottoms,tops');
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { critiques: generated });
   assert.deepEqual(images, [jpeg]);
+  assert.deepEqual(selectedLayers, [['tops', 'bottoms']]);
 
   result = { status: 502, error: 'The critics could not review this image. Try again.' };
   const failure = await review(jpeg);

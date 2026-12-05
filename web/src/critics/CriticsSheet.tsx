@@ -58,7 +58,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
           throw new Error('Your sign-in has ended. Sign in again to get feedback.');
         });
         if (signal.aborted) return;
-        const critiques = await fetchCritiques(image, idToken, signal);
+        const critiques = await fetchCritiques(image, outfit.map(garment => garment.category), idToken, signal);
         if (!signal.aborted) setReview({ status: 'ready', preview, critiques });
       } catch (error) {
         if (!signal.aborted) {
@@ -72,7 +72,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
       controller.abort();
       if (preview) URL.revokeObjectURL(preview);
     };
-  }, [attempt, captureOutfit, getIdToken, hasOutfit, signedIn]);
+  }, [attempt, captureOutfit, getIdToken, hasOutfit, outfit, signedIn]);
 
   const retry = () => {
     setReview({ status: 'loading' });

@@ -1,3 +1,5 @@
+import type { Category } from '../types';
+
 // The order matches the portrait sheet, left to right and top to bottom.
 export const CRITICS = [
   { id: 'cruella', name: 'Cruella de Vil', lens: 'Drama and contrast' },
@@ -11,10 +13,10 @@ export const CRITICS = [
 export type CriticId = (typeof CRITICS)[number]['id'];
 export type CritiqueNotes = Record<CriticId, string>;
 
-export async function fetchCritiques(image: Blob, idToken: string, signal: AbortSignal): Promise<CritiqueNotes> {
+export async function fetchCritiques(image: Blob, layers: readonly Category[], idToken: string, signal: AbortSignal): Promise<CritiqueNotes> {
   const response = await fetch('/api/critics/review', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'image/jpeg' },
+    headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'image/jpeg', 'X-Outfit-Layers': layers.join(',') },
     body: image,
     signal,
   });
