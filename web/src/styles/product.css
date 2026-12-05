@@ -1068,7 +1068,10 @@
   border-radius: var(--radius-md);
 }
 
+/* The address is one long word. On a narrow phone it may break anywhere, so it never sticks out of the popup. */
 .kit-qr__address {
   margin: 0;
   font: var(--type-subtitle);
+  text-align: center;
+  overflow-wrap: anywhere;
 }

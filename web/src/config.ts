@@ -9,8 +9,9 @@ export const AUTH0_DOMAIN = __AUTH0_DOMAIN__;
 export const AUTH0_CLIENT_ID = __AUTH0_CLIENT_ID__;
 
 /**
- * The public address of the website. The QR code popup (studio/QrCodeSheet.tsx) draws its code from this text,
- * so a new address only needs a change here. The popup always shows this address, also when the page itself is
- * open on localhost.
+ * The project's public repository on GitHub. The QR code popup (studio/QrCodeSheet.tsx) draws its code from this
+ * text, so a new address only needs a change here.
+ * Do not put the address of a Cloudflare Tunnel here (docs/cloudflare-tunnel.md): a tunnel leads to one developer's
+ * own computer, and the popup shows its address to everybody who sees the screen.
  */
-export const PUBLIC_SITE_URL = 'https://supergeil.mrlesk.com';
+export const GITHUB_REPO_URL = 'https://github.com/MrLesk/supergeil';
