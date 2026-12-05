@@ -28,8 +28,8 @@ The first milestone is a working try-on with a saved avatar. Once it works, meas
 
 ### 3D head pipeline
 
-1. Start with three photos of the user's face, one from the front and one from each side.
-2. Use an image model to normalize the photos so all three have a consistent format.
+1. Start with a front photo of the user. Add left and right three-quarter photos when available.
+2. Use the reference photos to create one transparent sheet showing the head turned 45 degrees to the viewer's left, facing forward, and turned 45 degrees to the viewer's right. [Final face normalization prompt](prompts/face-normalization.txt)
 3. Generate the photorealistic 3D head once on Alex's MacBook Pro with an M5 chip and 32 GB of RAM. Save it with the user's avatar and reuse it for every outfit.
 
 ### Body pipeline

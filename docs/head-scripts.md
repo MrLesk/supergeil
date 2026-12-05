@@ -19,6 +19,10 @@ The script accepts JPEG, PNG, and HEIC. It finds `FLAME2023Open.zip` or `flame20
 
 For multiple photos, run `normalize` on each and repeat `--texture` in the same order as the input photos. Use `build --normalize` to run the lighting step and export the head in a single command. The original photos determine facial landmarks and camera poses. Normalized images supply the texture. FLUX provides a lighting reference, and the script applies its broad changes in brightness to the original pixels.
 
+## Face reference sheet
+
+The final face normalization prompt takes one or more reference photos together and requests a single transparent sheet with left, front, and right views. Use the sheet as a visual reference. The `--texture` input above expects one image aligned to its source portrait. [Final face normalization prompt](../prompts/face-normalization.txt)
+
 ## Local model files
 
 - `models/face_landmarker.task` and `models/mediapipe_landmark_embedding.npz` are needed for head fitting.
