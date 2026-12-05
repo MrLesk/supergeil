@@ -39,23 +39,42 @@ export interface Garment {
 export type Outfit = Record<Category, string | null>;
 
 /**
- * One frame of body tracking while Live movement is on. All values are angles in radians. Zero is the rest pose.
- * src/pose/ measures them from the webcam, and the avatar applies them.
+ * A direction in the avatar's space, as a vector of length 1. x: to the right of the screen. y: up. z: toward the viewer.
+ * This is for the avatar as it faces the viewer. When the user turns the avatar on the screen, the directions turn with it.
+ */
+export interface Direction {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Where the two parts of one arm or leg point. Straight down is { x: 0, y: -1, z: 0 }. */
+export interface LimbPose {
+  /** The upper arm, or the thigh. */
+  upper: Direction;
+  /** The forearm, or the shin. */
+  lower: Direction;
+}
+
+/**
+ * One frame of body tracking while Live movement is on. src/pose/ measures it from the webcam, and the avatar applies it.
  *
  * The avatar is the user's mirror image and faces the viewer. So the avatar's left arm is on the right side of
  * the screen, and it follows the user's right arm.
  */
 export interface LivePose {
-  /** The upper body tilts sideways. Positive: toward the left side of the screen. */
+  /** The upper body tilts sideways. An angle in radians. Positive: toward the left side of the screen. */
   lean: number;
-  /** The upper body turns. Positive: toward the right side of the screen. */
+  /** The upper body turns. An angle in radians. Positive: toward the right side of the screen. */
   twist: number;
-  /** The avatar's left arm (right side of the screen) rises to the side. 0: it hangs down. PI: it points straight up. */
-  armL: number;
-  /** The avatar's right arm (left side of the screen) rises to the side. 0: it hangs down. PI: it points straight up. */
-  armR: number;
-  /** The head tilts sideways, on top of the lean. Positive: toward the left side of the screen. */
+  /** The head tilts sideways, on top of the lean. An angle in radians. Positive: toward the left side of the screen. */
   head: number;
+  // The arms and legs. "Left" and "right" are the avatar's own sides.
+  // null: the camera does not see this limb, so the avatar moves it to its rest position.
+  leftArm: LimbPose | null;
+  rightArm: LimbPose | null;
+  leftLeg: LimbPose | null;
+  rightLeg: LimbPose | null;
 }
 
 /** A picked or captured photo: the file to upload and a local URL to preview it. */

@@ -4,6 +4,9 @@
 // How the shapes are made: a "lathe" spins a 2D outline around the vertical axis, like clay on a potter's wheel.
 // Each outline below is a list of [radius, height] points in metres. Clothes are slightly wider shells spun from
 // the same outlines, in the fabric colour.
+//
+// Arms and legs can bend. Each one is cut at its middle joint (elbow or knee) into an upper and a lower part, and
+// a ball sits at the joint. See `Limb` below. The math that turns the joints is in limbPose.ts.
 
 import {
   BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LatheGeometry,
@@ -11,6 +14,10 @@ import {
   Vector2, WebGLRenderer,
 } from 'three';
 import type { Category, Garment, LivePose } from '../types';
+import {
+  easePose, footReach, keepArmOutsideTorso, keepFootLevel, pointLimb, seenFrom, toRigPose,
+  type LimbJoints, type LimbName, type TorsoTube,
+} from './limbPose';
 
 type Outline = [radius: number, height: number][];
 
@@ -25,13 +32,52 @@ const OUTLINES: Record<'torso' | 'coat' | 'skirt' | 'arm' | 'leg', Outline> = {
 const BODY_HEIGHT_METRES = 1.8;
 const HIP_HEIGHT = 0.92;
 const LEG_OFFSET = 0.088;
+
+// Where the joints of the arms and legs are, in metres. The elbow and the knee sit at the narrow point of their outline.
+// The leg outline is measured from the floor. The arm outline is measured from the shoulder, so its heights are negative.
+const KNEE_HEIGHT = 0.47;
+const ANKLE_HEIGHT = 0.05;
+const THIGH_LENGTH = HIP_HEIGHT - KNEE_HEIGHT;
+const SHIN_LENGTH = KNEE_HEIGHT - ANKLE_HEIGHT;
+const SHOULDER_HEIGHT = 1.385;
+/** How far each shoulder is from the middle line of the body. */
+const SHOULDER_OFFSET = 0.205;
+const ELBOW_HEIGHT = -0.29;
+/** The middle of the hand. */
+const HAND_HEIGHT = -0.64;
+const UPPER_ARM_LENGTH = -ELBOW_HEIGHT;
+const FOREARM_LENGTH = ELBOW_HEIGHT - HAND_HEIGHT;
+
+// The arms stay out of an oval tube that stands for the torso: see keepArmOutsideTorso in limbPose.ts.
+// These are half of the width and half of the depth of the torso at its widest point.
+const TORSO_HALF_WIDTH = 0.185;
+const TORSO_HALF_DEPTH = 0.111;
+// The tube is larger than the torso by this much, to leave room for the thickness of the arm and its sleeve.
+// With this value, an arm that hangs down just clears the hips.
+const ARM_CLEARANCE = 0.05;
+const TORSO_TUBE: TorsoTube = { halfWidth: TORSO_HALF_WIDTH + ARM_CLEARANCE, halfDepth: TORSO_HALF_DEPTH + ARM_CLEARANCE };
 const SKIN_COLOR = '#B9ADA0';
 const FALLBACK_FABRIC_COLOR = '#9C958B';
 const FADE_MS = 520;
-const REST_POSE: LivePose = { lean: 0, twist: 0, armL: 0, armR: 0, head: 0 };
-// The arms never hang closer to the body than this angle (radians). Closer, they would cut into the hips and the clothes.
-const ARM_REST_ANGLE = 0.1;
-const POSE_KEYS = Object.keys(REST_POSE) as (keyof LivePose)[];
+
+/** An arm or a leg. It is cut at its middle joint (elbow or knee) into two parts, and each part has its own group. */
+interface Limb extends LimbJoints {
+  name: LimbName;
+  /** Turns at the top joint: the shoulder or the hip. Holds the upper arm or the thigh. */
+  upper: Group;
+  /** Hangs on `upper` and turns at the middle joint. Holds the forearm and the hand, or the shin. */
+  lower: Group;
+  outline: Outline;
+  /** Height of the top joint in the outline. */
+  topHeight: number;
+  /** Height of the middle joint in the outline. */
+  jointHeight: number;
+}
+
+interface Leg extends Limb {
+  /** Hangs on `lower` at the ankle. It stays level with the floor while the shin turns. */
+  foot: Group;
+}
 
 // The light values were tuned in the design prototype on an older three.js. Newer versions use physical light
 // units, which are darker by a factor of pi. This factor keeps the prototype's look.
@@ -68,12 +114,25 @@ export interface MannequinRig {
   dispose(): void;
 }
 
+/** The smooth curve through the points of an outline, as a list of many points. */
+function smoothOutline(outline: Outline): Vector2[] {
+  return new SplineCurve(outline.map(([radius, height]) => new Vector2(radius, height))).getPoints(64);
+}
+
+/** How wide an outline is at one height. */
+function radiusAt(outline: Outline, height: number): number {
+  const nearest = smoothOutline(outline).reduce((best, point) => (Math.abs(point.y - height) < Math.abs(best.y - height) ? point : best));
+  return nearest.x;
+}
+
+// A point that lies exactly on a cut must stay in the shape, in spite of rounding errors. This margin (metres) makes sure.
+const CUT_MARGIN = 1e-6;
+
 /** Spin an outline into a 3D shape. `from` and `to` cut it by height. `grow` makes it wider, for clothes. */
 function lathe(outline: Outline, options: { from?: number; to?: number; grow?: number } = {}): LatheGeometry {
   const { from = -Infinity, to = Infinity, grow = 0 } = options;
-  const smooth = new SplineCurve(outline.map(([radius, height]) => new Vector2(radius, height))).getPoints(64);
-  const points = smooth
-    .filter(point => point.y >= from && point.y <= to)
+  const points = smoothOutline(outline)
+    .filter(point => point.y >= from - CUT_MARGIN && point.y <= to + CUT_MARGIN)
     .map(point => new Vector2(Math.max(0.003, point.x + grow), point.y));
   return new LatheGeometry(points, 44);
 }
@@ -122,14 +181,16 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   };
 
   // --- Body ---
-  // `root` turns the whole figure. `upperBody` bends at the hips. `torso` moves back down by the hip height,
-  // so everything inside it can use heights measured from the floor.
+  // `root` turns the whole figure. `body` comes down when the knees bend. `upperBody` bends at the hips.
+  // `torso` moves back down by the hip height, so everything inside it can use heights measured from the floor.
   const skin = new MeshStandardMaterial({ color: new Color(SKIN_COLOR), roughness: 0.72, metalness: 0, side: DoubleSide });
   const root = new Group();
   scene.add(root);
+  const body = new Group();
+  root.add(body);
   const upperBody = new Group();
   upperBody.position.y = HIP_HEIGHT;
-  root.add(upperBody);
+  body.add(upperBody);
   const torso = new Group();
   torso.position.y = -HIP_HEIGHT;
   upperBody.add(torso);
@@ -142,23 +203,59 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   torso.add(head);
   addMesh(new SphereGeometry(0.105, 40, 28), skin, head, mesh => { mesh.position.y = 0.1; mesh.scale.set(0.9, 1.16, 1); });
 
-  const createArm = (side: 1 | -1) => {
-    const arm = new Group();
-    arm.position.set(side * 0.205, 1.385, 0);
-    torso.add(arm);
-    addMesh(lathe(OUTLINES.arm), skin, arm);
+  /**
+   * Add one layer to a limb: its skin, a sleeve or a trouser leg. The layer covers the limb from the height `from`
+   * (in the limb's outline) up to its top end. `grow` makes the layer wider, for clothes. Returns the new meshes.
+   */
+  function coverLimb(limb: Limb, material: MeshStandardMaterial, from = -Infinity, grow = 0): Mesh[] {
+    const { outline, topHeight, jointHeight } = limb;
+    // The outline is cut at the middle joint, and each piece goes into the group that turns it.
+    // Inside a group, its joint is at height zero. So each piece moves down by the outline height of that joint.
+    const meshes = [addMesh(lathe(outline, { from: Math.max(from, jointHeight), grow }), material, limb.upper, mesh => { mesh.position.y = -topHeight; })];
+    if (from < jointHeight) {
+      meshes.push(
+        addMesh(lathe(outline, { from, to: jointHeight, grow }), material, limb.lower, mesh => { mesh.position.y = -jointHeight; }),
+        // A ball at the joint closes the gap that opens between the two pieces when the joint bends.
+        addMesh(new SphereGeometry(radiusAt(outline, jointHeight) + grow, 24, 16), material, limb.lower),
+      );
+    }
+    return meshes;
+  }
+
+  /**
+   * Build an arm or a leg with its skin. It hangs on `mount`, which must never be stretched (see LimbJoints in limbPose.ts).
+   * `side` is +1 for the figure's left side and -1 for its right side. `sideOffset` and `y` say where the top joint sits in `mount`.
+   */
+  const createLimb = (
+    name: LimbName, side: 1 | -1, mount: Object3D, outline: Outline, topHeight: number, jointHeight: number, sideOffset: number, y: number,
+  ): Limb => {
+    const upper = new Group();
+    upper.position.set(side * sideOffset, y, 0);
+    mount.add(upper);
+    const lower = new Group();
+    lower.position.y = jointHeight - topHeight;
+    upper.add(lower);
+    const limb: Limb = { name, upper, lower, outline, topHeight, jointHeight };
+    coverLimb(limb, skin);
+    return limb;
+  };
+  const createArm = (name: LimbName, side: 1 | -1): Limb => {
+    // The arms hang on `upperBody`, so they lean and turn with it. Heights in `upperBody` are measured from the hips.
+    const arm = createLimb(name, side, upperBody, OUTLINES.arm, 0, ELBOW_HEIGHT, SHOULDER_OFFSET, SHOULDER_HEIGHT - HIP_HEIGHT);
     // Hand
-    addMesh(new SphereGeometry(0.04, 20, 16), skin, arm, mesh => { mesh.position.y = -0.64; mesh.scale.set(0.55, 1.5, 0.9); });
+    addMesh(new SphereGeometry(0.04, 20, 16), skin, arm.lower, mesh => { mesh.position.y = HAND_HEIGHT - ELBOW_HEIGHT; mesh.scale.set(0.55, 1.5, 0.9); });
     return arm;
   };
-  const leftArm = createArm(1);
-  const rightArm = createArm(-1);
-
-  for (const side of [-1, 1]) {
-    addMesh(lathe(OUTLINES.leg), skin, root, mesh => { mesh.position.x = side * LEG_OFFSET; });
-    // Foot
-    addMesh(new SphereGeometry(0.05, 20, 16), skin, root, mesh => { mesh.position.set(side * LEG_OFFSET, 0.03, 0.055); mesh.scale.set(0.85, 0.55, 2.1); });
-  }
+  const createLeg = (name: LimbName, side: 1 | -1): Leg => {
+    const leg = createLimb(name, side, body, OUTLINES.leg, HIP_HEIGHT, KNEE_HEIGHT, LEG_OFFSET, HIP_HEIGHT);
+    const foot = new Group();
+    foot.position.y = ANKLE_HEIGHT - KNEE_HEIGHT;
+    leg.lower.add(foot);
+    addMesh(new SphereGeometry(0.05, 20, 16), skin, foot, mesh => { mesh.position.set(0, 0.03 - ANKLE_HEIGHT, 0.055); mesh.scale.set(0.85, 0.55, 2.1); });
+    return { ...leg, foot };
+  };
+  const arms = [createArm('leftArm', 1), createArm('rightArm', -1)];
+  const legs = [createLeg('leftLeg', 1), createLeg('rightLeg', -1)];
 
   addMesh(
     new PlaneGeometry(1.5, 0.95),
@@ -180,19 +277,20 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
       // Waistband, then a skirt or two trouser legs.
       put(lathe(OUTLINES.torso, { from: 0.84, to: 1.02, grow: 0.011 }), torso, mesh => { mesh.scale.z = 0.6; });
       if (garment.cut === 'skirt') {
-        put(lathe(OUTLINES.skirt), root, mesh => { mesh.scale.z = 0.74; });
+        // The skirt does not move with the legs: a raised leg comes through it.
+        put(lathe(OUTLINES.skirt), body, mesh => { mesh.scale.z = 0.74; });
       } else {
         const legFrom = garment.cut === 'short' ? 0.52 : 0.09;
-        for (const side of [-1, 1]) put(lathe(OUTLINES.leg, { from: legFrom, grow: 0.014 }), root, mesh => { mesh.position.x = side * LEG_OFFSET; });
+        for (const leg of legs) meshes.push(...coverLimb(leg, material, legFrom, 0.014));
       }
     } else if (garment.category === 'outerwear') {
       put(lathe(OUTLINES.coat, { from: garment.length === 'short' ? 0.86 : 0.6 }), torso, mesh => { mesh.scale.z = 0.66; });
-      for (const arm of [leftArm, rightArm]) put(lathe(OUTLINES.arm, { from: -0.57, grow: 0.026 }), arm);
+      for (const arm of arms) meshes.push(...coverLimb(arm, material, -0.57, 0.026));
     } else {
       put(lathe(OUTLINES.torso, { from: 0.93, to: 1.47, grow: 0.016 }), torso, mesh => { mesh.scale.z = 0.6; });
       if (garment.sleeve !== 'none') {
         const sleeveFrom = garment.sleeve === 'short' ? -0.2 : -0.56;
-        for (const arm of [leftArm, rightArm]) put(lathe(OUTLINES.arm, { from: sleeveFrom, grow: 0.013 }), arm);
+        for (const arm of arms) meshes.push(...coverLimb(arm, material, sleeveFrom, 0.013));
       }
     }
     return { id: garment.id, color: garment.color, material, meshes };
@@ -204,8 +302,9 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   let zoom = 1;
   let insetTop = 64;
   let insetBottom = 196;
-  let poseTarget: LivePose | null = null;
-  const pose: LivePose = { ...REST_POSE };
+  // `pose` is where the figure is now. It moves toward `poseTarget` a little on every screen refresh.
+  let poseTarget = toRigPose(null);
+  const pose = toRigPose(null);
   let fades: Fade[] = [];
   const worn: Partial<Record<Category, WornGarment>> = {};
   // Drawing a frame costs battery, so the loop only draws when something changed.
@@ -271,6 +370,28 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   resizeObserver.observe(host);
   frameFigure();
 
+  /** Move the joints of the figure to where `pose` is now. */
+  function applyPose() {
+    upperBody.rotation.z = pose.lean;
+    upperBody.rotation.y = pose.twist;
+    head.rotation.z = pose.head;
+
+    // The directions of a pose are for the figure before the user turns it on the screen. That is the space of `root`.
+    // Each limb needs them in the space of the group that it hangs on.
+    for (const arm of arms) {
+      const directions = seenFrom(upperBody, pose.limbs[arm.name], root);
+      keepArmOutsideTorso(directions, arm.upper.position, UPPER_ARM_LENGTH, FOREARM_LENGTH, TORSO_TUBE);
+      pointLimb(arm, directions);
+    }
+    for (const leg of legs) {
+      pointLimb(leg, seenFrom(body, pose.limbs[leg.name], root));
+      keepFootLevel(leg.foot, leg);
+    }
+    // A bent or spread leg does not reach as far down. The body comes down, so that the lower foot stays on the floor.
+    body.position.y = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH) - (THIGH_LENGTH + SHIN_LENGTH);
+  }
+  applyPose();
+
   /** Runs once per screen refresh: ease rotation, pose and fades toward their targets, then draw if needed. */
   function tick(now: number) {
     let changed = needsRender;
@@ -280,16 +401,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     if (Math.abs(rotationLeft) > 0.0004) { rotation += rotationLeft * 0.22; changed = true; }
     root.rotation.y = rotation;
 
-    const target = poseTarget ?? REST_POSE;
-    for (const key of POSE_KEYS) {
-      const left = target[key] - pose[key];
-      if (Math.abs(left) > 0.0004) { pose[key] += left * 0.16; changed = true; }
-    }
-    upperBody.rotation.z = pose.lean;
-    upperBody.rotation.y = pose.twist;
-    head.rotation.z = pose.head;
-    leftArm.rotation.z = Math.max(ARM_REST_ANGLE, pose.armL);
-    rightArm.rotation.z = -Math.max(ARM_REST_ANGLE, pose.armR);
+    if (easePose(pose, poseTarget)) { applyPose(); changed = true; }
 
     if (fades.length) {
       changed = true;
@@ -318,7 +430,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
       zoomTimer = window.setTimeout(frameFigure, 180);
     },
     setInsets(top, bottom) { insetTop = top; insetBottom = bottom; frameFigure(); },
-    setPose(nextPose) { poseTarget = nextPose; },
+    setPose(nextPose) { poseTarget = toRigPose(nextPose); },
     setGarments,
     dispose() {
       cancelAnimationFrame(frameRequest);
