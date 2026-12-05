@@ -14,6 +14,18 @@
       "title": "Courtyard Funk",
       "src": "/soundtracks/street/courtyard-funk.mp3",
       "durationSeconds": 36.923
+    },
+    {
+      "title": "Window Seat",
+      "src": "/soundtracks/street/window-seat.mp3",
+      "durationSeconds": 34.286,
+      "variationOf": "/soundtracks/street/tramline-shuffle.mp3"
+    },
+    {
+      "title": "Night Transfer",
+      "src": "/soundtracks/street/night-transfer.mp3",
+      "durationSeconds": 34.286,
+      "variationOf": "/soundtracks/street/tramline-shuffle.mp3"
     }
   ],
   "gala": [
@@ -31,6 +43,18 @@
       "title": "Velvet Waltz",
       "src": "/soundtracks/gala/velvet-waltz.mp3",
       "durationSeconds": 32.0
+    },
+    {
+      "title": "Candlelight Trio",
+      "src": "/soundtracks/gala/candlelight-trio.mp3",
+      "durationSeconds": 45.714,
+      "variationOf": "/soundtracks/gala/satin-afterglow.mp3"
+    },
+    {
+      "title": "Silk and Strings",
+      "src": "/soundtracks/gala/silk-and-strings.mp3",
+      "durationSeconds": 45.714,
+      "variationOf": "/soundtracks/gala/satin-afterglow.mp3"
     }
   ],
   "club": [
@@ -48,6 +72,18 @@
       "title": "Steel Grid",
       "src": "/soundtracks/club/steel-grid.mp3",
       "durationSeconds": 29.091
+    },
+    {
+      "title": "Low Ceiling",
+      "src": "/soundtracks/club/low-ceiling.mp3",
+      "durationSeconds": 30.0,
+      "variationOf": "/soundtracks/club/concrete-pulse.mp3"
+    },
+    {
+      "title": "Relay Room",
+      "src": "/soundtracks/club/relay-room.mp3",
+      "durationSeconds": 30.0,
+      "variationOf": "/soundtracks/club/concrete-pulse.mp3"
     }
   ]
 }
