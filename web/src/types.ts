@@ -15,6 +15,11 @@ export interface Garment {
   id: string;
   /** Shown as tooltip and read by screen readers. Never drawn on the tile. */
   name: string;
+  /**
+   * The garment in plain words: colour and type, for example "blue jeans". Voice control finds the garment the user
+   * asks for by this text (src/voice/outfitQuestions.ts). Without it, voice control only has the name.
+   */
+  description?: string;
   category: Category;
   /** 'processing' while an uploaded photo is still in the queue. */
   status: 'ready' | 'processing';

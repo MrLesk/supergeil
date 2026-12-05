@@ -1,7 +1,8 @@
 # Supergeil server
 
 A small local service for the demo. It stores the body details of each signed-in user (gender, height and weight)
-in a SQLite database. The website in [`../web/`](../web/README.md) calls it.
+in a SQLite database, and it starts the voice control sessions at OpenAI. The website in
+[`../web/`](../web/README.md) calls it.
 
 ## Run it
 
@@ -14,8 +15,12 @@ npm start
 The server needs Node.js 24 or newer. Node runs the TypeScript files directly, so there is no build step.
 It listens on <http://127.0.0.1:8787>. Only programs on this computer can reach it.
 
-The server reads two values from the `.env` file in the repo root: `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`.
-Both are public values. The server does not read the client secrets.
+The server reads three values from the `.env` file in the repo root:
+
+- `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`. Both are public values. The server does not read the Auth0 client
+  secrets.
+- `OPENAI_KEY`, only for voice control. This one is a secret. The server reads it at the moment a voice session
+  starts and sends it only to OpenAI. Without it, everything except voice control works.
 
 On start, Node prints one warning that SQLite is an experimental feature. That is expected.
 
@@ -29,9 +34,11 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | --- | --- |
 | `GET /api/profile` | `{ "profile": { "gender": "female", "heightCm": 168, "weightKg": 61 } }`, or `{ "profile": null }` when the user has saved nothing yet. |
 | `PUT /api/profile` with the body `{ "gender": "female", "heightCm": 168, "weightKg": 61 }` | Saves the details and answers like `GET`. |
+| `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
-that the details are not valid.
+that the details or the voice request are not valid. For a voice session, status 503 means that `OPENAI_KEY` is
+missing, and status 502 means that OpenAI did not start the session.
 
 The rules for the details are in `src/bodyProfile.ts`:
 
@@ -40,6 +47,22 @@ The rules for the details are in `src/bodyProfile.ts`:
 - `weightKg` is a whole number from 30 to 300.
 
 The website has the same options and limits in `web/src/services/bodyProfile.ts`. Change both files together.
+
+## Voice sessions
+
+Voice control lets the user tell the mirror what to wear. The website explains the whole flow in
+[`../web/README.md`](../web/README.md#voice-control). The server's part is small:
+
+1. The browser sends its "SDP offer" (a text that describes its audio connection) and the wardrobe questions.
+2. The server adds the OpenAI key and the session settings, and asks OpenAI to start a session (`src/voice.ts`).
+3. OpenAI's answer goes back to the browser. From then on the browser and OpenAI exchange the audio directly.
+   No audio passes through this server.
+
+**Every started session costs money.** OpenAI bills it per minute until it is closed. This is why the route goes
+through `forSignedInUser` like every other route. Do not add a way to start a session without a sign-in.
+
+The settings of a session are constants in `src/voice.ts`: the model, the instructions for the voice, and the
+number of quiet seconds before standby.
 
 ## How the server knows who the user is
 
@@ -91,9 +114,11 @@ missing. It does not change a table that already exists. That is fine for the de
 | File | Content |
 | --- | --- |
 | `src/main.ts` | Starts the server. |
-| `src/config.ts` | The port, the path of the database file, and the Auth0 values from `.env`. |
+| `src/config.ts` | The port, the path of the database file, and the values from `.env`. |
 | `src/auth.ts` | Checks an Auth0 ID token. |
 | `src/app.ts` | The routes of the API. |
 | `src/bodyProfile.ts` | The rules for gender, height and weight. |
 | `src/usersDb.ts` | Reads and writes the SQLite database. |
+| `src/voice.ts` | Starts a voice session at OpenAI. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
+| `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |

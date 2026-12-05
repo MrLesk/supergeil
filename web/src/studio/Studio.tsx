@@ -4,6 +4,7 @@ import { MannequinAvatar } from '../avatar/MannequinAvatar';
 import { IconButton } from '../components/core/IconButton';
 import { MirrorViewport } from '../components/mirror/MirrorViewport';
 import { PipPreview } from '../components/mirror/PipPreview';
+import { StatusCaption } from '../components/mirror/StatusCaption';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
@@ -11,6 +12,7 @@ import * as api from '../services/api';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
 import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
 import type { AvatarFiles, Category, Filter, Garment, LivePose, Outfit } from '../types';
+import { useVoiceControl } from '../voice/useVoiceControl';
 import { AccountSheet } from './AccountSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
@@ -90,21 +92,37 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   );
 
   // --- Try-on ---
+  /**
+   * Changes what the avatar wears. One entry per category that changes: a garment id to put on, or null to wear
+   * nothing there. The garment tiles and voice control both go through this function.
+   */
+  const changeOutfit = (changes: Partial<Outfit>) => {
+    // Show the change at once. The backend call only drives the fitting feedback.
+    setOutfit(current => ({ ...current, ...changes }));
+    for (const garmentId of Object.values(changes)) {
+      // No fitting feedback for a category that is taken off, or for a garment the avatar wears already.
+      if (!garmentId || Object.values(outfit).includes(garmentId)) continue;
+      setFittingCount(count => count + 1);
+      api.equipGarment(garmentId, true)
+        .catch(error => console.error('Could not put the garment on', error))
+        .finally(() => setFittingCount(count => count - 1));
+    }
+  };
+
   const toggleGarment = (garment: Garment) => {
     const isOn = outfit[garment.category] === garment.id;
-    // Show the change at once. The backend call only drives the fitting feedback.
-    setOutfit(current => ({ ...current, [garment.category]: isOn ? null : garment.id }));
-    if (isOn) return;
-    setFittingCount(count => count + 1);
-    api.equipGarment(garment.id, true)
-      .catch(error => console.error('Could not put the garment on', error))
-      .finally(() => setFittingCount(count => count - 1));
+    changeOutfit({ [garment.category]: isOn ? null : garment.id });
   };
 
   const removeGarment = (garment: Garment) => {
     setGarments(list => list.filter(item => item.id !== garment.id));
     setOutfit(current => (current[garment.category] === garment.id ? { ...current, [garment.category]: null } : current));
   };
+
+  // --- Voice control ---
+  // The user says what to wear, for example "the blue hoodie and the jeans", and changeOutfit dresses the avatar.
+  // The button for it is only shown to signed-in users, because the server starts voice sessions only for them.
+  const { voiceState, voiceCaption, toggleVoice } = useVoiceControl({ garments, getIdToken, onOutfitChange: changeOutfit });
 
   // --- Clothes upload ---
   const addClothes = (files: File[]) => {
@@ -198,7 +216,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     if (result.avatarFiles) buildAvatar(result.avatarFiles);
   };
 
-  // The small controls that float just above the dock: webcam preview on the left; backdrop, music and Clear outfit on the right.
+  // The small controls that float just above the dock: webcam preview on the left; backdrop, music, voice control and Clear outfit on the right.
   const floaters = (
     <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
       {liveCamera
@@ -208,6 +226,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
         <IconButton icon={musicOn ? 'volume-2' : 'volume-x'} label="Music" variant="chrome" size="sm" aria-pressed={musicOn} onClick={toggleMusic} />
+        {signedIn ? (
+          <IconButton
+            icon={voiceState === 'off' ? 'mic-off' : 'mic'} label="Voice control" variant="chrome" size="sm"
+            aria-pressed={voiceState !== 'off'} onClick={toggleVoice}
+          />
+        ) : null}
         {wornGarments.length ? <IconButton icon="eraser" label="Clear outfit" variant="chrome" size="sm" onClick={() => setOutfit(EMPTY_OUTFIT)} /> : null}
       </div>
     </div>
@@ -223,6 +247,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         onDropFiles={addClothes}
       >
         <TopBar signedIn={signedIn} onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)} />
+        {voiceCaption ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{voiceCaption}</StatusCaption> : null}
         {side ? floaters : null}
         <div className="kit-bottom" ref={dockRef}>
           {side ? null : floaters}

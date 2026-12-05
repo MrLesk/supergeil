@@ -1,4 +1,4 @@
-import { Camera, Check, Eraser, ImagePlus, PersonStanding, Plus, ScanFace, UserRound, Video, Volume2, VolumeX, Webcam, X } from 'lucide-react';
+import { Camera, Check, Eraser, ImagePlus, Mic, MicOff, PersonStanding, Plus, ScanFace, UserRound, Video, Volume2, VolumeX, Webcam, X } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 // The icons the app uses, under their Lucide names (https://lucide.dev/icons).
@@ -8,6 +8,8 @@ const ICONS = {
   check: Check,
   eraser: Eraser,
   'image-plus': ImagePlus,
+  mic: Mic,
+  'mic-off': MicOff,
   'person-standing': PersonStanding,
   plus: Plus,
   'scan-face': ScanFace,

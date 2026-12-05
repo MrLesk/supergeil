@@ -2,10 +2,13 @@ import express, { type ErrorRequestHandler, type Request, type Response } from '
 import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
 import type { UsersDb } from './usersDb.ts';
+import { parseVoiceSessionRequest, startVoiceSessionAtOpenAi, type StartVoiceSession } from './voice.ts';
 
 interface AppParts {
   verifyToken: VerifyToken;
   users: UsersDb;
+  /** Starts a voice session at OpenAI. Leave it out to use the real one from voice.ts. The tests pass a fake. */
+  startVoiceSession?: StartVoiceSession;
 }
 
 /** The token from an "Authorization: Bearer <token>" header, or null. */
@@ -19,10 +22,11 @@ function bearerToken(request: Request): string | null {
  *
  *   GET /api/profile   -> { profile: { gender, heightCm, weightKg } }, or { profile: null } when nothing is saved yet
  *   PUT /api/profile   <- { gender, heightCm, weightKg }   -> { profile: ... }
+ *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *
  * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
  */
-export function createApp({ verifyToken, users }: AppParts) {
+export function createApp({ verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi }: AppParts) {
   const app = express();
   app.use(express.json());
 
@@ -31,7 +35,7 @@ export function createApp({ verifyToken, users }: AppParts) {
    * The route gets the user from the token. It must never take a user id from the URL or the request body:
    * that would let one user read or change the row of another.
    */
-  const forSignedInUser = (route: (user: AuthUser, request: Request, response: Response) => void) =>
+  const forSignedInUser = (route: (user: AuthUser, request: Request, response: Response) => void | Promise<void>) =>
     async (request: Request, response: Response) => {
       const token = bearerToken(request);
       const user = token ? await verifyToken(token) : null;
@@ -39,7 +43,7 @@ export function createApp({ verifyToken, users }: AppParts) {
         response.status(401).json({ error: 'Sign in again.' });
         return;
       }
-      route(user, request, response);
+      await route(user, request, response);
     };
 
   app.get('/api/profile', forSignedInUser((user, _request, response) => {
@@ -54,6 +58,21 @@ export function createApp({ verifyToken, users }: AppParts) {
     }
     users.saveProfile(user, result.profile);
     response.json({ profile: result.profile });
+  }));
+
+  // Voice control: the browser sends its connection offer and gets OpenAI's answer back. voice.ts explains the steps.
+  app.post('/api/voice/session', forSignedInUser(async (_user, request, response) => {
+    const parsed = parseVoiceSessionRequest(request.body);
+    if ('error' in parsed) {
+      response.status(400).json({ error: parsed.error });
+      return;
+    }
+    const result = await startVoiceSession(parsed.request);
+    if ('error' in result) {
+      response.status(result.status).json({ error: result.error });
+      return;
+    }
+    response.status(201).json({ sdp: result.sdp });
   }));
 
   app.use((_request, response) => {

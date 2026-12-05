@@ -183,3 +183,29 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
+
+/* What voice control did, or why it stopped (Studio.tsx). A pill in the row of the top bar, between the logo and the
+   buttons. Do not move it lower: there it covers the avatar's face.
+   The design system's status captions stay on one line. This one may wrap, because it holds a whole sentence. */
+.kit-voice-caption {
+  position: absolute;
+  top: calc(var(--space-5) + 2px);
+  left: calc(50% - var(--mirror-inset-right, 0px) / 2);
+  transform: translateX(-50%);
+  /* Without a width of its own, an element placed at "left: 50%" can only use the right half of the mirror. */
+  width: max-content;
+  /* 180px on each side stay free for the logo and for the buttons of the top bar. */
+  max-width: min(520px, calc(100% - var(--mirror-inset-right, 0px) - 2 * 180px));
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+  animation: sg-fade-in var(--dur-base) var(--ease-out);
+}
+
+/* A narrow screen has no room between the logo and the buttons. There the caption goes below the top bar. */
+@media (max-width: 720px) {
+  .kit-voice-caption {
+    top: calc(var(--space-5) + 48px);
+    max-width: calc(100% - 2 * var(--space-5));
+  }
+}

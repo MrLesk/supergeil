@@ -19,20 +19,35 @@ export interface Auth0Settings {
 }
 
 /**
- * Reads the two Auth0 values the server needs from the .env file. Both are public values.
- * The file is parsed here and not loaded into the process, so the secrets in it never enter this server.
+ * The values in the .env file. Empty when the file does not exist.
+ * The file is parsed here and not loaded into the process. So a value enters this server only when one of the
+ * readers below asks for it, and the other secrets in the file never do.
  */
-export function readAuth0Settings(): Auth0Settings {
-  let env: Record<string, string | undefined> = {};
+function readEnvFile(): Record<string, string | undefined> {
   try {
-    env = parseEnv(readFileSync(ENV_FILE, 'utf8'));
+    return parseEnv(readFileSync(ENV_FILE, 'utf8'));
   } catch {
-    // No .env file. The check below reports it.
+    return {};
   }
+}
+
+/** Reads the two Auth0 values the server needs from the .env file. Both are public values. */
+export function readAuth0Settings(): Auth0Settings {
+  const env = readEnvFile();
   const domain = (env.AUTH0_TENANT_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/$/, '');
   const clientId = env.AUTH0_CLIENT_ID ?? '';
   if (!domain || !clientId) {
     throw new Error('Auth0 is not configured. Add AUTH0_TENANT_DOMAIN and AUTH0_CLIENT_ID to the .env file in the repo root.');
   }
   return { domain, clientId };
+}
+
+/**
+ * Reads the OpenAI key from the .env file. Null when it is missing.
+ *
+ * SECRET: this is the only secret the server reads. It may go to OpenAI and nowhere else: never into an answer to
+ * the browser, a log line or a commit. Only voice.ts calls this, once for every voice session it starts.
+ */
+export function readOpenAiKey(): string | null {
+  return readEnvFile().OPENAI_KEY || null;
 }
