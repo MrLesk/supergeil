@@ -16,11 +16,17 @@
 .sg-mirror--building .sg-mirror__spot{animation:sg-pulse 3.2s ease-in-out infinite}
 .sg-mirror__build{position:absolute;left:0;right:var(--mirror-inset-right,0px);top:42%;display:flex;flex-direction:column;align-items:center;gap:var(--space-2);pointer-events:none;animation:sg-fade-in var(--dur-slow) var(--ease-out)}
 .sg-mirror__eta{margin-top:var(--space-2)}
+/* The build lines stand left-aligned in one centred block, so their icons form a straight column. */
+.sg-mirror__steps{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
+.sg-mirror__step-done{animation:sg-pop var(--dur-base) var(--ease-out)}
+/* A still copy of the Spinner's ring (core.css .sg-spinner), without the dark arc. */
+.sg-mirror__step-waiting{display:block;box-sizing:border-box;border-radius:50%;border:2px solid var(--tint-3)}
 .sg-mirror__fitting{position:absolute;left:calc(50% - var(--mirror-inset-right,0px) / 2);bottom:calc(var(--mirror-inset-bottom,24%) + 10px);transform:translateX(-50%);pointer-events:none;animation:sg-fade-in var(--dur-base) var(--ease-out)}
 .sg-mirror__drop{position:absolute;inset:var(--space-3);z-index:50;display:flex;align-items:center;justify-content:center;border:2px dashed var(--text-primary);border-radius:var(--radius-lg);background:color-mix(in srgb,var(--paper) 78%,transparent);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font:var(--type-subtitle);pointer-events:none;animation:sg-fade-in var(--dur-fast) var(--ease-out)}
 /* StatusCaption */
 .sg-status{display:inline-flex;align-items:center;gap:var(--space-2);font:var(--type-caption);font-weight:600;color:var(--text-secondary);white-space:nowrap}
 .sg-status--primary{color:var(--text-primary)}
+.sg-status__icon{display:inline-flex;flex:none}
 .sg-status--shimmer .sg-status__text{background:linear-gradient(100deg,var(--text-tertiary) 35%,var(--text-primary) 50%,var(--text-tertiary) 65%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:sg-shimmer var(--dur-shimmer) linear infinite}
 .sg-status--pill{padding:7px 13px;border-radius:var(--radius-pill);background:var(--chrome)}
 /* PipPreview */

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import type { Garment, LivePose, Mood } from '../../types';
 import { Eyebrow } from '../core/Eyebrow';
+import { Icon } from '../core/Icon';
+import { Spinner } from '../core/Spinner';
 import { StatusCaption } from './StatusCaption';
 
 const MIN_ZOOM = 1;
@@ -15,9 +17,20 @@ const BUILD_STATUS_LINES = [
   'Baking 4K skin & hair PBR',
 ];
 
+// Size in px of the icon before each build status line.
+const BUILD_ICON_SIZE = 14;
+
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 // True while the user drags files from the desktop, not text or page elements.
 const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
+
+// The icon before a build status line: a check when the step is done, a spinner while it runs,
+// and an empty ring while it waits. The ring has the spinner's size, so the lines never move sideways.
+function buildStepIcon(index: number, buildStep: number) {
+  if (index < buildStep) return <Icon name="check" size={BUILD_ICON_SIZE} strokeWidth={3} className="sg-mirror__step-done" />;
+  if (index === buildStep) return <Spinner size={BUILD_ICON_SIZE} />;
+  return <span className="sg-mirror__step-waiting" style={{ width: BUILD_ICON_SIZE, height: BUILD_ICON_SIZE }} />;
+}
 
 /** What the avatar viewer receives on every render. */
 export interface AvatarRenderContext {
@@ -200,9 +213,11 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
       />
       {isBuilding ? (
         <div className="sg-mirror__build">
-          {BUILD_STATUS_LINES.map((line, index) => (
-            <StatusCaption key={line} shimmer={index === buildStep} tone={index < buildStep ? 'primary' : 'secondary'}>{line}</StatusCaption>
-          ))}
+          <div className="sg-mirror__steps">
+            {BUILD_STATUS_LINES.map((line, index) => (
+              <StatusCaption key={line} icon={buildStepIcon(index, buildStep)} shimmer={index === buildStep} tone={index < buildStep ? 'primary' : 'secondary'}>{line}</StatusCaption>
+            ))}
+          </div>
           <Eyebrow className="sg-mirror__eta">{'~2 min'}</Eyebrow>
         </div>
       ) : null}
