@@ -1,10 +1,10 @@
-// Pose math for the mannequin: how the figure moves toward a pose, how an arm or a leg with a middle joint
-// (elbow or knee) follows the directions that body tracking measures, and how the arms stay out of the torso.
+// Pose math for the mannequin: the form of a pose that the rig works with, how the figure moves toward a new pose
+// step by step, and how the arms stay out of the torso.
 //
-// This file only does math on three.js vectors and rotations. It draws nothing. mannequinRig.ts builds the shapes
-// and calls these functions on every screen refresh.
+// This file only does math on three.js vectors and rotations. It draws nothing and turns no bone.
+// mannequinRig.ts calls these functions on every screen refresh and turns the bones of the mannequin itself.
 
-import { Quaternion, Vector3, type Object3D } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import type { Direction, LivePose } from '../types';
 
 const ANGLE_NAMES = ['lean', 'twist', 'headTilt', 'headTurn', 'headNod'] as const;
@@ -42,18 +42,6 @@ export interface RigPose {
   headTurn: number;
   headNod: number;
   limbs: Record<LimbName, LimbDirections>;
-}
-
-/**
- * The two turning points of an arm or a leg. In its rest position each part hangs straight down from its joint.
- * The joints only turn. Neither they nor the group that the limb hangs on may be stretched (scaled):
- * a stretched joint would bend the limb out of shape when it turns.
- */
-export interface LimbJoints {
-  /** Turns at the shoulder or the hip. */
-  upper: Object3D;
-  /** Hangs on `upper` and turns at the elbow or the knee. */
-  lower: Object3D;
 }
 
 /**
@@ -104,37 +92,6 @@ export function easePose(pose: RigPose, target: RigPose): boolean {
     }
   }
   return moved;
-}
-
-/**
- * The same directions as they look from inside `space`. A pose gives its directions in the space of `figure`,
- * but a joint turns relative to the group that its limb hangs on, and that group may itself be turned.
- * Returns new vectors: `directions` stays as it is.
- */
-export function seenFrom(space: Object3D, directions: LimbDirections, figure: Object3D): LimbDirections {
-  space.updateWorldMatrix(true, false);
-  const figureToSpace = space.matrixWorld.clone().invert().multiply(figure.matrixWorld);
-  return {
-    upper: directions.upper.clone().transformDirection(figureToSpace),
-    lower: directions.lower.clone().transformDirection(figureToSpace),
-  };
-}
-
-/**
- * Turn the two joints of a limb so that its parts point along `directions`.
- * Give the directions in the space of the group that the limb hangs on: see `seenFrom`.
- */
-export function pointLimb(limb: LimbJoints, directions: LimbDirections) {
-  limb.upper.quaternion.setFromUnitVectors(DOWN, directions.upper);
-  // The lower joint hangs on the upper joint and turns with it. So first take the upper joint's turn out of the direction.
-  const upperTurnUndone = limb.upper.quaternion.clone().invert();
-  limb.lower.quaternion.setFromUnitVectors(DOWN, directions.lower.clone().applyQuaternion(upperTurnUndone));
-}
-
-/** Turn a foot so that it stays level with the floor, however the two joints of its leg are turned. The foot must hang on `leg.lower`. */
-export function keepFootLevel(foot: Object3D, leg: LimbJoints) {
-  // Together, the two joints turn the foot by "upper, then lower". The foot turns back by exactly that much.
-  foot.quaternion.copy(leg.upper.quaternion).multiply(leg.lower.quaternion).invert();
 }
 
 /**
@@ -196,13 +153,4 @@ export function keepArmOutsideTorso(arm: LimbDirections, shoulder: Vector3, uppe
   const elbow = aimOutsideTorso(shoulder, arm.upper, upperArmLength, shoulder.y, torso);
   // The forearm starts where the elbow is after its correction.
   aimOutsideTorso(elbow, arm.lower, forearmLength, shoulder.y, torso);
-}
-
-/**
- * How far below the hip the lower one of the two feet is, in metres.
- * A straight leg reaches down by its full length. A bent or spread leg reaches less far.
- */
-export function footReach(leftLeg: LimbDirections, rightLeg: LimbDirections, thighLength: number, shinLength: number): number {
-  const reach = (leg: LimbDirections) => -(thighLength * leg.upper.y + shinLength * leg.lower.y);
-  return Math.max(0, reach(leftLeg), reach(rightLeg));
 }
