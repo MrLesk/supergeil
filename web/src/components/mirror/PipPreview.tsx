@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import { IconButton } from '../core/IconButton';
 
 interface PipPreviewProps {
@@ -10,14 +10,11 @@ interface PipPreviewProps {
   width: number;
   /** Adds the "Live" label and a close button that stops live movement. */
   onClose?: () => void;
-  /** Pass a ref to reach the video element, for example to capture a still frame from it. */
-  videoRef?: RefObject<HTMLVideoElement | null>;
 }
 
 /** Small rounded webcam preview. The picture is flipped like a mirror. */
-export function PipPreview({ stream, message, width, onClose, videoRef }: PipPreviewProps) {
-  const ownRef = useRef<HTMLVideoElement>(null);
-  const ref = videoRef ?? ownRef;
+export function PipPreview({ stream, message, width, onClose }: PipPreviewProps) {
+  const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const video = ref.current;
     if (!video || !stream) return;
@@ -25,7 +22,7 @@ export function PipPreview({ stream, message, width, onClose, videoRef }: PipPre
     // play() fails when the browser blocks autoplay. The video then stays on its first frame, which is fine here.
     video.play().catch(() => {});
     return () => { video.srcObject = null; };
-  }, [ref, stream]);
+  }, [stream]);
 
   return (
     <div className="sg-pip" style={{ width }}>

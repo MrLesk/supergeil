@@ -20,6 +20,107 @@
   text-wrap: balance;
 }
 
+/* Guided face capture (GuidedFaceCapture.tsx): a round camera preview, a ring of marks around it,
+   and one line of instruction below. */
+.kit-faceguide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  animation: sg-rise var(--dur-slow) var(--ease-out);
+}
+
+/* The square that holds the camera circle and the ring. Everything inside is placed in shares of this square,
+   so its width is the only size to change. */
+.kit-faceguide__stage {
+  position: relative;
+  width: 220px;
+  max-width: 100%;
+  aspect-ratio: 1;
+}
+
+/* The camera picture, cut to a circle and flipped like a mirror. It leaves 12% on each side for the ring. */
+.kit-faceguide__video {
+  position: absolute;
+  left: 12%;
+  top: 12%;
+  width: 76%;
+  height: 76%;
+  border-radius: 50%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  background: var(--chrome-raised);
+}
+
+.kit-faceguide__ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.kit-faceguide__mark {
+  stroke: var(--line-strong);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke var(--dur-fast) var(--ease-out);
+}
+
+/* --signal-ok is acid green on the black sheet. In the setup wizard it is white, like every accent there. */
+.kit-faceguide__mark--lit {
+  stroke: var(--signal-ok);
+}
+
+/* The hold ring closes while the user holds still. GuidedFaceCapture.tsx sets how long that takes.
+   The circle has pathLength="1", so a dash of 1 is the whole circle and an offset of 1 hides all of it. */
+.kit-faceguide__hold {
+  fill: none;
+  stroke: var(--signal-ok);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: kit-faceguide-hold linear forwards;
+}
+
+@keyframes kit-faceguide-hold {
+  to { stroke-dashoffset: 0; }
+}
+
+/* A photo was taken: a white flash over the camera circle, like a camera shutter. */
+.kit-faceguide__flash {
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: var(--white);
+  opacity: 0;
+  pointer-events: none;
+  animation: kit-faceguide-flash var(--dur-slow) var(--ease-out);
+}
+
+@keyframes kit-faceguide-flash {
+  from { opacity: .85; }
+}
+
+/* The check mark in the middle of the camera circle after a photo. */
+.kit-faceguide__check {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* "translate" and not "transform": the sg-pop animation uses transform to scale the badge. */
+  translate: -50% -50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: sg-pop var(--dur-base) var(--ease-pop);
+}
+
 /* Tooltip of a dot in the small backdrop capsule (BackdropPicker.tsx, size "xs"): a black pill with the
    backdrop's name, centred above the dot. */
 .sg-backdrop__tip {

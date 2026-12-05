@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { Button } from '../components/core/Button';
 import { Eyebrow } from '../components/core/Eyebrow';
 import { TextButton } from '../components/core/TextButton';
-import { PipPreview } from '../components/mirror/PipPreview';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { UploadSlot } from '../components/overlay/UploadSlot';
 import type { AvatarFiles, FaceAngle, FacePhotos, Photo } from '../types';
+import { GuidedFaceCapture } from './GuidedFaceCapture';
 
 const FACE_SLOTS: { angle: FaceAngle; label: string }[] = [
   { angle: 'front', label: 'Front' },
@@ -39,10 +38,11 @@ interface AvatarCaptureProps {
 /**
  * The photo inputs for an avatar: Face (three angles, by upload or webcam) and Body (one photo).
  * Used by the setup wizard and by the Edit avatar sheet. The parent owns the photos.
+ *
+ * With the webcam, GuidedFaceCapture tells the user how to stand and takes the photos by itself.
  */
 export function AvatarCapture({ face, setFace, body, setBody }: AvatarCaptureProps) {
   const [camera, setCamera] = useState<Camera>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   // The running stream is also kept in a ref, so the cleanup below can stop it when this component goes away.
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -53,43 +53,34 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   // Turn the camera light off when the sheet or wizard step closes.
   useEffect(() => stopCamera, []);
 
+  const closeCamera = () => {
+    stopCamera();
+    setCamera(null);
+  };
+
+  // The webcam fills the empty face slots in order: front, left, right.
+  const nextSlot = FACE_SLOTS.find(slot => !face[slot.angle]);
+
   const toggleCamera = async () => {
     if (camera) {
-      stopCamera();
-      setCamera(null);
+      closeCamera();
       return;
     }
     setCamera({ stream: null, error: null });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      // Ask for a large picture, because the photos are cut out of it. The browser gives the closest size the camera has.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
       streamRef.current = stream;
+      // All three slots are full, so the user wants new photos. Empty the slots and start again at the front.
+      if (!nextSlot) setFace({});
       setCamera({ stream, error: null });
     } catch {
       // No camera, or the user refused permission.
       setCamera({ stream: null, error: 'No camera found' });
     }
-  };
-
-  // Webcam captures fill the face slots in order: front, left, right.
-  const nextSlot = FACE_SLOTS.find(slot => !face[slot.angle]);
-
-  const capture = () => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth || !nextSlot) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext('2d');
-    if (!context) return;
-    // The preview is flipped like a mirror. Flip the saved photo the same way, so it matches what the user saw.
-    context.translate(canvas.width, 0);
-    context.scale(-1, 1);
-    context.drawImage(video, 0, 0);
-    canvas.toBlob(blob => {
-      if (!blob) return;
-      const photo: Photo = { file: new File([blob], nextSlot.angle + '.jpg', { type: 'image/jpeg' }), url: URL.createObjectURL(blob) };
-      setFace(current => ({ ...current, [nextSlot.angle]: photo }));
-    }, 'image/jpeg', 0.92);
   };
 
   const setFacePhoto = (angle: FaceAngle, photo: Photo | null) => {
@@ -101,21 +92,29 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
     });
   };
 
+  /** GuidedFaceCapture calls this for each photo it takes. */
+  const addWebcamPhoto = (angle: FaceAngle, photo: Photo) => {
+    setFacePhoto(angle, photo);
+    // Turn the camera off when this photo filled the last empty slot.
+    const moreSlotsAreEmpty = FACE_SLOTS.some(slot => slot.angle !== angle && !face[slot.angle]);
+    if (!moreSlotsAreEmpty) closeCamera();
+  };
+
   return (
     <div className="kit-capture-set">
       <section className="kit-section">
         <div className="kit-section__head">
           <Eyebrow as="h3">Face</Eyebrow>
-          <TextButton tone="quiet" icon="webcam" onClick={toggleCamera}>{camera ? 'Stop webcam' : 'Use webcam'}</TextButton>
+          <TextButton tone="quiet" icon="webcam" onClick={toggleCamera}>
+            {camera ? 'Stop webcam' : nextSlot ? 'Use webcam' : 'Retake with webcam'}
+          </TextButton>
         </div>
-        {camera ? (
-          <div className="kit-capture">
-            <PipPreview stream={camera.stream} videoRef={videoRef} width={66} message={camera.error ?? 'Starting camera'} />
-            {camera.error ? <StatusCaption>Upload photos instead</StatusCaption>
-              : nextSlot ? <Button variant="outline" size="sm" icon="camera" disabled={!camera.stream} onClick={capture}>{'Capture ' + nextSlot.label.toLowerCase()}</Button>
-              : <StatusCaption>All three angles captured</StatusCaption>}
-          </div>
-        ) : null}
+        {!camera ? null
+          : camera.error ? <StatusCaption>{camera.error}. Upload photos instead.</StatusCaption>
+          : !camera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
+          : nextSlot ? <GuidedFaceCapture stream={camera.stream} angle={nextSlot.angle} onCapture={addWebcamPhoto} />
+          // The user filled the last slots by upload while the camera was on.
+          : <StatusCaption>All three angles captured</StatusCaption>}
         <div className="kit-slots">
           {FACE_SLOTS.map(slot => (
             <UploadSlot
