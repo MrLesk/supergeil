@@ -446,6 +446,197 @@
   }
 }
 
+/* Explainer bubbles (src/explainer/): small black speech bubbles with an arrow. They tell the audience of the demo
+   what the app is doing right now. The design system has no such bubble.
+
+   A bubble has one of three places: "build", "avatar" or "wardrobe" (explainerBubbles.ts). Nothing is measured in
+   JavaScript. Each place below positions the bubble against the element that Studio.tsx draws it in, and moves
+   the arrow to the edge that faces the thing the bubble is about. */
+.kit-explainer {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 300px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pip);
+  /* A bubble must never catch a click or a drag that is meant for the mirror or the dock. */
+  pointer-events: none;
+  animation: sg-rise var(--dur-slow) var(--ease-out);
+}
+
+/* The arrow: a small square in the bubble's colour, turned by 45 degrees. Half of it sticks out of the bubble. */
+.kit-explainer::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--chrome);
+  rotate: 45deg;
+}
+
+.kit-explainer__title {
+  margin: 0;
+  font: var(--type-label);
+}
+
+/* A "step" bubble is about work that is still running: an acid dot breathes in front of its title. */
+.kit-explainer--step .kit-explainer__title::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--space-2);
+  border-radius: 50%;
+  background: var(--signal-live);
+  vertical-align: 1px;
+  animation: sg-breathe var(--dur-breathe) ease-in-out infinite;
+}
+
+.kit-explainer__text {
+  margin: 0;
+  font: var(--type-caption);
+  text-wrap: pretty;
+}
+
+/* Up to three pictures in one row, for example the normalized face photos. */
+.kit-explainer__pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+/* The photos are cutouts with a transparent background. They stand on the light tile that garments also use. */
+.kit-explainer__picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: var(--tile);
+  object-fit: contain;
+}
+
+/* Place "build": above the status lines in the middle of the mirror. The avatar is hidden while it is built, so
+   this space is empty. mirror.css puts the top of the lines at 42% of the mirror (.sg-mirror__build), and the
+   bubble ends just above that. The arrow points down. */
+.kit-explainer--build {
+  left: calc(50% - var(--mirror-inset-right, 0px) / 2);
+  bottom: calc(58% + var(--space-5));
+  /* "translate" and not "transform": the sg-rise animation uses transform. */
+  translate: -50% 0;
+  max-width: calc(100% - 2 * var(--mirror-gutter));
+}
+
+.kit-explainer--build::after {
+  left: calc(50% - 7px);
+  bottom: -7px;
+}
+
+/* A short screen (the "side" layout) has no room above the lines. There the bubble stands to the left of them, and
+   the arrow points right. 120px is half the width of the lines plus a gap. */
+[data-layout="side"] .kit-explainer--build {
+  left: auto;
+  right: calc(50% + var(--mirror-inset-right, 0px) / 2 + 120px);
+  bottom: auto;
+  top: 50%;
+  translate: 0 -50%;
+  width: 230px;
+  max-width: calc(50% - var(--mirror-inset-right, 0px) / 2 - 120px - var(--mirror-gutter));
+}
+
+[data-layout="side"] .kit-explainer--build::after {
+  left: auto;
+  right: -7px;
+  bottom: auto;
+  top: calc(50% - 7px);
+}
+
+/* Place "avatar": to the right of the avatar's head. The arrow points left, at the head. The avatar stands in the
+   middle of the mirror and fills most of its height, so the two distances are shares of the screen height (vh).
+   They are estimates: when the user zooms or pans the avatar, the arrow no longer points at the head. */
+.kit-explainer--avatar {
+  left: calc(50% - var(--mirror-inset-right, 0px) / 2 + 12vh);
+  top: calc(var(--space-4) + 7vh);
+  /* Never wider than the space between the avatar and the right edge of the mirror. */
+  max-width: calc(50% - var(--mirror-inset-right, 0px) / 2 - 12vh - var(--mirror-gutter));
+}
+
+.kit-explainer--avatar::after {
+  left: -7px;
+  top: 20px;
+}
+
+/* Place "wardrobe": above the left end of the dock, where new garments appear. Studio.tsx draws this bubble inside
+   .kit-bottom, so "100%" is the height of the dock. The arrow points down at the middle of the first garment tile:
+   the tile starts 110px from the dock's left edge and is 72px wide. */
+.kit-explainer--wardrobe {
+  left: 0;
+  bottom: calc(100% + var(--space-3));
+  max-width: 100%;
+}
+
+.kit-explainer--wardrobe::after {
+  left: 139px;
+  bottom: -7px;
+}
+
+/* While Live movement is on, the webcam preview stands on the dock's left end. The bubble then starts to the right
+   of it: 96px is the width of the preview (Studio.tsx). It is also narrower, so it does not cover the avatar's feet. */
+.kit-floaters:has(.sg-pip) ~ .kit-explainer--wardrobe {
+  left: calc(96px + var(--space-3));
+  width: 230px;
+}
+
+.kit-floaters:has(.sg-pip) ~ .kit-explainer--wardrobe::after {
+  left: 31px;
+}
+
+/* In the "side" layout the dock is a column on the right edge. The bubble stands to the left of it, near its top,
+   and the arrow points right. */
+[data-layout="side"] .kit-explainer--wardrobe {
+  left: auto;
+  right: calc(100% + var(--space-3));
+  bottom: auto;
+  top: var(--space-10);
+  width: 230px;
+  max-width: none;
+}
+
+[data-layout="side"] .kit-explainer--wardrobe::after {
+  left: auto;
+  right: -7px;
+  bottom: auto;
+  top: 20px;
+}
+
+/* A narrow screen, such as a phone held upright, has less room around the avatar and the dock. */
+@media (max-width: 760px) {
+  /* No room beside the avatar: the bubble lies across the avatar's legs, above the dock and the small controls
+     over it. The arrow points up. */
+  .kit-explainer--avatar {
+    left: var(--mirror-gutter);
+    right: calc(var(--mirror-inset-right, 0px) + var(--mirror-gutter));
+    top: auto;
+    bottom: calc(var(--mirror-inset-bottom, 24%) + var(--space-10));
+    width: auto;
+    max-width: none;
+  }
+
+  .kit-explainer--avatar::after {
+    left: calc(50% - 7px);
+    top: -7px;
+  }
+
+  /* The dock is so short that the bubble would cover the backdrop dots at the right end of the row above it.
+     So the bubble moves up, above that row. The row is one small control high. */
+  .kit-explainer--wardrobe {
+    bottom: calc(100% + var(--space-3) + var(--size-control-sm) + var(--space-3));
+  }
+}
+
 /* --- Wardrobe: names under the garments, the hint above a garment, and the tag filter --- */
 
 /* The wardrobe (WardrobeDock.tsx). The hint below is placed against this box. */

@@ -9,6 +9,8 @@ import { StatusCaption } from '../components/mirror/StatusCaption';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { CriticsSheet } from '../critics/CriticsSheet';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
+import { ExplainerBubble } from '../explainer/ExplainerBubble';
+import { useExplainer } from '../explainer/useExplainer';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
@@ -67,6 +69,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
+  // Explainer bubbles tell the audience of the demo what the app is doing. Their texts are in explainer/explainerBubbles.ts.
+  const explainer = useExplainer();
 
   // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
   const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
@@ -165,10 +169,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     setTagFilter([]);
     // The server names photos only for signed-in users. In the demo studio a garment keeps its file name.
     const naming = new Map(uploads.map(upload => [upload.id, signedIn ? nameUpload(upload) : Promise.resolve()]));
+    explainer.show(signedIn ? 'clothesNaming' : 'clothesSimulated');
+    let stillProcessing = uploads.length;
     const stop = api.batchUploadClothes(uploads, async (id, ready) => {
       // A garment turns ready only after its naming has ended. So its category is final before it can be worn.
       await naming.get(id);
       setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, status: 'ready' } : item)));
+      stillProcessing -= 1;
+      if (stillProcessing === 0) explainer.show('clothesReady');
     });
     uploadStoppers.current.push(stop);
   };
@@ -284,7 +292,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             tagFilter={tagFilter} onOpenTagFilter={() => setSheet('filter')}
             onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} onOpenAddSheet={() => setSheet('clothes')} live={liveCamera !== null} onToggleLive={toggleLive}
           />
+          <ExplainerBubble shown={explainer.shown} place="wardrobe" />
         </div>
+        <ExplainerBubble shown={explainer.shown} place="build" />
+        <ExplainerBubble shown={explainer.shown} place="avatar" />
         {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
         {sheet === 'clothes' ? <AddClothesSheet onAddFiles={addClothes} onClose={() => setSheet(null)} /> : null}

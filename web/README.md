@@ -130,6 +130,35 @@ Limits:
 - A new upload switches the filter off, so the new garments show.
 - The narrow side layout (a wide and low screen) has no filter and no hint.
 
+## Explainer bubbles
+
+Small black speech bubbles with an arrow. They tell the audience of the demo what the app is doing right now, and
+with which model or tool. They come and go by themselves. A click goes through them to the mirror or the dock.
+
+| When | Bubbles |
+| --- | --- |
+| Clothes are uploaded | One while the photos are prepared, then "Clothes ready". A signed-in user and a visitor of the demo studio get different texts, because only a signed-in user's photos go to a model. |
+
+The rules are in `src/explainer/useExplainer.ts`:
+
+- One bubble at a time. Each one stays at least 12 seconds (`MINIMUM_VISIBLE_MS`), so the presenter has time to
+  talk about it.
+- A bubble that comes during that time waits for its turn. So the bubbles can run behind the real steps.
+- A bubble about work that is still running stays until the next bubble comes. A bubble about a result leaves by itself.
+
+All texts are in `src/explainer/explainerBubbles.ts`, and only there. Every text must say what the code really
+does. When you change a model or a technique, change its text in the same commit.
+
+That file also has the texts for the build of the 3D head and for the body. The studio does not show them yet,
+because the code of the head build is not in the repository yet.
+
+To add a bubble, add an entry to `EXPLAINER_BUBBLES` and call `explainer.show(...)` with its name in
+`src/studio/Studio.tsx`, where the work starts or ends. Work that can end without a "result" bubble must call
+`explainer.clear()`, or its last bubble stays on screen.
+
+The places of the bubbles are plain CSS (`src/styles/product.css`, "Explainer bubbles"). The bubble beside the
+avatar's head does not follow the avatar: after the user zooms or pans, its arrow no longer points at the head.
+
 ## Where things are
 
 | Folder | Content |
@@ -146,6 +175,7 @@ Limits:
 | `src/studio/useHoldStillPhoto.ts` | Shared by the face guide and the body guide. It waits until the user holds still, and it shows the check mark after a photo. |
 | `src/cameraPictures.ts` | Shared by the three webcam trackers. It lets a tracker run about once per camera picture, not once per screen refresh. |
 | `src/voice/` | Voice control. `liveSession.ts` is the audio connection to OpenAI. `outfitQuestions.ts` turns the wardrobe into questions and the answers into outfit changes. `useVoiceControl.ts` connects both to the studio. |
+| `src/explainer/` | Explainer bubbles. `explainerBubbles.ts` has every text, `useExplainer.ts` decides which bubble is on screen and for how long, and `ExplainerBubble.tsx` draws it. See [Explainer bubbles](#explainer-bubbles). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
 | `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo) and `preferences.ts` (what the browser remembers). |
@@ -181,6 +211,8 @@ Differences from the design prototype:
 - A music button sits next to the backdrop dots.
 - A voice control button sits next to the music button, and a caption in the top bar shows what voice control did.
   The prototype has no voice control.
+- Explainer bubbles on the mirror say what the app is doing while clothes are uploaded. The prototype has none.
+  See [Explainer bubbles](#explainer-bubbles).
 - Live movement does not use the backend. The design handoff planned a pose WebSocket (`ws/pose`). The browser
   now tracks the body itself, so `src/services/api.ts` has no pose call.
 - The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The
