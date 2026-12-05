@@ -11,11 +11,9 @@ import { MOODS, type Mood } from '../../../shared/moods';
 export interface Preferences {
   /** The chosen backdrop. */
   mood: Mood;
-  /** This mirror has completed an avatar build for the current user. */
-  avatarBuilt: boolean;
 }
 
-const DEFAULTS: Preferences = { mood: 'street', avatarBuilt: false };
+const DEFAULTS: Preferences = { mood: 'street' };
 
 // --- This browser ---
 
@@ -26,7 +24,7 @@ export function loadPreferences(userKey: string): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey(userKey)) ?? '{}');
     // Stored data can be old or edited by hand, so check every field.
-    return { mood: MOODS.includes(saved.mood) ? saved.mood : DEFAULTS.mood, avatarBuilt: saved.avatarBuilt === true };
+    return { mood: MOODS.includes(saved.mood) ? saved.mood : DEFAULTS.mood };
   } catch {
     return DEFAULTS;
   }

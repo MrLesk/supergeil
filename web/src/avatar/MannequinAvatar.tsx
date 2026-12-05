@@ -4,6 +4,8 @@ import { createMannequinRig, type MannequinRig } from './mannequinRig';
 
 interface MannequinAvatarProps extends AvatarRenderContext {
   ref?: Ref<AvatarCaptureHandle>;
+  /** Reports whether the mirror can render an avatar. */
+  onReadyChange: (ready: boolean) => void;
   /** Space in px that the top bar covers. */
   insetTop: number;
   /** Space in px that the dock covers at the bottom. */
@@ -18,7 +20,7 @@ export type AvatarCaptureHandle = Pick<MannequinRig, 'captureOutfit'>;
  * The placeholder avatar. Replace this component with a .glb viewer when the real avatar exists:
  * it is mounted through MirrorViewport's renderAvatar and receives everything a viewer needs as props.
  */
-export function MannequinAvatar({ ref, rotation, zoom, equippedGarments, livePose, insetTop, insetBottom, insetRight }: MannequinAvatarProps) {
+export function MannequinAvatar({ ref, onReadyChange, rotation, zoom, equippedGarments, livePose, insetTop, insetBottom, insetRight }: MannequinAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<MannequinRig | null>(null);
   const [failed, setFailed] = useState(false);
@@ -38,11 +40,13 @@ export function MannequinAvatar({ ref, rotation, zoom, equippedGarments, livePos
       return;
     }
     rigRef.current = rig;
+    onReadyChange(true);
     return () => {
       rig.dispose();
       rigRef.current = null;
+      onReadyChange(false);
     };
-  }, []);
+  }, [onReadyChange]);
 
   useEffect(() => rigRef.current?.setInsets(insetTop, insetBottom), [insetTop, insetBottom]);
   useEffect(() => rigRef.current?.setRotation(rotation), [rotation]);
