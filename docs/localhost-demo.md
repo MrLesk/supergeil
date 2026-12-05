@@ -1,8 +1,8 @@
 # Supergeil localhost demo
 
-Build the mirror around one full-body 3D avatar that can turn, zoom, and change clothes. Prepare the mannequin, head materials, eyes, hair options, and clothing shapes in Blender before the demo. When someone uploads photos, the Mac only needs to fit the head, transfer the visible detail, size the body, and dress it. Each clothing change reuses the same face and body.
+Build the mirror around one full-body 3D avatar per user. Prepare the mannequin, head materials, eyes, hair options, and clothing shapes in Blender. During setup, generate the user's face once, attach it to the sized mannequin, and save the avatar. Reuse it for each clothing upload and when the user returns.
 
-The target machine reports an Apple M5 and 32 GB of unified memory, shared by the CPU and GPU. **MetaHuman-level facial realism in under 60 seconds is an acceptance target.** There is no end-to-end measurement for Supergeil yet. Epic’s own identity workflow starts from a mesh or footage, uses Unreal plugins, and includes a backend service. Its documentation gives no three-selfie runtime for this Mac. Use a high-quality MetaHuman render as the visual reference. [Epic’s identity workflow](https://dev.epicgames.com/documentation/metahuman/mesh-to-metahuman?application_version=5.8) · [Epic’s hardware guidance](https://dev.epicgames.com/documentation/metahuman/metahuman-hardware-requirements-in-unreal-engine)
+The first milestone on the 32 GB M5 Mac is to upload a real clothing photo and see the item on the saved avatar. For the one-time head generation, prioritize likeness and use a high-quality MetaHuman render as the visual reference. Epic's own identity workflow starts from a mesh or footage and uses Unreal plugins and a backend service. [Epic’s identity workflow](https://dev.epicgames.com/documentation/metahuman/mesh-to-metahuman?application_version=5.8) · [Epic’s hardware guidance](https://dev.epicgames.com/documentation/metahuman/metahuman-hardware-requirements-in-unreal-engine)
 
 ## What runs where
 
@@ -14,7 +14,7 @@ flowchart LR
     Queue --> Editor["Local image normalizer"]
     Editor -->|Face views| Head["Fit head and size mannequin"]
     Editor -->|Clothing photo| Clothes["Prepare wearable item"]
-    Head --> Assets["Account asset storage"]
+    Head -->|Save avatar once| Assets["Account asset storage"]
     Clothes --> Assets
     Assets -->|Meshes and textures via local API| Browser
 ```
@@ -24,7 +24,7 @@ flowchart LR
 | React and Three.js in the browser | Keep one mirror on screen. Show account creation, three photo slots and body inputs in a side panel. After generation, the panel becomes the wardrobe. Keep rotation, face zoom, and a return-to-front control available. Show progress from the worker and identify the specific photo if a retake is needed. |
 | Local Node.js service | Listen on `127.0.0.1` and serve the page and its assets from the same address. Handle registration and sign-in with salted password hashes and HTTP-only session cookies. Store accounts, job state, and outfit choices in SQLite. Keep photos and assets in account-specific folders outside the repository. Stream job progress to the page. |
 | Pi with Sol Ultrafast | Embed Pi in the Node service. Give it named actions to read capture feedback, look up a wardrobe item, and apply an outfit. Use Sol for retake guidance and interpreting requests. Buttons call the same application functions directly. A clothing switch needs no model round trip. |
-| Local Python worker | Run the image editor, head fitting, and garment preparation. Keep one heavy image job active at a time. Cache each face and garment by account, source photo hashes, and pipeline version. Include body inputs and template versions when caching a fitted outfit. |
+| Local Python worker | Run the one-time head fitting during avatar setup and store the result with the user's account. Each garment job uses the saved avatar's body inputs. Keep one heavy image job active at a time. Cache prepared garments by account, source photo hashes, and pipeline version. Include body inputs and template versions when caching a fitted outfit. |
 | Browser asset format | Load the rigged meshes as GLB, the binary form of glTF. A rig is the skeleton that moves the mesh. Keep the mannequin and common garment shapes in browser memory. Load the person’s face texture and each garment’s appearance separately. [Three.js GLB loader](https://threejs.org/docs/pages/GLTFLoader.html) · [Three.js skinned meshes](https://threejs.org/docs/pages/SkinnedMesh.html) |
 
 Pi 1.7.0 is installed on the demo Mac. Its local model list showed no Sol entry on 5 December 2026. The first integration check is a small text request through Pi using the actual provider’s model ID and Ultrafast tier or deployment. Record which route served it. If Sol is hosted, that text request needs network access. The proposed design keeps selfies, clothing photos, and 3D processing on the Mac. [Pi SDK](https://docs.pi.dev/latest/sdk) · [Pi model selection](https://docs.pi.dev/latest/models)
@@ -45,33 +45,24 @@ Start with **short-sleeved T-shirts and straight-leg trousers** so the first dem
 
 When the user selects an item, apply its saved texture and garment mesh to the current body. Hide covered body surfaces where needed to prevent skin showing through cloth. Keep top and bottom as separate slots. FASHN VTON v1.5 could provide an optional photographic still. Its reference pipeline returns an image and documents CUDA and CPU execution. The rotating mirror needs a 3D garment attached to the skeleton. [FASHN VTON v1.5](https://github.com/fashn-AI/fashn-vton-1.5) · [Reference pipeline](https://github.com/fashn-AI/fashn-vton-1.5/blob/main/src/fashn_vton/pipeline.py)
 
-## The 60-second budget
+## Implementation order
 
-Start the clock when a user submits three new raw photos. Stop at the first **fully textured, rotatable full-body frame**. Include upload, queueing, image generation, fitting, file loading, and browser rendering. Preinstall shared assets and weights. Report the first run after restarting the service as well as later runs with the models loaded. Every timed avatar uses new photos or has its derived assets cleared.
-
-| Stage | Design allocation |
-| --- | ---: |
-| Receive, decode, and check all three photos | 3 s |
-| Normalize all three and verify protected regions | 22 s |
-| Fit the head and the three camera poses | 10 s |
-| Build and blend the face texture | 10 s |
-| Size the body, attach the head, and write the asset | 4 s |
-| Load in the browser and draw the interactive frame | 5 s |
-| **Total before reserve** | **54 s** |
-
-These are engineering allocations. The first experiment is whether **all three edits together fit in 22 seconds**. Compare three low-resolution edits with one edit of three views placed side by side in fixed positions. Use the original full-resolution faces for texturing in both cases. Test four-bit weights, keep the worker warm, and target a combined app, browser, and worker footprint below 20 GB. Record peak memory, system memory pressure, and swap growth. If the editor misses its budget, change its resolution or model and rerun the likeness test. If it still misses, report both raw-upload time and time from pre-normalized inputs. Moving work before the timer would change the product promise.
-
-For clothing, use two user-visible targets. Aim for **under 15 seconds from one new front photo to the item appearing on the avatar**, including normalization, and **under 250 milliseconds** to wear an item already loaded in the wardrobe. Measure both with the mirror open and target at least 30 frames per second while rotating the dressed avatar.
-
-## Implementation order and acceptance
-
-| Step | Build and test | Exit condition |
+| Step | Build and test | A working result |
 | --- | --- | --- |
-| 1. Establish the visual ceiling | A 3D artist prepares one reference head, mannequin, and studio lighting. Render them in Three.js. In parallel, time real normalization on the M5 and verify the Sol route through Pi. | An approved face at mirror distance and face zoom, recorded editing times, and a confirmed model route. |
-| 2. Personalize the avatar | Implement three-view fitting, texturing, and the neck join. Keep a fourth photo of each participant out of generation. | Reviewers compare the result to the held-out photo for likeness and to a MetaHuman reference for realism, at matching crop and lighting. |
-| 3. Dress the avatar | Implement T-shirt and trouser uploads, caching, slot changes, and removal. Test small and large body presets, text prints, and optional rear photos. | A tester can rotate a complete outfit, read its logo, and swap either item within the wardrobe target. |
-| 4. Finish the one-page flow | Connect account creation, saved wardrobe, progress, retakes, and retries. Run timing tests on the actual Mac with the browser open. | A new user can register, create an avatar, dress it, and reload the saved outfit. Publish median, 95th-percentile, and slowest times plus failures for cold and warm runs. |
+| 1. Get one try-on working | Save the textured head returned by the existing local `/api/head` endpoint, attach it to a mannequin, and display it in Three.js. Normalize a real T-shirt photo and apply it to a garment on that mannequin. | A tester can put on the shirt, rotate the avatar, and take it off. A second upload and a page reload reuse the saved head. |
+| 2. Complete the one-page demo | Connect account creation, body sizing, saved outfits, T-shirts and trousers, progress, and retries. Integrate Pi for guidance. | A new user can register, make an avatar once, dress it, and return to the same avatar and wardrobe. |
+| 3. Review quality and measure try-on | Test both garment types on different body sizes. Check seams, prints, and the neck join. Time new garment uploads on the M5 with the browser open. | Record the actual clothing times and visual issues. Use these results to choose what to improve first. |
 
-For the first review, use at least 10 consenting participants with varied skin tones, hairstyles, and face shapes. Run at least 30 uncached avatar jobs, including first runs after a restart. Count timeouts and retakes. For an unqualified under-60 claim, every valid test run must finish below 60 seconds. As proposed visual thresholds, require reviewers to match at least 9 of 10 avatars to the correct held-out photo in a shuffled set, and an average realism score within 0.5 points of the MetaHuman reference on a five-point scale at both viewing distances. If likeness fails at specific angles, test a short guided head-turn capture. If even the artist-made reference looks artificial in the browser, improve the eyes, skin, hair, or lighting before changing the fitting model.
+## Timing a new garment
 
-After the MVP, run MediaPipe Pose Landmarker on webcam frames in a browser worker. Smooth its joint positions and map them to the shared skeleton so the dressed avatar can follow the person. The six stylists, their voices and music, and voice control can use the same wardrobe actions through Pi. [MediaPipe Pose Landmarker for the web](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/web_js)
+Once try-on works, **under 60 seconds is the ideal time for a new clothing photo to appear as a worn item**. Start when the user submits the garment photo with their saved avatar already open. Stop at the first mirror frame showing that item on the avatar. A successful try-on that takes longer still meets the first milestone.
+
+Record how much of that wait goes to upload and queueing, clothing photo normalization, garment preparation and fitting, and loading and drawing the result. Try new garments with the worker freshly started and again with its models loaded. Measure switching to a previously prepared item separately, since it can reuse the saved mesh and texture. Optimize the slowest clothing stage, then repeat with the same photos and check that prints and fit still look right.
+
+## Reviewing the face
+
+Keep a fourth photo out of generation and compare it with the saved head at the same angle. Judge likeness against that photo and realism against a MetaHuman reference at matching crop and lighting, both at mirror distance and at face zoom. For a later quality review, use 10 consenting participants with varied skin tones, hairstyles, and face shapes. Aim for reviewers to match at least 9 of 10 avatars to the correct photo in a shuffled set and to score realism within half a point of the reference on a five-point scale. If likeness fails at specific angles, test a short guided head-turn capture.
+
+## After the MVP
+
+Run MediaPipe Pose Landmarker on webcam frames in a browser worker. Smooth its joint positions and map them to the shared skeleton so the dressed avatar can follow the person. The six stylists, their voices and music, and voice control can use the same wardrobe actions through Pi. [MediaPipe Pose Landmarker for the web](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/web_js)

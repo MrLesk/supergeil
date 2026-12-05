@@ -19,7 +19,7 @@ Supergeil is a smart mirror project for trying on clothes virtually. Users creat
 
 ## Tech demo
 
-See the [localhost demo architecture and implementation plan](docs/localhost-demo.md) for the M5 processing budget, avatar and clothing pipelines, and acceptance tests.
+The first milestone is a working try-on with a saved avatar. Once it works, measure the time from submitting a new clothing photo to seeing the item on that avatar. Under 60 seconds is the ideal target for this clothing step. [Localhost demo architecture and implementation plan](docs/localhost-demo.md)
 
 ### Website
 
@@ -30,7 +30,7 @@ See the [localhost demo architecture and implementation plan](docs/localhost-dem
 
 1. Start with three photos of the user's face, one from the front and one from each side.
 2. Use an image model to normalize the photos so all three have a consistent format.
-3. Generate a photorealistic 3D head with a model running locally on Alex's MacBook Pro with an M5 chip and 32 GB of RAM.
+3. Generate the photorealistic 3D head once on Alex's MacBook Pro with an M5 chip and 32 GB of RAM. Save it with the user's avatar and reuse it for every outfit.
 
 ### Body pipeline
 
