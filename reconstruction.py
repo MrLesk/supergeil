@@ -14,7 +14,9 @@ import trimesh
 from mediapipe.tasks.python.vision import FaceLandmarksConnections
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pillow_heif import register_heif_opener
+from scipy import sparse
 from scipy.optimize import least_squares
+from scipy.sparse.linalg import spsolve
 from scipy.spatial.transform import Rotation
 from trimesh.visual.material import PBRMaterial
 from trimesh.visual.texture import TextureVisuals
@@ -192,7 +194,7 @@ def fit_head(vertices, faces, basis, photos):
     return fitted, views
 
 
-def glb(vertices, faces, uv, image, *, normals=None, face_only=False):
+def glb(vertices, faces, uv, image, *, normals=None, face_only=False, hair=None, blend_seams=False):
     material = PBRMaterial(baseColorTexture=image, roughnessFactor=0.92, metallicFactor=0, doubleSided=face_only)
     mesh = trimesh.Trimesh(
         vertices=vertices, faces=faces, vertex_normals=normals, process=False,
@@ -200,12 +202,18 @@ def glb(vertices, faces, uv, image, *, normals=None, face_only=False):
     )
     scene = trimesh.Scene()
     scene.add_geometry(mesh, geom_name="MediaPipe face surface" if face_only else "FLAME 2023 Open head")
+    if hair is not None:
+        scene.add_geometry(hair, geom_name="Layered brown curls")
     if not face_only:
         scene.metadata.update({
             "headModel": "FLAME 2023 Open, Li, Bolkart, Black, Li and Romero, Max Planck Institute for Intelligent Systems",
             "modelTerms": "https://flame.is.tue.mpg.de/modellicense.html",
             "changes": "Shape fitted to portrait landmarks and textured from the supplied photos",
         })
+        if blend_seams:
+            scene.metadata["changes"] += ", with blended skin transitions"
+        if hair is not None:
+            scene.metadata["changes"] += ", and a separate procedural hairstyle"
     return trimesh.exchange.gltf.export_glb(scene)
 
 
@@ -224,24 +232,61 @@ def face_preview(photo):
     return glb(vertices, faces, uv, photo.image, face_only=True)
 
 
-def photo_mask(photo):
+def photo_mask(photo, *, inset=0, feather=0.05):
     edges = FaceLandmarksConnections.FACE_LANDMARKS_FACE_OVAL
     oval = photo.points[[edge.start for edge in edges], :2]
     mask = np.zeros((photo.image.height, photo.image.width), dtype=np.uint8)
     cv2.fillPoly(mask, [np.rint(oval).astype(np.int32)], 1)
     distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
-    feather = max(3, np.ptp(oval[:, 0]) * 0.05)
-    return np.minimum(distance / feather, 1).astype(np.float32)
+    width = np.ptp(oval[:, 0])
+    return np.clip((distance - width * inset) / max(3, width * feather), 0, 1).astype(np.float32)
 
 
-def textured_head(vertices, faces, photos, views):
+def projected_color(points, normals, views, view_pixels):
+    color = np.zeros_like(points)
+    total = np.zeros(points.shape[:2])
+    for (rotation, scale, offset), (rgb, mask) in zip(views, view_pixels):
+        coords = project(points, rotation, scale, offset).astype(np.float32)
+        pixel_x, pixel_y = coords[..., 0], coords[..., 1]
+        coverage = cv2.remap(mask, pixel_x, pixel_y, cv2.INTER_LINEAR)
+        facing = np.clip((normals @ rotation[2] - 0.10) / 0.90, 0, 1)
+        strength = coverage * facing**2
+        sample = cv2.remap(rgb, pixel_x, pixel_y, cv2.INTER_LINEAR)
+        color += sample * strength[..., None]
+        total += strength
+    return color, total
+
+
+def skin_tone_field(mesh, views, view_pixels, skin):
+    """Extend observed skin tones along the mesh, anchored to a robust skin median."""
+    color, total = projected_color(mesh.vertices[:, None], mesh.vertex_normals[:, None], views, view_pixels)
+    reliability = total[:, 0]
+    observed = color[:, 0] / np.maximum(reliability[:, None], 1e-8)
+    # Keep isolated highlights and dark hair at the edge out of the color extrapolation.
+    observed = np.clip(observed, skin * 0.78, skin * 1.20)
+    anchors = 0.5 * np.clip((reliability - 0.22) / 0.7, 0, 1)
+    edge_start, edge_end = mesh.edges_unique.T
+    rows = np.concatenate((edge_start, edge_end))
+    columns = np.concatenate((edge_end, edge_start))
+    count = len(mesh.vertices)
+    adjacency = sparse.csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(count, count))
+    # The small prior also defines a tone on components with no visible photo samples.
+    prior = 0.018
+    laplacian = sparse.diags(np.asarray(adjacency.sum(axis=1)).ravel() + anchors + prior) - adjacency
+    return spsolve(laplacian.tocsc(), anchors[:, None] * observed + prior * skin)
+
+
+def textured_head(vertices, faces, photos, views, *, blend_seams=False, hair=None):
     """Bake each triangle into a padded atlas tile, preserving smooth normals across tiles."""
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
     corners = vertices[faces]
     corner_normals = mesh.vertex_normals[faces]
-    view_pixels = [(np.asarray(photo.image), photo_mask(photo)) for photo in photos]
+    feather = {"inset": 0.028, "feather": 0.135} if blend_seams else {}
+    view_pixels = [(np.asarray(photo.image), photo_mask(photo, **feather)) for photo in photos]
     first_image, first_mask = view_pixels[0]
     skin = np.median(first_image[first_mask > 0.8], axis=0)
+    if blend_seams:
+        skin_corners = skin_tone_field(mesh, views, view_pixels, skin)[faces]
 
     tile = 16
     side = int(np.ceil(np.sqrt(len(faces))))
@@ -262,23 +307,20 @@ def textured_head(vertices, faces, photos, views):
         batch = slice(start, start + 384)
         points = np.einsum("ij,fjk->fik", barycentric, corners[batch])
         normals = np.einsum("ij,fjk->fik", barycentric, corner_normals[batch])
-        color = np.zeros_like(points)
-        total = np.zeros(points.shape[:2])
-        for (rotation, scale, offset), (rgb, mask) in zip(views, view_pixels):
-            coords = project(points, rotation, scale, offset).astype(np.float32)
-            pixel_x, pixel_y = coords[..., 0], coords[..., 1]
-            coverage = cv2.remap(mask, pixel_x, pixel_y, cv2.INTER_LINEAR)
-            facing = np.clip((normals @ rotation[2] - 0.10) / 0.90, 0, 1)
-            strength = coverage * facing**2
-            sample = cv2.remap(rgb, pixel_x, pixel_y, cv2.INTER_LINEAR)
-            color += sample * strength[..., None]
-            total += strength
-        fallback = np.maximum(0.10 - total, 0)
-        tile_colors = ((color + skin * fallback[..., None]) / (total + fallback)[..., None]).clip(0, 255)
+        color, total = projected_color(points, normals, views, view_pixels)
+        if blend_seams:
+            base = np.einsum("ij,fjk->fik", barycentric, skin_corners[batch])
+            mix = np.clip((total - 0.04) / 0.66, 0, 1)[..., None]
+            mix = mix**2 * (3 - 2*mix)
+            detail = color / np.maximum(total[..., None], 1e-8)
+            tile_colors = base + (detail - base) * mix
+        else:
+            fallback = np.maximum(0.10 - total, 0)
+            tile_colors = (color + skin * fallback[..., None]) / (total + fallback)[..., None]
         origins = tile_origins[batch]
-        atlas[origins[:, 1, None] + yy.ravel(), origins[:, 0, None] + xx.ravel()] = tile_colors.astype(np.uint8)
+        atlas[origins[:, 1, None] + yy.ravel(), origins[:, 0, None] + xx.ravel()] = tile_colors.clip(0, 255).astype(np.uint8)
 
     return glb(
         corners.reshape(-1, 3), np.arange(len(faces) * 3).reshape(-1, 3), uv.reshape(-1, 2),
-        Image.fromarray(atlas), normals=corner_normals.reshape(-1, 3),
+        Image.fromarray(atlas), normals=corner_normals.reshape(-1, 3), hair=hair, blend_seams=blend_seams,
     )

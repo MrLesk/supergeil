@@ -42,33 +42,36 @@ def crop_box(photo):
     return int(left), int(top), int(left + side), int(top + side)
 
 
+def edit_image(sources, output, prompt, *, seed=42):
+    command = [
+        str(EDITOR), "--model", str(WEIGHTS), "--base-model", "flux2-klein-4b",
+        "--image-paths", *(str(source) for source in sources), "--prompt", prompt,
+        "--steps", "4", "--seed", str(seed), "--width", str(CROP_SIZE), "--height", str(CROP_SIZE),
+        "--low-ram", "--no-exif", "--output", str(output),
+    ]
+    env = os.environ | {
+        "HF_HOME": str(MODELS / "huggingface"),
+        "HF_HUB_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+    }
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True, timeout=180, env=env)
+    except subprocess.TimeoutExpired as error:
+        raise PreviewError("The local image edit took too long.") from error
+    except (OSError, subprocess.CalledProcessError) as error:
+        print((getattr(error, "stderr", None) or str(error))[-3000:], flush=True)
+        raise PreviewError("The local image editor could not finish. See the terminal for details.") from error
+    if not output.is_file():
+        raise PreviewError("The local image editor did not return a photo.")
+
+
 def run_editor(crop):
     with TemporaryDirectory(prefix="supergeil-relight-") as temporary:
         source = Path(temporary) / "portrait.png"
         output = Path(temporary) / "lighting.png"
         crop.save(source)
-        command = [
-            str(EDITOR), "--model", str(WEIGHTS), "--base-model", "flux2-klein-4b",
-            "--image-paths", str(source), "--prompt", PROMPT, "--steps", "4", "--seed", "42",
-            "--width", str(CROP_SIZE), "--height", str(CROP_SIZE), "--low-ram", "--no-exif",
-            "--output", str(output),
-        ]
-        env = os.environ | {
-            "HF_HOME": str(MODELS / "huggingface"),
-            "HF_HUB_OFFLINE": "1",
-            "HF_HUB_DISABLE_TELEMETRY": "1",
-            "TRANSFORMERS_OFFLINE": "1",
-        }
-        try:
-            subprocess.run(command, check=True, capture_output=True, text=True, timeout=180, env=env)
-        except subprocess.TimeoutExpired as error:
-            raise PreviewError("Local normalization took too long. You can try again or use the original photo.") from error
-        except (OSError, subprocess.CalledProcessError) as error:
-            # Keep diagnostics in the server terminal and private paths out of the web response.
-            print((getattr(error, "stderr", None) or str(error))[-3000:], flush=True)
-            raise PreviewError("The local image editor could not finish this photo. See the server terminal for details.") from error
-        if not output.is_file():
-            raise PreviewError("The local image editor did not return a photo.")
+        edit_image([source], output, PROMPT)
         try:
             return detect_photos([output])[0]
         except PreviewError as error:

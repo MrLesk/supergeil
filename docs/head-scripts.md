@@ -29,4 +29,42 @@ The final face normalization prompt takes one or more reference photos together 
 - `FLAME2023Open.zip` from the FLAME project contains the template and its terms. The GLB carries its attribution.
 - `models/normalizer-env` runs MFLUX 0.24.0. `models/flux2-klein-4b-q4` holds the pre-quantized `mflux-community/flux2-klein-4b-mflux-q4` weights at revision `794cd159538149ad9830848508c31f0ea7088e58`. These are needed for `normalize` and `build --normalize`.
 
-The fitted head is a textured mesh. Areas outside the visible photos use an estimated skin color, and a hairstyle would be a separate 3D asset.
+## Add hair and blend the face edges
+
+```sh
+.venv/bin/python head_pipeline.py build front.jpg left.jpg right.jpg \
+  --hair curls --blend-seams -o head-with-curls.glb
+```
+
+The `curls` preset adds a scalp cap and layered locks as a separate mesh. Use it as the starting geometry for image generation. `--blend-seams` feathers the photographic texture into a skin-tone field extended across the scalp and neck. Both options also work with `--normalize` or saved `--texture` inputs.
+
+## Refine the hair and skin with image generation
+
+Install the mesh extraction dependency and Google's local selfie segmenter alongside the existing FLUX weights.
+
+```sh
+uv pip install --python .venv/bin/python 'scikit-image>=0.25,<0.27'
+curl -fL 'https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass/resolve/main/selfie_multiclass_256x256.tflite' \
+  -o models/selfie_multiclass_256x256.tflite
+```
+
+Run the refinement with the front photo first and match the left and right photos to the direction the face points in each image.
+
+```sh
+.venv/bin/python head_imagegen.py head-with-curls.glb \
+  --guides flux-views --photos front.jpg facing-left.jpg facing-right.jpg \
+  -o head-imagegen.glb --preview head-imagegen-preview.png
+```
+
+The script renders three views, edits them with local FLUX, and aligns the edits to the fitted face. The hair silhouettes determine a new 3D volume, and pixels from the edits supply its colors. A localized lighting correction from the edits is baked into the skin texture around the face. The rear volume is estimated using the scalp and available views. To rerun the bake while keeping the same FLUX edits, reuse the same input GLB and guides directory and omit `--photos`.
+
+## Match an approved FLUX front reference
+
+```sh
+.venv/bin/python head_front_match.py head-imagegen.glb flux-front.png \
+  --sides flux-left.png flux-right.png -o head-front-match.glb
+```
+
+Use the native 512×512 front reference and the GLB with the FLUX hair. The script aligns the existing 3D depth to the reference, extends the neck to the visible neckline, and maps the reference colors across the hairline, face, and neck. The result is a closed surface with a saved orthographic front camera named `FLUX front`. The optional turn references supply color to the side and rear surfaces.
+
+The script saves front and turned renders from the exported GLB and reports color error against the reference. The pixel match is measured on the hair and skin foreground. Reproducing the front view uses the saved camera and the GLB's baked lighting material. The turned shape is estimated from the earlier 3D depth and available reference views.
