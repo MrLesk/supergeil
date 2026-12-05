@@ -11,7 +11,7 @@
 
 [data-mood="club"] {
   --backdrop-image: url("../assets/backdrops/club.webp");
-  --backdrop-focus-x: 84%;
+  --backdrop-focus-x: 50%;
 }
 
 [data-mood="gala"] {
@@ -26,6 +26,31 @@
 
 .kit-mirror {
   transition-property: background-color;
+}
+
+/* The Club highlight is 65.5% down the photo. Anchor it to the feet in the
+   avatar's zoom layer and let the photo cover the space above and below it. */
+.kit-mirror[data-mood="club"] .sg-mirror__avatar::before {
+  --floor-inset: calc(var(--mirror-inset-bottom) + (100% - var(--mirror-inset-bottom)) * .03);
+  content: "";
+  position: absolute;
+  left: calc(0px - var(--mirror-inset-right));
+  right: 0;
+  bottom: var(--floor-inset);
+  height: max(calc((100% - var(--floor-inset)) / .655), calc(var(--floor-inset) / .345));
+  translate: 0 34.5%;
+  background: var(--backdrop-image) center 65.5% / cover no-repeat;
+}
+
+/* A narrow crop needs the top of the beam from the right edge of the photo. */
+@media (max-aspect-ratio: 4/5) {
+  .kit-mirror[data-mood="club"] .sg-mirror__avatar {
+    background: var(--backdrop-image) 84% 60% / cover no-repeat;
+  }
+
+  .kit-mirror[data-mood="club"] .sg-mirror__avatar::before {
+    mask-image: linear-gradient(to bottom, transparent, black 45%);
+  }
 }
 
 /* The photograph supplies the floor and light. The build animation still uses the spotlight. */
