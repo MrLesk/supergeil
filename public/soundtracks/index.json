@@ -1,31 +1,9 @@
 {
   "street": [
     {
-      "title": "Pavement Pocket",
-      "src": "/soundtracks/street/pavement-pocket.mp3",
-      "durationSeconds": 40.0
-    },
-    {
       "title": "Tramline Shuffle",
       "src": "/soundtracks/street/tramline-shuffle.mp3",
       "durationSeconds": 34.286
-    },
-    {
-      "title": "Courtyard Funk",
-      "src": "/soundtracks/street/courtyard-funk.mp3",
-      "durationSeconds": 36.923
-    },
-    {
-      "title": "Window Seat",
-      "src": "/soundtracks/street/window-seat.mp3",
-      "durationSeconds": 34.286,
-      "variationOf": "/soundtracks/street/tramline-shuffle.mp3"
-    },
-    {
-      "title": "Night Transfer",
-      "src": "/soundtracks/street/night-transfer.mp3",
-      "durationSeconds": 34.286,
-      "variationOf": "/soundtracks/street/tramline-shuffle.mp3"
     }
   ],
   "gala": [
@@ -33,28 +11,6 @@
       "title": "Satin Afterglow",
       "src": "/soundtracks/gala/satin-afterglow.mp3",
       "durationSeconds": 45.714
-    },
-    {
-      "title": "Gallery Strings",
-      "src": "/soundtracks/gala/gallery-strings.mp3",
-      "durationSeconds": 40.0
-    },
-    {
-      "title": "Velvet Waltz",
-      "src": "/soundtracks/gala/velvet-waltz.mp3",
-      "durationSeconds": 32.0
-    },
-    {
-      "title": "Candlelight Trio",
-      "src": "/soundtracks/gala/candlelight-trio.mp3",
-      "durationSeconds": 45.714,
-      "variationOf": "/soundtracks/gala/satin-afterglow.mp3"
-    },
-    {
-      "title": "Silk and Strings",
-      "src": "/soundtracks/gala/silk-and-strings.mp3",
-      "durationSeconds": 45.714,
-      "variationOf": "/soundtracks/gala/satin-afterglow.mp3"
     }
   ],
   "club": [
@@ -62,28 +18,6 @@
       "title": "Concrete Pulse",
       "src": "/soundtracks/club/concrete-pulse.mp3",
       "durationSeconds": 30.0
-    },
-    {
-      "title": "Dub Chamber",
-      "src": "/soundtracks/club/dub-chamber.mp3",
-      "durationSeconds": 31.475
-    },
-    {
-      "title": "Steel Grid",
-      "src": "/soundtracks/club/steel-grid.mp3",
-      "durationSeconds": 29.091
-    },
-    {
-      "title": "Low Ceiling",
-      "src": "/soundtracks/club/low-ceiling.mp3",
-      "durationSeconds": 30.0,
-      "variationOf": "/soundtracks/club/concrete-pulse.mp3"
-    },
-    {
-      "title": "Relay Room",
-      "src": "/soundtracks/club/relay-room.mp3",
-      "durationSeconds": 30.0,
-      "variationOf": "/soundtracks/club/concrete-pulse.mp3"
     }
   ]
 }
