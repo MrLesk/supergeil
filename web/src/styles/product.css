@@ -20,9 +20,10 @@
   text-wrap: balance;
 }
 
-/* Guided face capture (GuidedFaceCapture.tsx): a round camera preview, a ring of marks around it,
-   and one line of instruction below. */
-.kit-faceguide {
+/* Guided webcam photos: GuidedFaceCapture.tsx for the face and GuidedBodyCapture.tsx for the body.
+   Each shows a camera preview with guide marks, and one line of instruction below.
+   The kit-guide rules are shared by both. The kit-faceguide and kit-bodyguide rules belong to one guide each. */
+.kit-guide {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -30,7 +31,48 @@
   animation: sg-rise var(--dur-slow) var(--ease-out);
 }
 
-/* The square that holds the camera circle and the ring. Everything inside is placed in shares of this square,
+/* The hold line closes while the user holds still: a circle around the face, a frame around the body.
+   The guide sets how long that takes. The shape has pathLength="1", so a dash of 1 is the whole line
+   and an offset of 1 hides all of it. */
+.kit-guide__hold {
+  fill: none;
+  stroke: var(--signal-ok);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: kit-guide-hold linear forwards;
+}
+
+@keyframes kit-guide-hold {
+  to { stroke-dashoffset: 0; }
+}
+
+/* A photo was taken: a white flash over the camera picture, like a camera shutter. */
+@keyframes kit-guide-flash {
+  from { opacity: .85; }
+}
+
+/* The check mark in the middle of the camera picture after a photo. */
+.kit-guide__check {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* "translate" and not "transform": the sg-pop animation uses transform to scale the badge. */
+  translate: -50% -50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: sg-pop var(--dur-base) var(--ease-pop);
+}
+
+/* Face guide: a round camera preview with a ring of marks around it.
+   This square holds the camera circle and the ring. Everything inside is placed in shares of this square,
    so its width is the only size to change. */
 .kit-faceguide__stage {
   position: relative;
@@ -72,23 +114,6 @@
   stroke: var(--signal-ok);
 }
 
-/* The hold ring closes while the user holds still. GuidedFaceCapture.tsx sets how long that takes.
-   The circle has pathLength="1", so a dash of 1 is the whole circle and an offset of 1 hides all of it. */
-.kit-faceguide__hold {
-  fill: none;
-  stroke: var(--signal-ok);
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: kit-faceguide-hold linear forwards;
-}
-
-@keyframes kit-faceguide-hold {
-  to { stroke-dashoffset: 0; }
-}
-
-/* A photo was taken: a white flash over the camera circle, like a camera shutter. */
 .kit-faceguide__flash {
   position: absolute;
   inset: 12%;
@@ -96,29 +121,65 @@
   background: var(--white);
   opacity: 0;
   pointer-events: none;
-  animation: kit-faceguide-flash var(--dur-slow) var(--ease-out);
+  animation: kit-guide-flash var(--dur-slow) var(--ease-out);
 }
 
-@keyframes kit-faceguide-flash {
-  from { opacity: .85; }
+/* Body guide: an upright camera preview with a frame that the whole body must fit in.
+   The preview has the 3:4 shape of the photo. It is as wide as the form, because the user stands two or three
+   metres away. 45vh keeps it inside a low window: the height is then never more than 60% of the window. */
+.kit-bodyguide__stage {
+  position: relative;
+  width: min(100%, 45vh);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--chrome-raised);
 }
 
-/* The check mark in the middle of the camera circle after a photo. */
-.kit-faceguide__check {
+/* The camera picture, flipped like a mirror. "cover" shows the same middle part that the photo keeps. */
+.kit-bodyguide__video {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  /* "translate" and not "transform": the sg-pop animation uses transform to scale the badge. */
-  translate: -50% -50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-ink);
-  animation: sg-pop var(--dur-base) var(--ease-pop);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+/* The drawing of the frame lies over the camera picture. A soft shadow keeps it readable on a bright picture. */
+.kit-bodyguide__frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .6));
+}
+
+/* One corner of the frame. A lit corner changes colour and also gets thicker and solid. So the change shows
+   in the setup wizard too, where --signal-ok is white (see kit-faceguide__mark--lit). */
+.kit-bodyguide__corner {
+  fill: none;
+  stroke: var(--white);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: .45;
+  transition: stroke var(--dur-fast) var(--ease-out), stroke-width var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+
+.kit-bodyguide__corner--lit {
+  stroke: var(--signal-ok);
+  stroke-width: 5;
+  opacity: 1;
+}
+
+.kit-bodyguide__flash {
+  position: absolute;
+  inset: 0;
+  background: var(--white);
+  opacity: 0;
+  pointer-events: none;
+  animation: kit-guide-flash var(--dur-slow) var(--ease-out);
 }
 
 /* Tooltip of a dot in the small backdrop capsule (BackdropPicker.tsx, size "xs"): a black pill with the

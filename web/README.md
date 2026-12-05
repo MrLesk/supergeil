@@ -48,6 +48,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the tilt of the head, and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a long coat do not move with the legs. |
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. |
+| Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
@@ -100,11 +101,14 @@ sentences again after you change them.
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
 | `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. `limbPose.ts` holds the math that bends its arms and legs. |
-| `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's pose: angles for the upper body and the head, directions for the arms and legs. |
+| `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's pose: angles for the upper body and the head, directions for the arms and legs. `poseLandmarker.ts` loads the MediaPipe pose model, for Live movement and for the guided body photo. |
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
-| `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. `photoFromVideo.ts` makes the photo file. The screen is `src/studio/GuidedFaceCapture.tsx`. |
+| `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. The screen is `src/studio/GuidedFaceCapture.tsx`. |
 | `src/assets/face/` | The MediaPipe face model file, from Google (Apache 2.0 licence). |
-| `src/cameraPictures.ts` | Shared by both webcam trackers. It lets a tracker run about once per camera picture, not once per screen refresh. |
+| `src/bodyCapture/` | Guided body photo. It is built like `src/faceCapture/`: `bodyTracker.ts` runs MediaPipe on the webcam picture, and `captureGuide.ts` has the rules and every number that tunes the guide. The screen is `src/studio/GuidedBodyCapture.tsx`. |
+| `src/photoFromVideo.ts` | Shared by the face guide and the body guide. It makes the photo file from the camera picture. |
+| `src/studio/useHoldStillPhoto.ts` | Shared by the face guide and the body guide. It waits until the user holds still, and it shows the check mark after a photo. |
+| `src/cameraPictures.ts` | Shared by the three webcam trackers. It lets a tracker run about once per camera picture, not once per screen refresh. |
 | `src/voice/` | Voice control. `liveSession.ts` is the audio connection to OpenAI. `outfitQuestions.ts` turns the wardrobe into questions and the answers into outfit changes. `useVoiceControl.ts` connects both to the studio. |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
@@ -142,6 +146,9 @@ Differences from the design prototype:
 - The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The
   product shows a round preview with a ring of marks that guides the user, like the face setup on a phone.
   The marks use `--signal-ok`: acid green in the Edit avatar sheet, white in the setup wizard.
+- The webcam can take the body photo too. The prototype only takes face photos by webcam. The product shows
+  an upright preview with a frame. The corners of the frame turn green when the head and the feet are inside,
+  because the user stands too far away to read the words.
 - A webcam photo is saved as the camera sees it. The preview is flipped like a mirror, the photo is not.
 - The three face slots are shown as left, front, right, with the front photo in the middle. The prototype shows
   the front first. The webcam still takes the front photo first.

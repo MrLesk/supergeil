@@ -1,4 +1,5 @@
-// Shared by the two webcam trackers: pose/webcamPoseTracker.ts and faceCapture/faceTracker.ts.
+// Shared by the three webcam trackers: pose/webcamPoseTracker.ts, faceCapture/faceTracker.ts
+// and bodyCapture/bodyTracker.ts.
 
 /** Used when the browser does not tell how many pictures per second the camera delivers. Most webcams deliver 30. */
 const USUAL_PICTURES_PER_SECOND = 30;

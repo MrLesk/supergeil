@@ -1,6 +1,7 @@
 # Pose model
 
-`pose_landmarker_full.task` is the body tracking model for Live movement. `src/pose/webcamPoseTracker.ts` loads it.
+`pose_landmarker_full.task` is the body tracking model for Live movement and for the guided body photo.
+`src/pose/poseLandmarker.ts` loads it.
 
 - Made by Google, for MediaPipe Pose Landmarker. It is not our own work.
 - Licence: Apache 2.0, see <https://www.apache.org/licenses/LICENSE-2.0>.
@@ -10,4 +11,4 @@
 - SHA-256: `4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad`
 
 Google offers three sizes: lite, full and heavy. To use another one, download it from the model page, put it in
-this folder, and change the import in `src/pose/webcamPoseTracker.ts`.
+this folder, and change the import in `src/pose/poseLandmarker.ts`.

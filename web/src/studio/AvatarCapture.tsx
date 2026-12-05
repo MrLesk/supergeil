@@ -4,6 +4,7 @@ import { TextButton } from '../components/core/TextButton';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { UploadSlot } from '../components/overlay/UploadSlot';
 import type { AvatarFiles, FaceAngle, FacePhotos, Photo } from '../types';
+import { GuidedBodyCapture } from './GuidedBodyCapture';
 import { GuidedFaceCapture } from './GuidedFaceCapture';
 
 // The face slots in the order they are shown on screen. The front photo sits in the middle, between the two sides.
@@ -30,8 +31,11 @@ export function toAvatarFiles(face: FacePhotos, body: Photo | null): AvatarFiles
   };
 }
 
-/** The webcam is off (null), starting, running, or not available. */
-type Camera = null | { stream: MediaStream | null; error: string | null };
+/** The section of the form that the webcam takes photos for. */
+type CameraUse = 'face' | 'body';
+
+/** The webcam is off (null), starting, running, or not available. One webcam serves one section at a time. */
+type Camera = null | { use: CameraUse; stream: MediaStream | null; error: string | null };
 
 interface AvatarCaptureProps {
   face: FacePhotos;
@@ -41,10 +45,11 @@ interface AvatarCaptureProps {
 }
 
 /**
- * The photo inputs for an avatar: Face (three angles, by upload or webcam) and Body (one photo).
+ * The photo inputs for an avatar: Face (three angles) and Body (one photo), each by upload or by webcam.
  * Used by the setup wizard and by the Edit avatar sheet. The parent owns the photos.
  *
- * With the webcam, GuidedFaceCapture tells the user how to stand and takes the photos by itself.
+ * With the webcam, GuidedFaceCapture and GuidedBodyCapture tell the user how to stand and take the photos
+ * by themselves.
  */
 export function AvatarCapture({ face, setFace, body, setBody }: AvatarCaptureProps) {
   const [camera, setCamera] = useState<Camera>(null);
@@ -68,14 +73,17 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   // The next photo for the webcam: the first empty slot in WEBCAM_ORDER. Undefined when all three slots are full.
   const nextAngle = WEBCAM_ORDER.find(angle => !face[angle]);
 
-  const toggleCamera = async () => {
-    if (camera) {
-      closeCamera();
-      return;
-    }
+  /** The "Use webcam" button of one section. It turns the webcam on for that section, or off when it was on for it. */
+  const toggleCamera = async (use: CameraUse) => {
+    const wasOnForThisSection = camera?.use === use;
+    // Always turn the running webcam off first. When it was on for the other section, it then starts again
+    // for this one.
+    closeCamera();
+    if (wasOnForThisSection) return;
+
     const run: NonNullable<typeof cameraRun.current> = { stream: null };
     cameraRun.current = run;
-    setCamera({ stream: null, error: null });
+    setCamera({ use, stream: null, error: null });
     try {
       // Ask for a large picture, because the photos are cut out of it. The browser gives the closest size the camera has.
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -89,12 +97,13 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
         return;
       }
       run.stream = stream;
-      // All three slots are full, so the user wants new photos. Empty the slots and start again at the front.
-      if (!nextAngle) setFace({});
-      setCamera({ stream, error: null });
+      // All three face slots are full, so the user wants new photos. Empty the slots and start again at the front.
+      // The body photo is different: the old one stays until the new one replaces it.
+      if (use === 'face' && !nextAngle) setFace({});
+      setCamera({ use, stream, error: null });
     } catch {
       // No camera, or the user refused permission. Stay quiet if the user has already stopped the webcam.
-      if (cameraRun.current === run) setCamera({ stream: null, error: 'No camera found' });
+      if (cameraRun.current === run) setCamera({ use, stream: null, error: 'No camera found' });
     }
   };
 
@@ -108,26 +117,36 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   };
 
   /** GuidedFaceCapture calls this for each photo it takes. */
-  const addWebcamPhoto = (angle: FaceAngle, photo: Photo) => {
+  const addWebcamFacePhoto = (angle: FaceAngle, photo: Photo) => {
     setFacePhoto(angle, photo);
     // Turn the camera off when this photo filled the last empty slot.
     const moreSlotsAreEmpty = WEBCAM_ORDER.some(other => other !== angle && !face[other]);
     if (!moreSlotsAreEmpty) closeCamera();
   };
 
+  /** GuidedBodyCapture calls this for the photo it takes. */
+  const addWebcamBodyPhoto = (photo: Photo) => {
+    setBody(photo);
+    closeCamera();
+  };
+
+  // The webcam as each section sees it: null when the webcam is off or busy with the other section.
+  const faceCamera = camera?.use === 'face' ? camera : null;
+  const bodyCamera = camera?.use === 'body' ? camera : null;
+
   return (
     <div className="kit-capture-set">
       <section className="kit-section">
         <div className="kit-section__head">
           <Eyebrow as="h3">Face</Eyebrow>
-          <TextButton tone="quiet" icon="webcam" onClick={toggleCamera}>
-            {camera ? 'Stop webcam' : nextAngle ? 'Use webcam' : 'Retake with webcam'}
+          <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('face')}>
+            {faceCamera ? 'Stop webcam' : nextAngle ? 'Use webcam' : 'Retake with webcam'}
           </TextButton>
         </div>
-        {!camera ? null
-          : camera.error ? <StatusCaption>{camera.error}. Upload photos instead.</StatusCaption>
-          : !camera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
-          : nextAngle ? <GuidedFaceCapture stream={camera.stream} angle={nextAngle} onCapture={addWebcamPhoto} />
+        {!faceCamera ? null
+          : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
+          : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
+          : nextAngle ? <GuidedFaceCapture stream={faceCamera.stream} angle={nextAngle} onCapture={addWebcamFacePhoto} />
           // The user filled the last slots by upload while the camera was on.
           : <StatusCaption>All three angles captured</StatusCaption>}
         <div className="kit-slots">
@@ -140,7 +159,16 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
         </div>
       </section>
       <section className="kit-section">
-        <div className="kit-section__head"><Eyebrow as="h3">Body</Eyebrow></div>
+        <div className="kit-section__head">
+          <Eyebrow as="h3">Body</Eyebrow>
+          <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('body')}>
+            {bodyCamera ? 'Stop webcam' : body ? 'Retake with webcam' : 'Use webcam'}
+          </TextButton>
+        </div>
+        {!bodyCamera ? null
+          : bodyCamera.error ? <StatusCaption>{bodyCamera.error}. Upload a photo instead.</StatusCaption>
+          : !bodyCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
+          : <GuidedBodyCapture stream={bodyCamera.stream} onCapture={addWebcamBodyPhoto} />}
         <UploadSlot label="Full-body photo" hint="Standing, arms relaxed" icon="person-standing" shape="wide" photo={body} onChange={setBody} />
       </section>
     </div>

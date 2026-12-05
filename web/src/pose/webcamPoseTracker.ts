@@ -1,42 +1,16 @@
 // Live movement: finds the user's body in the webcam picture and reports the pose for the avatar.
 //
-// MediaPipe Pose Landmarker (a body tracking model from Google) does the finding. It runs inside the browser:
-// the model file and the MediaPipe code are served by this website, and no picture leaves the computer.
+// MediaPipe Pose Landmarker (a body tracking model from Google) does the finding. poseLandmarker.ts loads it.
 // poseFromLandmarks.ts turns the body points into the avatar's angles.
-//
-// MediaPipe guide for the web: https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/web_js
 
-import { PoseLandmarker } from '@mediapipe/tasks-vision';
-// MediaPipe's engine is a WebAssembly program: a loader script and a binary file. "?url" makes Vite give us the
-// address of each file, so they always match the installed version of the package.
-import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
-import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-// The "full" model. Google also offers "lite" (faster, less exact) and "heavy" (slower, more exact).
-// To change it: put the new file in src/assets/pose/ and change this import.
-import modelPath from '../assets/pose/pose_landmarker_full.task?url';
 import { forEachCameraPicture } from '../cameraPictures';
 import type { LivePose } from '../types';
 import { poseFromLandmarks } from './poseFromLandmarks';
-
-// Loading MediaPipe and the model takes about a second and downloads over 20 MB from this website.
-// So it happens once, on the first start, and every later start uses the same loaded model.
-let loadingLandmarker: Promise<PoseLandmarker> | null = null;
-
-function loadLandmarker(): Promise<PoseLandmarker> {
-  loadingLandmarker ??= PoseLandmarker.createFromOptions(
-    { wasmLoaderPath, wasmBinaryPath },
-    { baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' }, runningMode: 'VIDEO' },
-  ).catch(error => {
-    // Forget the failed attempt, so the next start tries again.
-    loadingLandmarker = null;
-    throw error;
-  });
-  return loadingLandmarker;
-}
+import { loadPoseLandmarker } from './poseLandmarker';
 
 /**
  * Starts to track the person in a camera stream. Returns the function that stops the tracking.
- * Run one tracking at a time: all of them share one model, and it follows one person.
+ * Run one of these at a time: the model follows one person.
  *
  * `onPose` gets a pose for each new camera picture, or null when no person is in view.
  * `onError` is called once if the tracking cannot start, for example when the model file does not load.
@@ -54,7 +28,7 @@ export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose |
   video.srcObject = stream;
 
   const start = async () => {
-    const landmarker = await loadLandmarker();
+    const landmarker = await loadPoseLandmarker();
     // The user may have stopped Live movement while the model was loading.
     if (stopped) return;
     await video.play();
