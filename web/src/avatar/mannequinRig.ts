@@ -13,7 +13,7 @@
 import {
   BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LatheGeometry,
   Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, SphereGeometry, SplineCurve,
-  Vector2, WebGLRenderer,
+  SRGBColorSpace, Vector2, WebGLRenderer,
 } from 'three';
 import type { Category, Garment, LivePose } from '../types';
 import { bendHangingCloth, createHangingCloth, type ClothWearer, type HangingCloth } from './hangingCloth';
@@ -33,6 +33,7 @@ const OUTLINES: Record<'torso' | 'coat' | 'skirt' | 'arm' | 'leg', Outline> = {
 };
 
 const BODY_HEIGHT_METRES = 1.8;
+const PEDESTAL_HEIGHT = 0.026;
 const HIP_HEIGHT = 0.92;
 const LEG_OFFSET = 0.088;
 
@@ -142,6 +143,34 @@ function lathe(outline: Outline, options: { from?: number; to?: number; grow?: n
   return new LatheGeometry(points, 44);
 }
 
+/** Fine circular brush marks on the silver pedestal. */
+function createBrushedMetalTexture(): CanvasTexture {
+  const size = 256;
+  const half = size / 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d')!;
+  const image = context.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const radius = Math.hypot(x - half, y - half);
+      const angle = Math.atan2(y - half, x - half);
+      const grain = Math.sin(radius * 1.9) * 5 + Math.cos(radius * 4.3 + angle * 2) * 3;
+      const shade = 0.9 + 0.1 * Math.min(1, radius / (half * 0.62));
+      const silver = Math.round((216 + grain) * shade);
+      const offset = (y * size + x) * 4;
+      image.data[offset] = silver;
+      image.data[offset + 1] = silver + 2;
+      image.data[offset + 2] = silver + 5;
+      image.data[offset + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 /** A soft dark ellipse under the feet, painted on a small canvas. */
 function createFloorShadowTexture(): CanvasTexture {
   const SIZE = 128;
@@ -191,6 +220,13 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   const skin = new MeshStandardMaterial({ color: new Color(SKIN_COLOR), roughness: 0.72, metalness: 0, side: DoubleSide });
   const root = new Group();
   scene.add(root);
+  const brushedMetalTex = createBrushedMetalTexture();
+  const pedestalMat = new MeshStandardMaterial({
+    map: brushedMetalTex, color: 0xe8ecf2, metalness: 0.4, roughness: 0.3,
+  });
+  const pedestalMesh = new Mesh(new CylinderGeometry(0.408, 0.420, PEDESTAL_HEIGHT, 72), pedestalMat);
+  pedestalMesh.position.y = -PEDESTAL_HEIGHT * 0.5;
+  root.add(pedestalMesh);
   const body = new Group();
   root.add(body);
   const upperBody = new Group();
@@ -272,7 +308,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     new PlaneGeometry(1.5, 0.95),
     new MeshBasicMaterial({ map: createFloorShadowTexture(), transparent: true, depthWrite: false }),
     scene,
-    mesh => { mesh.rotation.x = -Math.PI / 2; mesh.position.y = 0.001; },
+    mesh => { mesh.rotation.x = -Math.PI / 2; mesh.position.y = -PEDESTAL_HEIGHT + 0.001; },
   );
 
   // --- Clothes ---
@@ -380,7 +416,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     const metresPerPx = BODY_HEIGHT_METRES / figureHeightPx;
     const viewHeightMetres = height * metresPerPx;
     const distance = viewHeightMetres / (2 * Math.tan((camera.fov * Math.PI) / 360));
-    const cameraHeight = viewHeightMetres / 2 - (insetBottom + freeHeightPx * 0.03) * metresPerPx;
+    const cameraHeight = viewHeightMetres / 2 - (insetBottom + freeHeightPx * 0.03) * metresPerPx - PEDESTAL_HEIGHT;
     camera.position.set(0, cameraHeight, distance);
     camera.lookAt(0, cameraHeight, 0);
     camera.near = Math.max(0.5, distance - 3);
@@ -495,6 +531,9 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
       cancelAnimationFrame(frameRequest);
       clearTimeout(zoomTimer);
       resizeObserver.disconnect();
+      pedestalMesh.geometry.dispose();
+      pedestalMat.dispose();
+      brushedMetalTex.dispose();
       renderer.dispose();
       canvas.remove();
     },

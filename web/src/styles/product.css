@@ -768,10 +768,10 @@
     top: -7px;
   }
 
-  /* The dock is so short that the bubble would cover the backdrop dots at the right end of the row above it.
-     So the bubble moves up, above that row. The row is one small control high. */
-  .kit-explainer--wardrobe {
-    bottom: calc(100% + var(--space-3) + var(--size-control-sm) + var(--space-3));
+  /* Include the controls in the measured dock height so the pedestal clears the whole row. */
+  .kit-bottom > .kit-floaters {
+    position: static;
+    margin-bottom: var(--space-3);
   }
 }
 
