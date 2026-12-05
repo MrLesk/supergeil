@@ -46,7 +46,7 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
 | `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. |
-| `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them. |
+| `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
 | `src/services/` | `api.ts` (backend calls, mocked) and `preferences.ts` (what the browser remembers). |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
@@ -73,3 +73,4 @@ Differences from the design prototype:
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
 - The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.
 - A music button sits next to the backdrop dots.
+- The top-left corner shows the Supergeil logo. The prototype shows the `studio.` wordmark there.

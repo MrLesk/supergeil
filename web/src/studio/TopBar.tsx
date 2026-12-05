@@ -1,7 +1,7 @@
 import { Button } from '../components/core/Button';
 import { IconButton } from '../components/core/IconButton';
+import { Logo } from '../components/core/Logo';
 import { TextButton } from '../components/core/TextButton';
-import { Wordmark } from '../components/core/Wordmark';
 
 interface TopBarProps {
   signedIn: boolean;
@@ -12,11 +12,11 @@ interface TopBarProps {
   onSignIn: () => void;
 }
 
-/** Floating top bar: wordmark on the left; "Edit avatar" plus "Sign in" (demo studio) or the account button (signed in) on the right. */
+/** Floating top bar: the Supergeil logo on the left; "Edit avatar" plus "Sign in" (demo studio) or the account button (signed in) on the right. */
 export function TopBar({ signedIn, onEditAvatar, onAccount, onSignIn }: TopBarProps) {
   return (
     <header className="kit-top">
-      <Wordmark />
+      <Logo height={34} />
       <div className="kit-top__actions">
         <TextButton onClick={onEditAvatar}>Edit avatar</TextButton>
         {signedIn
