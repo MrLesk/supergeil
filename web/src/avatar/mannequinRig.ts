@@ -17,6 +17,7 @@ import {
 } from 'three';
 import type { Category, Garment, LivePose } from '../types';
 import { bendHangingCloth, createHangingCloth, type ClothWearer, type HangingCloth } from './hangingCloth';
+import { levelOnPedestal, measureSoles } from './standingFeet';
 import {
   easePose, footReach, keepArmOutsideTorso, keepFootLevel, pointLimb, seenFrom, toRigPose,
   type LimbJoints, type LimbName, type TorsoTube,
@@ -34,7 +35,6 @@ const OUTLINES: Record<'torso' | 'coat' | 'skirt' | 'arm' | 'leg', Outline> = {
 
 const BODY_HEIGHT_METRES = 1.8;
 const PEDESTAL_HEIGHT = 0.026;
-const MANNEQUIN_BASE_Y = -0.008; // Metres relative to the pedestal top.
 const HIP_HEIGHT = 0.92;
 const LEG_OFFSET = 0.088;
 
@@ -228,8 +228,10 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   const pedestalMesh = new Mesh(new CylinderGeometry(0.408, 0.420, PEDESTAL_HEIGHT, 72), pedestalMat);
   pedestalMesh.position.y = -PEDESTAL_HEIGHT * 0.5;
   root.add(pedestalMesh);
+  const figure = new Group();
+  root.add(figure);
   const body = new Group();
-  root.add(body);
+  figure.add(body);
   const upperBody = new Group();
   upperBody.position.y = HIP_HEIGHT;
   body.add(upperBody);
@@ -302,6 +304,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   const leftLeg = createLeg('leftLeg', 1);
   const rightLeg = createLeg('rightLeg', -1);
   const legs = [leftLeg, rightLeg];
+  levelOnPedestal(figure, measureSoles([leftLeg.foot, rightLeg.foot]));
 
   // A skirt and a coat hang from the hips and bend with the figure: see hangingCloth.ts.
   // They hang directly on `body`, which never turns.
@@ -439,20 +442,20 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     // In three.js a positive turn around x moves the face down. A positive nod moves it up, so the sign changes.
     head.rotation.set(-pose.headNod, pose.headTurn, pose.headTilt);
 
-    // The directions of a pose are for the figure before the user turns it on the screen. That is the space of `root`.
+    // The directions of a pose are relative to the standing figure.
     // Each limb needs them in the space of the group that it hangs on.
     for (const arm of arms) {
-      const directions = seenFrom(upperBody, pose.limbs[arm.name], root);
+      const directions = seenFrom(upperBody, pose.limbs[arm.name], figure);
       keepArmOutsideTorso(directions, arm.upper.position, UPPER_ARM_LENGTH, FOREARM_LENGTH, TORSO_TUBE);
       pointLimb(arm, directions);
     }
     for (const leg of legs) {
-      pointLimb(leg, seenFrom(body, pose.limbs[leg.name], root));
+      pointLimb(leg, seenFrom(body, pose.limbs[leg.name], figure));
       keepFootLevel(leg.foot, leg);
     }
     // A bent or spread leg does not reach as far down. The body comes down, so that the lower foot stays on the floor.
     const reach = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH);
-    body.position.y = MANNEQUIN_BASE_Y + reach - (THIGH_LENGTH + SHIN_LENGTH);
+    body.position.y = reach - (THIGH_LENGTH + SHIN_LENGTH);
     // The skirt and the coat follow the new places of the upper body and the thighs.
     for (const cloth of hangingCloths) bendHangingCloth(cloth, clothWearer);
   }
