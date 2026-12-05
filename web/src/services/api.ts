@@ -136,21 +136,32 @@ export async function uploadBodyPhoto(photo: File | undefined): Promise<void> {
 }
 
 /**
- * Upload clothing photos to the local server (/api/garment-3d/jobs). It builds one 3D garment (.glb) per photo, in
- * a version for the male and one for the female mannequin. All builds start at once; the server works through
- * them one after another. A build needs no sign-in.
+ * Upload clothing photos to the local server. It builds one 3D garment (.glb) per photo, in a version for the male
+ * and one for the female mannequin. All builds start at once; the server works through them one after another.
+ *
+ * Starting a build needs a sign-in. Pass `getIdToken` for a signed-in user. Pass null for a visitor of the demo
+ * studio: the build then starts through /api/demo/garment-3d/jobs, which needs no sign-in. That route only works on
+ * this computer's own address. The public tunnel address blocks it, so there a visitor's garment becomes the simple
+ * shape of a failed build. server/src/garment3dRoutes.ts explains why.
  *
  * The server does not say how far a build is. It only says that the build waits, runs, is ready or has failed.
  * ClothesUploadEvents lists what the caller hears about. Call the returned function to stop listening.
  */
-export function batchUploadClothes(items: ClothesUpload[], { onBuildStarted, onReady }: ClothesUploadEvents): () => void {
+export function batchUploadClothes(
+  items: ClothesUpload[],
+  { onBuildStarted, onReady }: ClothesUploadEvents,
+  getIdToken: (() => Promise<string>) | null,
+): () => void {
   let stopped = false;
 
   const processOne = async (item: ClothesUpload) => {
     try {
       const form = new FormData();
       form.append('file', item.file);
-      const startRes = await fetch('/api/garment-3d/jobs', { method: 'POST', body: form });
+      // The token is asked for again for each photo, so it is never out of date.
+      const startRes = getIdToken
+        ? await fetch('/api/garment-3d/jobs', { method: 'POST', body: form, headers: { Authorization: 'Bearer ' + (await getIdToken()) } })
+        : await fetch('/api/demo/garment-3d/jobs', { method: 'POST', body: form });
       if (!startRes.ok) throw new Error(`Garment upload failed (${startRes.status})`);
       const started = (await startRes.json()) as { jobId: string };
 

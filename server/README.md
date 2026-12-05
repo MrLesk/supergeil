@@ -131,16 +131,20 @@ cutout yet goes to OpenAI's image model first.
 
 | Call | Answer |
 | --- | --- |
-| `POST /api/garment-3d/jobs` with a `multipart/form-data` body: the photo as `file` (JPEG, PNG or WebP, up to 20 MB) | Starts a build. Status 202 and `{ "jobId": "…", "status": "queued", … }`. |
+| `POST /api/garment-3d/jobs` with a `multipart/form-data` body: the photo as `file` (JPEG, PNG or WebP, up to 20 MB) | Starts a build. Needs the sign-in header. Status 202 and `{ "jobId": "…", "status": "queued", … }`. |
+| `POST /api/demo/garment-3d/jobs` with the same body | The same for a visitor of the demo studio, without sign-in. |
 | `GET /api/garment-3d/jobs/:jobId` | How far the build is. When the status is `ready`, the answer has `garment` with `cutoutUrl`, `meshUrl`, `category` and `color`. |
 | `GET /api/garment-3d/assets/:jobId/cutout.png` | The garment as a picture without a background. |
 | `GET /api/garment-3d/assets/:jobId/mesh.glb?gender=male` | The 3D garment. `gender` is `male` or `female`. |
 
-Three things to know:
+Four things to know:
 
-- **These calls need no sign-in**, so the demo studio can build clothes too. Anyone who can reach the server can
-  start a build, and a build can cost money at OpenAI. The id of a build is a random UUID, and whoever knows it
-  can download the two files.
+- **Starting a build needs a sign-in**, because a build can cost money at OpenAI. The demo studio starts its
+  builds through `/api/demo/garment-3d/jobs`, which needs no sign-in. The Cloudflare Tunnel blocks every path
+  under `/api/demo` ([guide](../docs/cloudflare-tunnel.md)). So through the public address only a signed-in user
+  can start a build. A visitor there who is not signed in gets a simple shape for an uploaded garment.
+- The three `GET` calls need no sign-in. The id of a build is a random UUID, and whoever knows it can download
+  the two files.
 - The files are in the folder `data/garments_3d/`, one folder per build. They are not in the database, they
   belong to no user, and nothing deletes them.
 - A signed-in user's garment is saved in the database with its photo and the address of its 3D file
@@ -285,6 +289,7 @@ missing. It does not change a table that already exists. That is fine for the de
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
 | `test/wardrobeApi.test.ts` | Tests the routes for the backdrop choice and the uploaded clothes in the same way. |
 | `test/avatarApi.test.ts` | Tests the routes for the 3D head with a stand-in for the head worker. It checks that a head only goes to its own user. |
+| `test/garment3dApi.test.ts` | Tests who may start a 3D clothes build, with a stand-in for the worker. It never builds a garment. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |
 | `test/garmentLabels.test.ts` | Tests the labels route with a stand-in for OpenAI, and the check of OpenAI's answer. It never calls OpenAI. |
 | `test/criticsApi.test.ts` | Checks authentication, image validation and response handling with a stand-in for OpenAI. |

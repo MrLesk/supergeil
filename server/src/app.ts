@@ -47,8 +47,9 @@ function bearerToken(request: Request): string | null {
  *   POST /api/critics/speech  <- { critic, text }    -> MP3 audio       see criticSpeech.ts
  *
  * Every request in this list needs the header "Authorization: Bearer <Auth0 ID token>".
- * Two groups of routes need no sign-in, so that the demo studio can use them: the head build for visitors
- * (/api/demo/avatar..., in avatarRoutes.ts) and the 3D clothes (/api/garment-3d..., in garment3dRoutes.ts).
+ * The 3D clothes are in garment3dRoutes.ts (/api/garment-3d...): starting a build needs the header too.
+ * Only the routes under /api/demo need no sign-in, so that the demo studio can build a head and 3D clothes.
+ * The public tunnel blocks /api/demo (docs/cloudflare-tunnel.md). Their two files say more.
  */
 export function createApp({
   verifyToken, users, avatarOptions, garment3dOptions, startVoiceSession = startVoiceSessionAtOpenAi,
@@ -177,7 +178,7 @@ export function createApp({
 
   registerAvatarRoutes(app, users, forSignedInUser, avatarOptions);
   registerWardrobeRoutes(app, users, forSignedInUser);
-  registerGarment3dRoutes(app, garment3dOptions);
+  registerGarment3dRoutes(app, forSignedInUser, garment3dOptions);
 
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found.' });

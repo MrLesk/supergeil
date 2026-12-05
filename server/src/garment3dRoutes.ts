@@ -1,20 +1,27 @@
 // Single-image-to-3D photorealistic garment generation routes (/api/garment-3d/*).
 //
 //   POST /api/garment-3d/jobs                       <- multipart form with "file" (one clothing photo)
-//                                                   -> 202 { jobId, status }
+//                                                   -> 202 { jobId, status }       needs the sign-in header
+//   POST /api/demo/garment-3d/jobs                  the same for visitors of the demo studio, without sign-in
 //   GET  /api/garment-3d/jobs/:jobId                -> { jobId, status, step, message, garment?: { cutoutUrl, meshUrl, category, color } }
 //   GET  /api/garment-3d/assets/:assetId/cutout.png -> transparent RGBA garment cutout
 //   GET  /api/garment-3d/assets/:assetId/mesh.glb   -> 4K PBR 3D garment .glb (?gender=male|female)
 //
-// These routes need no sign-in, so the demo studio can use them too. The id of a build (a random UUID) is the only
-// key to its files: whoever knows the id can download the cutout and the mesh. The files stay on the disk, in
-// GARMENTS_3D_DIR. They are not in the database and they belong to no user.
+// Starting a build can cost money at OpenAI and keeps the graphics chip busy. So a start needs a sign-in, or it
+// comes through the route for visitors. That route begins with /api/demo, and the public tunnel blocks every path
+// under /api/demo (docs/cloudflare-tunnel.md). So only someone at this computer can start a build without sign-in.
+// Do not add a start route outside /api/demo that needs no sign-in.
+//
+// The three GET routes need no sign-in: an <img> tag and the 3D loader cannot send the header. The id of a build
+// (a random UUID) is the only key to its files: whoever knows the id can download the cutout and the mesh.
+// The files stay on the disk, in GARMENTS_3D_DIR. They are not in the database and they belong to no user.
 // The build itself runs in the Python worker: ../../head_worker/garment_pipeline.py.
 
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Express, Response } from 'express';
+import type { Express, Request, Response } from 'express';
+import type { ForSignedInUser } from './auth.ts';
 import { readMultipartForm, UploadError } from './binaryHttp.ts';
 import { GARMENTS_3D_DIR, HEAD_WORKER_URL } from './config.ts';
 import { PHOTO_TYPES } from './garmentLabels.ts';
@@ -65,11 +72,12 @@ function streamDiskFile(filePath: string, contentType: string, response: Respons
   createReadStream(filePath).pipe(response);
 }
 
-export function registerGarment3dRoutes(app: Express, options: Garment3dRouteOptions = {}): void {
+export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSignedInUser, options: Garment3dRouteOptions = {}): void {
   const garmentsDir = options.garmentsDir ?? GARMENTS_3D_DIR;
   const workerUrl = options.workerUrl ?? HEAD_WORKER_URL;
 
-  app.post('/api/garment-3d/jobs', async (request, response) => {
+  /** Saves the uploaded photo and starts its build at the worker. Both start routes below use this. */
+  async function startBuild(request: Request, response: Response): Promise<void> {
     let form: FormData;
     try {
       form = await readMultipartForm(request, MAX_CLOTHES_UPLOAD_BYTES);
@@ -125,7 +133,12 @@ export function registerGarment3dRoutes(app: Express, options: Garment3dRouteOpt
       step: payload.step,
       message: payload.message,
     });
-  });
+  }
+
+  // For a signed-in user. The build belongs to no user, the sign-in only decides who may start one.
+  app.post('/api/garment-3d/jobs', forSignedInUser((_user, request, response) => startBuild(request, response)));
+  // For a visitor of the demo studio. Keep this path under /api/demo: see the note at the top of this file.
+  app.post('/api/demo/garment-3d/jobs', startBuild);
 
   app.get('/api/garment-3d/jobs/:jobId', async (request, response) => {
     const jobId = String(request.params.jobId ?? '');

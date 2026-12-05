@@ -260,7 +260,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         stillProcessing -= 1;
         if (stillProcessing === 0) explainer.show('clothesReady');
       },
-    });
+    // The last value: a signed-in user starts the builds with their sign-in, a visitor of the demo studio (null) without.
+    }, signedIn ? getIdToken : null);
     uploadStoppers.current.push(stop);
   };
 

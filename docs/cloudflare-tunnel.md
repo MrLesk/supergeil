@@ -5,7 +5,7 @@ The tunnel gives the demo a stable HTTPS address while it runs on your Mac. Use 
 ## Set up the hostname and login once
 
 1. Install the connector on the Mac with `brew install cloudflared`.
-2. Create a dedicated, remotely managed Cloudflare Tunnel named `supergeil`. Apply these ingress rules in order. The first rule keeps the local guest avatar API private because it shares a single avatar and upload area. The public mirror can use its built-in mannequin, and signed-in users can use their own avatars.
+2. Create a dedicated, remotely managed Cloudflare Tunnel named `supergeil`. Apply these ingress rules in order. The first rule keeps the local guest avatar API private because it shares a single avatar and upload area. It also blocks the start of a 3D clothes build without sign-in (`/api/demo/garment-3d/jobs`), because a build can cost money at OpenAI: through the tunnel, a visitor who is not signed in gets a simple shape for an uploaded garment. The public mirror can use its built-in mannequin, and signed-in users can use their own avatars.
 
    ```bash
    cf tunnels config update <TUNNEL_ID> --tunnel-config-ingress '[
