@@ -1,0 +1,44 @@
+# Supergeil
+
+Supergeil is a smart mirror project for trying on clothes virtually. Users create a 3D avatar of themselves, then upload clothing photos to see how each item looks on their avatar.
+
+## Planned features
+
+### Minimum viable product (MVP)
+
+- Create an account.
+- Generate a photorealistic 3D head from uploaded face photos.
+- Automatically select a mannequin size based on the user's gender, height, and weight.
+- Try on clothes virtually using uploaded clothing photos.
+
+### Version 1 (V1)
+
+- Track body movement with a webcam.
+- Get feedback on outfits from six stylists, each with a custom voice and music.
+- Control the mirror by voice.
+
+## Tech demo
+
+### Website
+
+- React
+- Three.js
+
+### 3D head pipeline
+
+1. Start with three photos of the user's face, one from the front and one from each side.
+2. Use an image model to normalize the photos so all three have a consistent format.
+3. Generate a photorealistic 3D head with a model running locally on Alex's MacBook Pro with an M5 chip and 32 GB of RAM.
+
+### Body pipeline
+
+Generate adjustable 3D mannequins. Use the user's gender, height, and weight to set the mannequin's shape.
+
+### Clothes pipeline
+
+1. Use an image model to normalize the uploaded clothing photos.
+2. Use a fast model to turn those photos into 3D clothing models.
+
+### Potential tools
+
+- FASHN VTON v1.5
