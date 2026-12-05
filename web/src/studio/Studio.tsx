@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Session } from '../auth/useSession';
 import { MannequinAvatar } from '../avatar/MannequinAvatar';
+import { Button } from '../components/core/Button';
 import { IconButton } from '../components/core/IconButton';
 import { MirrorViewport } from '../components/mirror/MirrorViewport';
 import { PipPreview } from '../components/mirror/PipPreview';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
+import { CriticsSheet } from '../critics/CriticsSheet';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
@@ -60,7 +62,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
-  const [sheet, setSheet] = useState<null | 'avatar' | 'account'>(null);
+  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'critics'>(null);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
 
   // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
@@ -216,13 +218,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     if (result.avatarFiles) buildAvatar(result.avatarFiles);
   };
 
-  // The small controls that float just above the dock: webcam preview on the left; backdrop, music, voice control and Clear outfit on the right.
+  // Outfit feedback and webcam preview on the left, mirror controls on the right.
   const floaters = (
     <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
-      {liveCamera
-        ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
-        // The empty element keeps the right-hand group on the right.
-        : <span />}
+      <div className="kit-floaters__feedback">
+        {liveCamera
+          ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
+          : null}
+        <Button size="sm" aria-haspopup="dialog" onClick={() => setSheet('critics')}>Get outfit feedback</Button>
+      </div>
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
         <IconButton icon={musicOn ? 'volume-2' : 'volume-x'} label="Music" variant="chrome" size="sm" aria-pressed={musicOn} onClick={toggleMusic} />
@@ -258,6 +262,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         </div>
         {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
+        {sheet === 'critics' ? <CriticsSheet outfit={wornGarments} onClose={() => setSheet(null)} /> : null}
       </MirrorViewport>
       {wizardOpen ? (
         <Onboarding

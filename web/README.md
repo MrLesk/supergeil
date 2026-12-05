@@ -22,6 +22,9 @@ npm run dev
 Then open <http://localhost:5173>. The port is fixed so it matches the local Auth0 settings.
 For a shareable HTTPS link to this dev server, see the [Cloudflare Tunnel setup](../docs/cloudflare-tunnel.md).
 
+Select **Get outfit feedback** above the wardrobe to open six imagined styling notes about the outfit in the mirror.
+The written feedback uses garment details and runs in the browser.
+
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
 "Your details did not load." Voice control also needs the server.
