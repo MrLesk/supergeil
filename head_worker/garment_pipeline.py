@@ -191,11 +191,19 @@ def normalize_clothing_cutout_if_needed(src_path: Path, out_cutout_path: Path, a
             if ff[seed[1], seed[0]] > 0:
                 cv2.floodFill(ff, mask, seed, 128)
         true_bg = ff == 128
-        alpha = np.where(true_bg, 0, 255).astype(np.uint8)
-        alpha = cv2.GaussianBlur(cv2.erode(alpha, np.ones((3, 3), np.uint8), iterations=1), (0, 0), 0.8)
-        rgba = np.dstack([rgb, alpha])
-        Image.fromarray(rgba).save(out_cutout_path)
-        return rgba, round(time.perf_counter() - t0, 2)
+        fg_mask = ~true_bg
+        fg_frac = float(fg_mask.mean())
+        top_edge_fg = float(fg_mask[:3, :].mean())
+        bot_edge_fg = float(fg_mask[-3:, :].mean())
+        side_edge_fg = float(max(fg_mask[:, :3].mean(), fg_mask[:, -3:].mean()))
+        # Only use the fast studio shortcut when the garment sits cleanly framed with clear margins on all sides.
+        # On-model white-background photos touch the top or bottom edges (neck, legs, hands) and must be isolated by OpenAI.
+        if 0.10 < fg_frac < 0.72 and top_edge_fg < 0.04 and bot_edge_fg < 0.04 and side_edge_fg < 0.08:
+            alpha = np.where(true_bg, 0, 255).astype(np.uint8)
+            alpha = cv2.GaussianBlur(cv2.erode(alpha, np.ones((3, 3), np.uint8), iterations=1), (0, 0), 0.8)
+            rgba = np.dstack([rgb, alpha])
+            Image.fromarray(rgba).save(out_cutout_path)
+            return rgba, round(time.perf_counter() - t0, 2)
 
     # General cluttered/worn photo -> canonicalize with OpenAI gpt-image-2.6-sunburst
     client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
@@ -890,16 +898,36 @@ def generate_3d_garment_glb(
     else:
         def _run_hy3d():
             pipe_obj = hy3d_pipe() if callable(hy3d_pipe) and not hasattr(hy3d_pipe, "enable_flashvdm") else hy3d_pipe
-            mesh_out = pipe_obj(
-                image=pil_sq,
-                num_inference_steps=8,
-                octree_resolution=octree_res,
-                num_chunks=20000,
-                generator=torch.Generator("cpu").manual_seed(42),
-                output_type="trimesh",
-            )[0]
-            torch.mps.empty_cache()
-            return mesh_out
+            attempts = [
+                (42, octree_res, 8, False),
+                (123, 192, 10, False),
+                (777, 128, 12, True),
+            ]
+            last_exc = None
+            for seed, res_oct, n_steps, smooth_in in attempts:
+                try:
+                    img_in = pil_sq
+                    if smooth_in:
+                        arr_s = np.asarray(pil_sq).copy()
+                        arr_s[:, :, 3] = cv2.dilate(arr_s[:, :, 3], np.ones((5, 5), np.uint8), iterations=1)
+                        arr_s[:, :, :3] = cv2.GaussianBlur(arr_s[:, :, :3], (0, 0), 1.5)
+                        img_in = Image.fromarray(arr_s)
+                    mesh_out = pipe_obj(
+                        image=img_in,
+                        num_inference_steps=n_steps,
+                        octree_resolution=res_oct,
+                        num_chunks=20000,
+                        generator=torch.Generator("cpu").manual_seed(seed),
+                        output_type="trimesh",
+                    )[0]
+                    torch.mps.empty_cache()
+                    if len(mesh_out.faces) > 200:
+                        return mesh_out
+                except Exception as exc:
+                    last_exc = exc
+                    print(f"[garment_pipeline] Hunyuan3D attempt (seed={seed}, res={res_oct}) failed: {exc}", flush=True)
+                    torch.mps.empty_cache()
+            raise RuntimeError(f"Hunyuan3D failed after all retries: {last_exc}")
 
         if gpu_lock is not None:
             with gpu_lock:
