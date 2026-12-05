@@ -99,7 +99,7 @@ export function CriticsSheet({ outfit, signedIn, unavailableReason, captureOutfi
       <header className="sg-sheet__head critics-sheet__head">
         <div>
           <h2 className="sg-sheet__title" id="critics-title">The critics</h2>
-          <p className="sg-sheet__desc">Six imagined takes from GPT, based on a frame of your mirror avatar.</p>
+          <p className="sg-sheet__desc">Six imagined takes on your outfit, inspired by fashion icons.</p>
         </div>
         <IconButton icon="x" label="Close outfit feedback" variant="ghost" onClick={onClose} />
       </header>
@@ -125,7 +125,7 @@ export function CriticsSheet({ outfit, signedIn, unavailableReason, captureOutfi
             </section>
             {canReview && !signedIn ? (
               <div className="critics-review__status">
-                <p>Sign in to get GPT outfit feedback.</p>
+                <p>Sign in to get feedback from the fashion icons.</p>
                 <Button size="sm" onClick={() => void onSignIn()}>Sign in</Button>
               </div>
             ) : null}
