@@ -300,9 +300,11 @@ def enforce_smooth_cloth_drape_clearance(
     b_verts: np.ndarray,
     b_nrms: np.ndarray,
     category: str,
+    is_sleeveless: bool = False,
+    is_short_or_skirt: bool = False,
 ) -> np.ndarray:
-    """Ensure 3D garment sits strictly ON TOP OF the intact mannequin (>= 11-18mm clearance)
-    using a 12-hop diffused lift field so cloth drapes smoothly over anatomy without shrink-wrap bumps!"""
+    """Ensure 3D garment sits strictly ON TOP OF the intact mannequin (>= 16-24mm clearance)
+    using bidirectional (Garment<->Body) contact detection + 22-hop diffused lift so 0% of skin pokes through!"""
     nv = len(v)
     rows = np.concatenate([canon_faces[:, 0], canon_faces[:, 1], canon_faces[:, 1], canon_faces[:, 2], canon_faces[:, 2], canon_faces[:, 0]])
     cols = np.concatenate([canon_faces[:, 1], canon_faces[:, 0], canon_faces[:, 2], canon_faces[:, 1], canon_faces[:, 0], canon_faces[:, 2]])
@@ -311,58 +313,85 @@ def enforce_smooth_cloth_drape_clearance(
     deg = np.maximum(np.asarray(A.sum(axis=1)).ravel(), 1.0)
 
     b_tree = cKDTree(b_verts)
-    dists, nearest_idx = b_tree.query(v, k=1)
-    rel = v - b_verts[nearest_idx]
-    signed_d = np.sum(rel * b_nrms[nearest_idx], axis=-1)
+    min_clear = 0.024 if category == "outerwear" else 0.017
+    v_cur = v.copy()
 
-    min_clear = 0.022 if category == "outerwear" else 0.016
-    if category in ("tops", "outerwear"):
-        active = (v[:, 1] < 1.518) & (v[:, 1] > 0.55) & (dists < 0.090)
-    else:
-        active = (v[:, 1] < 1.02) & (v[:, 1] > 0.065) & (dists < 0.090)
+    for pass_idx in range(3):
+        dists, nearest_idx = b_tree.query(v_cur, k=1)
+        rel = v_cur - b_verts[nearest_idx]
+        signed_d = np.sum(rel * b_nrms[nearest_idx], axis=-1)
 
-    raw_need = np.zeros(nv, dtype=np.float64)
-    need_mask = active & (signed_d < min_clear)
-    if not need_mask.any():
-        return v
+        if category in ("tops", "outerwear"):
+            active = (v_cur[:, 1] < 1.518) & (v_cur[:, 1] > 0.55) & (dists < 0.16)
+        else:
+            active = (v_cur[:, 1] < 1.02) & (v_cur[:, 1] > 0.065) & (dists < 0.16)
 
-    raw_need[need_mask] = min_clear - signed_d[need_mask]
-    # Diffuse lift envelope across 22 mesh hops so localized contact bridges across anatomy like tense tailored cloth!
-    lift = raw_need.copy()
-    nrm_field = b_nrms[nearest_idx].copy()
-    for _ in range(22):
-        lift = np.maximum(raw_need, 0.96 * ((A @ lift) / deg))
-        nrm_field = 0.5 * nrm_field + 0.5 * ((A @ nrm_field) / deg[:, None])
+        raw_need = np.zeros(nv, dtype=np.float64)
+        nrm_accum = b_nrms[nearest_idx].copy()
 
-    nrm_len = np.maximum(np.linalg.norm(nrm_field, axis=-1, keepdims=True), 1e-6)
-    nrm_field /= nrm_len
+        need_mask = active & (signed_d < min_clear)
+        if need_mask.any():
+            raw_need[need_mask] = min_clear - signed_d[need_mask]
 
-    # Never push the depressed inner neck funnel back up into the throat!
-    if category in ("tops", "outerwear"):
-        r_neck = np.sqrt((v[:, 0] / 0.062) ** 2 + ((v[:, 2] - 0.022) / 0.056) ** 2)
-        neck_lock = np.clip((r_neck - 0.85) / 0.30, 0.0, 1.0)
-        lift = np.where(v[:, 1] > 1.445, lift * neck_lock, lift)
-    else:
-        r_waist = np.sqrt((v[:, 0] / 0.130) ** 2 + ((v[:, 2] - 0.005) / 0.088) ** 2)
-        waist_lock = np.clip((r_waist - 0.85) / 0.30, 0.0, 1.0)
-        lift = np.where(v[:, 1] > 0.965, lift * waist_lock, lift)
+        # Reverse Body -> Garment check: guarantee every covered body vertex sits strictly INSIDE the garment!
+        g_tree = cKDTree(v_cur)
+        if category in ("tops", "outerwear"):
+            if is_sleeveless:
+                b_cov_mask = (b_verts[:, 1] > 0.90) & (b_verts[:, 1] < 1.445) & (np.abs(b_verts[:, 0]) < 0.165)
+            else:
+                b_cov_mask = (b_verts[:, 1] > 0.89) & (b_verts[:, 1] < 1.455) & ~((b_verts[:, 1] >= 1.435) & ((b_verts[:, 0] / 0.074) ** 2 + ((b_verts[:, 2] - 0.018) / 0.062) ** 2 < 1.0))
+        else:
+            y_lo = 0.52 if is_short_or_skirt else 0.115
+            b_cov_mask = (b_verts[:, 1] > y_lo) & (b_verts[:, 1] < 0.965) & (np.abs(b_verts[:, 0]) < 0.215)
 
-    v_lifted = v + lift[:, None] * nrm_field
-    # Gently smooth only lifted regions so muscle peaks never leave sharp imprints in sweaters or trousers
-    v_sm = taubin_smooth_mesh(v_lifted, canon_faces, steps=4)
-    w_sm = np.clip(lift / 0.008, 0.0, 1.0)[:, None]
-    v_out = v_lifted * (1.0 - 0.65 * w_sm) + v_sm * (0.65 * w_sm)
-    # Re-verify strict minimum clearance after smoothing
-    dists2, idx2 = b_tree.query(v_out, k=1)
-    sd2 = np.sum((v_out - b_verts[idx2]) * b_nrms[idx2], axis=-1)
-    fix_mask = active & (sd2 < min_clear - 0.002)
-    if category in ("tops", "outerwear"):
-        fix_mask = fix_mask & ~((v_out[:, 1] > 1.445) & (r_neck < 1.05))
-    else:
-        fix_mask = fix_mask & ~((v_out[:, 1] > 0.965) & (r_waist < 1.05))
-    if fix_mask.any():
-        v_out[fix_mask] += ((min_clear - 0.001) - sd2[fix_mask])[:, None] * b_nrms[idx2[fix_mask]]
-    return v_out
+        b_cov_pts = b_verts[b_cov_mask]
+        b_cov_nrm = b_nrms[b_cov_mask]
+        if len(b_cov_pts) > 0:
+            _, g_near = g_tree.query(b_cov_pts, k=8)
+            for k_col in range(8):
+                gi = g_near[:, k_col]
+                proj = np.sum((v_cur[gi] - b_cov_pts) * b_cov_nrm, axis=-1)
+                deficit = min_clear - proj
+                push_m = deficit > 0.0
+                if push_m.any():
+                    gi_p = gi[push_m]
+                    def_p = deficit[push_m]
+                    nrm_p = b_cov_nrm[push_m]
+                    np.maximum.at(raw_need, gi_p, def_p)
+                    nrm_accum[gi_p] = nrm_p
+
+        if raw_need.max() < 1e-4:
+            break
+
+        hops = 20 if pass_idx == 0 else (12 if pass_idx == 1 else 5)
+        decay = 0.96 if pass_idx == 0 else 0.90
+        lift = raw_need.copy()
+        nrm_field = nrm_accum.copy()
+        for _ in range(hops):
+            lift = np.maximum(raw_need, decay * ((A @ lift) / deg))
+            nrm_field = 0.5 * nrm_field + 0.5 * ((A @ nrm_field) / deg[:, None])
+
+        nrm_len = np.maximum(np.linalg.norm(nrm_field, axis=-1, keepdims=True), 1e-6)
+        nrm_field /= nrm_len
+
+        if category in ("tops", "outerwear"):
+            r_neck = np.sqrt((v_cur[:, 0] / 0.062) ** 2 + ((v_cur[:, 2] - 0.022) / 0.056) ** 2)
+            neck_lock = np.clip((r_neck - 0.85) / 0.30, 0.0, 1.0)
+            lift = np.where(v_cur[:, 1] > 1.445, lift * neck_lock, lift)
+        else:
+            r_waist = np.sqrt((v_cur[:, 0] / 0.130) ** 2 + ((v_cur[:, 2] - 0.005) / 0.088) ** 2)
+            waist_lock = np.clip((r_waist - 0.85) / 0.30, 0.0, 1.0)
+            lift = np.where(v_cur[:, 1] > 0.965, lift * waist_lock, lift)
+
+        v_lifted = v_cur + lift[:, None] * nrm_field
+        if pass_idx < 2:
+            v_sm = taubin_smooth_mesh(v_lifted, canon_faces, steps=3)
+            w_sm = np.clip(lift / 0.010, 0.0, 1.0)[:, None]
+            v_cur = v_lifted * (1.0 - 0.55 * w_sm) + v_sm * (0.55 * w_sm)
+        else:
+            v_cur = v_lifted
+
+    return v_cur
 
 
 def fit_and_carve_garment_onto_mannequin(
@@ -464,8 +493,8 @@ def fit_and_carve_garment_onto_mannequin(
                     gb = v[arm_mask & (np.abs(v[:, 1] - yg) < 0.032)]
                     bb = b_arm[np.abs(b_arm[:, 1] - yg) < 0.032]
                     if len(gb) > 10 and len(bb) > 10:
-                        dx_grid.append(float(np.clip(np.median(bb[:, 0]) - np.median(gb[:, 0]), -0.045, 0.045)))
-                        dz_grid.append(float(np.clip(np.median(bb[:, 2]) - np.median(gb[:, 2]), -0.055, 0.075)))
+                        dx_grid.append(float(np.clip(np.median(bb[:, 0]) - np.median(gb[:, 0]), -0.115, 0.115)))
+                        dz_grid.append(float(np.clip(np.median(bb[:, 2]) - np.median(gb[:, 2]), -0.095, 0.095)))
                     else:
                         dx_grid.append(0.0)
                         dz_grid.append(0.0)
@@ -543,8 +572,8 @@ def fit_and_carve_garment_onto_mannequin(
                     gb = v[leg_mask & (np.abs(v[:, 1] - yg) < 0.035)]
                     bb = b_leg[np.abs(b_leg[:, 1] - yg) < 0.035]
                     if len(gb) > 8 and len(bb) > 8:
-                        dx_g.append(float(np.clip(np.median(bb[:, 0]) - np.median(gb[:, 0]), -0.045, 0.045)))
-                        dz_g.append(float(np.clip(np.median(bb[:, 2]) - np.median(gb[:, 2]), -0.045, 0.045)))
+                        dx_g.append(float(np.clip(np.median(bb[:, 0]) - np.median(gb[:, 0]), -0.145, 0.145)))
+                        dz_g.append(float(np.clip(np.median(bb[:, 2]) - np.median(gb[:, 2]), -0.095, 0.095)))
                     else:
                         dx_g.append(0.0)
                         dz_g.append(0.0)
@@ -566,9 +595,13 @@ def fit_and_carve_garment_onto_mannequin(
         v[waist_zone] = v_sm[waist_zone]
         keep_faces = faces
 
-    # Enforce smooth 12-hop cloth-drape outward clearance so every 3D garment sits strictly ON TOP OF the intact mannequin!
+    # Enforce smooth bidirectional cloth-drape outward clearance so every 3D garment sits strictly ON TOP OF the intact mannequin!
     c_faces = canon_faces_from_split(ext_orig_idx, faces, len(v))
-    v = enforce_smooth_cloth_drape_clearance(v, c_faces, b_verts, b_nrms, category=category)
+    slv_flag = bool(category in ("tops", "outerwear") and is_sleeveless)
+    shrt_flag = bool(category == "bottoms" and (is_skirt or is_short))
+    v = enforce_smooth_cloth_drape_clearance(
+        v, c_faces, b_verts, b_nrms, category=category, is_sleeveless=slv_flag, is_short_or_skirt=shrt_flag
+    )
 
     v_final_ext = v[ext_orig_idx]
     return v_final_ext, keep_faces, uvs

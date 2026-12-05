@@ -194,90 +194,22 @@ def assign_smooth_capsule_weights_if_needed(mesh_obj, arm_obj):
                 vgroups[bname].add([v.index], nw, "REPLACE")
 
 
-def tuck_anterior_throat_posture(mesh_obj):
-    """Gently refine excessive forward lower-neck lean (z = 1.466..1.546m) before extracting DefaultHead & MannequinBody
-    so the lower neck rises vertically from the clavicles without a protruding anterior bulge."""
-    bm = bmesh.new()
-    bm.from_mesh(mesh_obj.data)
-    bm.verts.ensure_lookup_table()
-
-    for v in bm.verts:
-        z = v.co.z
-        if 1.466 <= z <= 1.546 and abs(v.co.x) < 0.092:
-            # Smooth bell curve peaking at z = 1.500m, zero at 1.466m (clavicles) and zero at 1.546m (chin)
-            if z <= 1.500:
-                t = (z - 1.466) / 0.034
-            else:
-                t = (1.546 - z) / 0.046
-            t = max(0.0, min(1.0, t))
-            bell = t * t * (3.0 - 2.0 * t)
-            tx = max(0.0, min(1.0, (0.090 - abs(v.co.x)) / 0.032))
-            w = bell * tx
-            # In Blender, -Y is front (+Z in Three.js). Pull excess forward bulge (-v.co.y > 0.052) gently back ~11mm at peak.
-            front_z = -v.co.y
-            if front_z > 0.048:
-                excess = front_z - 0.048
-                front_new = 0.048 + excess * (1.0 - 0.42 * w)
-                v.co.y = -front_new
-
-    bm.to_mesh(mesh_obj.data)
-    bm.free()
-    mesh_obj.data.update()
-
-
 def slice_head_keep_sculpted_neck(mesh_obj, full_height: float) -> dict:
-    """Slice strictly above the trapezius (z ~ 1.528m) so shoulder slopes stay 100% untouched, then smoothly recess
-    only the central neck core (r < 0.074m, z > 1.493m) downward & inward into an internal socket cap (z <= 1.500m)."""
+    """Keep 100% of the natural uncut CC0 shoulders, clavicles, trapezius sweep, and sculpted lower neck up to z = 1.540m!
+    Slice cleanly at z = 1.548m and taper ONLY the top inner plug (z > 1.540m) inward so it stays inside mounted 3D heads."""
     bm = bmesh.new()
     bm.from_mesh(mesh_obj.data)
     bm.verts.ensure_lookup_table()
 
-    # Determine true anatomical neck center around z = 1.492..1.504m
-    ring_ys = [-v.co.y for v in bm.verts if 1.490 <= v.co.z <= 1.504 and abs(v.co.x) < 0.070]
-    cz_gl = 0.5 * (min(ring_ys) + max(ring_ys)) if ring_ys else -0.003
+    ring_ys = [-v.co.y for v in bm.verts if 1.534 <= v.co.z <= 1.544 and abs(v.co.x) < 0.082]
+    cz_gl = 0.5 * (min(ring_ys) + max(ring_ys)) if ring_ys else 0.025
     cx_gl = 0.0
     neck_cx_bl = cx_gl
     neck_cy_bl = -cz_gl
 
-    # 1. Measure clean neck-column radii at z = 1.504..1.518m (just above trapezius slope) BEFORE slicing/recessing!
-    profile_heights = [1.490, 1.496, 1.502]
-    n_angles = 36
-    profile_radii: list[list[float]] = []
-    neck_pts_gl = [
-        (v.co.x, v.co.z, -v.co.y)
-        for v in bm.verts
-        if 1.504 <= v.co.z <= 1.520 and math.hypot(v.co.x - cx_gl, (-v.co.y) - cz_gl) < 0.074
-    ]
-    for hy_idx, _hy in enumerate(profile_heights):
-        base_ease = (2 - hy_idx) * 0.0015
-        row: list[float] = []
-        for ai in range(n_angles):
-            ang = -math.pi + (ai + 0.5) * (2.0 * math.pi / n_angles)
-            best_r = 0.061
-            best_da = 999.0
-            in_sector: list[float] = []
-            for (px, _py, pz) in neck_pts_gl:
-                dx = px - cx_gl
-                dz = pz - cz_gl
-                r = math.hypot(dx, dz)
-                pa = math.atan2(dz, dx)
-                da = abs((pa - ang + math.pi) % (2.0 * math.pi) - math.pi)
-                if da <= (math.pi / n_angles) * 1.5:
-                    in_sector.append(r)
-                if da < best_da:
-                    best_da = da
-                    best_r = r
-            val = (sum(in_sector) / len(in_sector) if in_sector else best_r) + base_ease
-            row.append(round(min(max(val, 0.053), 0.066), 5))
-        row_sm = [
-            round(0.25 * row[(i - 1) % n_angles] + 0.5 * row[i] + 0.25 * row[(i + 1) % n_angles], 5)
-            for i in range(n_angles)
-        ]
-        profile_radii.append(row_sm)
-
-    # 2. Slice high at z ~ 1.528m (well above trapezius shoulders!) so bisect_plane NEVER touches shoulder geometry!
-    plane_co = Vector((0.0, neck_cy_bl - 0.010, 1.528))
-    plane_no = Vector((0.0, -0.18, 0.9836)).normalized()
+    # Slice horizontally at z = 1.548m (100% above trapezius, across the vertical neck cylinder just below the chin)
+    plane_co = Vector((0.0, neck_cy_bl, 1.548))
+    plane_no = Vector((0.0, 0.0, 1.0))
 
     geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
     res = bmesh.ops.bisect_plane(
@@ -294,51 +226,79 @@ def slice_head_keep_sculpted_neck(mesh_obj, full_height: float) -> dict:
     if cut_edges:
         bmesh.ops.edgeloop_fill(bm, edges=cut_edges)
 
-    # 3. Recess ONLY the central neck core (r < 0.076m, z > 1.492m) smoothly inward (r -> 0.030m) & downward (z <= 1.499m),
-    # leaving trapezius shoulders (|x| >= 0.076m) 100% untouched!
+    # Taper ONLY the top inner peg (z > 1.538m) inward so everything up to z = 1.538m stays 100% untouched anatomy!
     for v in bm.verts:
-        if v.co.z > 1.492:
+        if v.co.z > 1.538:
             dx = v.co.x - neck_cx_bl
             dy = v.co.y - neck_cy_bl
-            r = math.hypot(dx, dy)
-            if r < 0.078:
-                t_rad = max(0.0, min(1.0, (0.078 - r) / 0.014))
-                s_rad = t_rad * t_rad * (3.0 - 2.0 * t_rad)
-                t_up = max(0.0, min(1.0, (v.co.z - 1.492) / 0.022))
-                s_up = t_up * t_up * (3.0 - 2.0 * t_up)
-                w = s_rad * s_up
-                if r > 1e-5:
-                    r_target = min(r, 0.028)
-                    r_new = r * (1.0 - w) + r_target * w
-                    v.co.x = neck_cx_bl + (dx / r) * r_new
-                    v.co.y = neck_cy_bl + (dy / r) * r_new
-                z_recessed = 1.492 + (v.co.z - 1.492) * 0.18
-                v.co.z = v.co.z * (1.0 - w) + z_recessed * w
+            t_up = max(0.0, min(1.0, (v.co.z - 1.538) / 0.010))
+            shrink = 1.0 - 0.28 * (t_up * t_up * (3.0 - 2.0 * t_up))
+            v.co.x = neck_cx_bl + dx * shrink
+            v.co.y = neck_cy_bl + dy * shrink
 
     if cut_verts:
         for v in cut_verts:
-            v.co.x = neck_cx_bl + (v.co.x - neck_cx_bl) * 0.45
-            v.co.y = neck_cy_bl + (v.co.y - neck_cy_bl) * 0.45
-            v.co.z = min(v.co.z, 1.499)
+            v.co.x = neck_cx_bl + (v.co.x - neck_cx_bl) * 0.72
+            v.co.y = neck_cy_bl + (v.co.y - neck_cy_bl) * 0.72
 
     bmesh.ops.triangulate(bm, faces=list(bm.faces))
-    zs = [v.co.z for v in bm.verts if abs(v.co.x) < 0.070]
-
-    socket_meta = {
-        "neckCenterX": round(cx_gl, 5),
-        "neckCenterZ": round(cz_gl, 5),
-        "neckWeldY": 1.494,
-        "neckTopY": round(max(zs), 5),
-        "neckRadiusX": 0.062,
-        "neckRadiusZ": 0.060,
-        "profileHeights": profile_heights,
-        "profileRadii": profile_radii,
-    }
-
     bm.to_mesh(mesh_obj.data)
     bm.free()
     mesh_obj.data.update()
-    return socket_meta
+    return {"neckCenterX": round(cx_gl, 5), "neckCenterZ": round(cz_gl, 5)}
+
+
+def measure_decimated_neck_meta(mesh_obj, cx_gl: float, cz_gl: float) -> dict:
+    """Measure exact 36-angle neck surface R(y, theta) AFTER decimation so runtime head welding matches final GLB vertices to 0.01mm!"""
+    verts = mesh_obj.data.vertices
+    profile_heights = [1.528, 1.534, 1.540]
+    n_angles = 36
+    profile_radii: list[list[float]] = []
+    neck_pts_gl = [
+        (v.co.x, v.co.z, -v.co.y)
+        for v in verts
+        if 1.522 <= v.co.z <= 1.543 and math.hypot(v.co.x - cx_gl, (-v.co.y) - cz_gl) < 0.098
+    ]
+    for hy in profile_heights:
+        slab = [(px, pz) for (px, py, pz) in neck_pts_gl if abs(py - hy) <= 0.004]
+        if len(slab) < 16:
+            slab = [(px, pz) for (px, py, pz) in neck_pts_gl if abs(py - hy) <= 0.0085]
+        row: list[float] = []
+        for ai in range(n_angles):
+            ang = -math.pi + (ai + 0.5) * (2.0 * math.pi / n_angles)
+            best_r = 0.064
+            best_da = 999.0
+            in_sector: list[float] = []
+            for (px, pz) in slab:
+                dx = px - cx_gl
+                dz = pz - cz_gl
+                r = math.hypot(dx, dz)
+                pa = math.atan2(dz, dx)
+                da = abs((pa - ang + math.pi) % (2.0 * math.pi) - math.pi)
+                if da <= (math.pi / n_angles) * 1.5:
+                    in_sector.append(r)
+                if da < best_da:
+                    best_da = da
+                    best_r = r
+            val = sum(in_sector) / len(in_sector) if in_sector else best_r
+            row.append(round(val, 5))
+        row_sm = [
+            round(0.25 * row[(i - 1) % n_angles] + 0.5 * row[i] + 0.25 * row[(i + 1) % n_angles], 5)
+            for i in range(n_angles)
+        ]
+        profile_radii.append(row_sm)
+
+    zs = [v.co.z for v in verts if abs(v.co.x) < 0.085]
+    return {
+        "neckCenterX": round(cx_gl, 5),
+        "neckCenterZ": round(cz_gl, 5),
+        "neckWeldY": 1.536,
+        "neckTopY": round(max(zs), 5),
+        "neckRadiusX": 0.068,
+        "neckRadiusZ": 0.061,
+        "profileHeights": profile_heights,
+        "profileRadii": profile_radii,
+    }
 
 
 def create_tailored_garment_shell(
@@ -510,9 +470,6 @@ def process_gender(gender: str, src_mesh_name: str, out_glb: Path) -> dict:
     bpy.ops.pose.armature_apply(selected=False)
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Refine excessive anterior lower-throat lean on src_obj before extracting DefaultHead so both share exact collar geometry
-    tuck_anterior_throat_posture(src_obj)
-
     # Extract sculpted DefaultHead (shown when user has not built a custom photo head yet!)
     bpy.ops.object.select_all(action="DESELECT")
     src_obj.select_set(True)
@@ -525,8 +482,8 @@ def process_gender(gender: str, src_mesh_name: str, out_glb: Path) -> dict:
 
     bm_h = bmesh.new()
     bm_h.from_mesh(default_head_obj.data)
-    plane_co_h = Vector((0.0, 0.0, 1.498))
-    plane_no_h = Vector((0.0, -0.08, 0.9968)).normalized()
+    plane_co_h = Vector((0.0, -0.025, 1.537))
+    plane_no_h = Vector((0.0, 0.0, 1.0))
     bmesh.ops.bisect_plane(
         bm_h,
         geom=list(bm_h.verts) + list(bm_h.edges) + list(bm_h.faces),
@@ -552,16 +509,17 @@ def process_gender(gender: str, src_mesh_name: str, out_glb: Path) -> dict:
     arm_mod_h = default_head_obj.modifiers.new(name="Armature", type="ARMATURE")
     arm_mod_h.object = arm_obj
 
-    # Now slice off template cranium/face on MannequinBody, keeping sculpted neck + recording 4x36 radial neck table
+    # Now slice off template cranium/face on MannequinBody, keeping sculpted neck, decimate, then record exact post-decimation neck radii!
     bpy.ops.object.select_all(action="DESELECT")
     src_obj.select_set(True)
     bpy.context.view_layer.objects.active = src_obj
-    socket_meta = slice_head_keep_sculpted_neck(src_obj, target_full_h)
+    neck_center = slice_head_keep_sculpted_neck(src_obj, target_full_h)
 
     # Keep ~42k crisp smooth triangles so clavicles, serratus, abs, navel, fingers, knees, and toes look super realistic!
     dec = src_obj.modifiers.new(name="Dec", type="DECIMATE")
     dec.ratio = min(1.0, 42000.0 / max(len(src_obj.data.polygons), 1))
     bpy.ops.object.modifier_apply(modifier=dec.name)
+    socket_meta = measure_decimated_neck_meta(src_obj, neck_center["neckCenterX"], neck_center["neckCenterZ"])
 
     src_obj.name = "MannequinBody"
     src_obj.data.name = f"MannequinBody_{gender}_Mesh"

@@ -67,7 +67,7 @@ function streamDiskFile(filePath: string, contentType: string, response: Respons
   response.status(200);
   response.setHeader('Content-Type', contentType);
   response.setHeader('Content-Length', String(stat.size));
-  response.setHeader('Cache-Control', 'private, max-age=3600');
+  response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   createReadStream(filePath).pipe(response);
 }
@@ -162,14 +162,15 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
 
     const job = (await workerResponse.json()) as WorkerGarmentJob;
     if (job.status === 'ready' && job.result) {
+      const ver = existsSync(job.result.maleGlbPath) ? Math.floor(statSync(job.result.maleGlbPath).mtimeMs) : Date.now();
       response.json({
         jobId: job.jobId,
         status: 'ready',
         step: job.step,
         message: job.message,
         garment: {
-          cutoutUrl: `/api/garment-3d/assets/${jobId}/cutout.png`,
-          meshUrl: `/api/garment-3d/assets/${jobId}/mesh.glb`,
+          cutoutUrl: `/api/garment-3d/assets/${jobId}/cutout.png?v=${ver}`,
+          meshUrl: `/api/garment-3d/assets/${jobId}/mesh.glb?v=${ver}`,
           category: job.result.category,
           color: job.result.color,
         },
