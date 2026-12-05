@@ -25,6 +25,7 @@ import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
 import { TagFilterSheet } from './TagFilterSheet';
 import { TopBar } from './TopBar';
+import { useAvatarReadySound } from './useAvatarReadySound';
 import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
 
@@ -71,6 +72,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
   const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
+  const prepareAvatarReadySound = useAvatarReadySound();
   // Explainer bubbles tell the audience of the demo what the app is doing. Their texts are in explainer/explainerBubbles.ts.
   const explainer = useExplainer();
 
@@ -194,8 +196,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   };
 
   // --- Avatar build ---
-  const buildAvatar = async (files: AvatarFiles) => {
+  const buildAvatar = async (files: AvatarFiles, preparedSound?: () => void) => {
     if (buildStep !== null) return;
+    const hasPhotos = files.body || Object.values(files.face).some(Boolean);
+    const playReadySound = preparedSound ?? (hasPhotos ? prepareAvatarReadySound() : undefined);
     setSheet(null);
     try {
       setBuildStep(0);
@@ -203,6 +207,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       setBuildStep(1);
       await api.uploadBodyPhoto(files.body);
       updatePreferences({ avatarBuilt: true });
+      playReadySound?.();
     } catch (error) {
       console.error('Avatar build failed', error);
     } finally {
@@ -257,11 +262,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   // --- Setup wizard ---
   const finishSetup = async (result: SetupResult) => {
+    const playReadySound = result.avatarFiles ? prepareAvatarReadySound() : undefined;
     // This throws when the server did not save. The wizard then stays open and shows the error.
     await saveBodyProfile(await getIdToken(), result.bodyProfile);
     updatePreferences({ mood: result.mood });
     setWizardOpen(false);
-    if (result.avatarFiles) buildAvatar(result.avatarFiles);
+    if (result.avatarFiles) await buildAvatar(result.avatarFiles, playReadySound);
   };
 
   // Outfit feedback and webcam preview on the left, mirror controls on the right.
