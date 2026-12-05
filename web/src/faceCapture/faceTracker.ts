@@ -12,6 +12,7 @@ import { FaceLandmarker, type FaceLandmarkerResult } from '@mediapipe/tasks-visi
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import modelPath from '../assets/face/face_landmarker.task?url';
+import { forEachCameraPicture } from '../cameraPictures';
 
 /** One measurement of the face in one camera picture. */
 export interface FaceReading {
@@ -68,28 +69,17 @@ function loadLandmarker(): Promise<FaceLandmarker> {
  */
 export function startFaceTracking(video: HTMLVideoElement, onFace: (face: FaceReading | null) => void, onError: () => void): () => void {
   let stopped = false;
-  let landmarker: FaceLandmarker | null = null;
-  let frameRequest = 0;
+  let stopPictures = () => {};
 
-  /**
-   * Runs once for each new camera picture while the tracking is on. requestVideoFrameCallback asks the browser
-   * for exactly that. Do not use requestAnimationFrame here: it runs once per screen refresh, which is 2 to 4
-   * times more often than a camera delivers pictures, and the model would look at the same picture again and again.
-   */
-  const trackFrame = () => {
-    if (stopped || !landmarker) return;
-    frameRequest = video.requestVideoFrameCallback(trackFrame);
-
-    // This call blocks the page for a few milliseconds while the model runs.
-    const result = landmarker.detectForVideo(video, performance.now());
-    onFace(readFace(result, video.videoWidth, video.videoHeight));
-  };
-
-  loadLandmarker().then(loaded => {
+  loadLandmarker().then(landmarker => {
     // The user may have closed the camera while the model was loading.
     if (stopped) return;
-    landmarker = loaded;
-    frameRequest = video.requestVideoFrameCallback(trackFrame);
+
+    stopPictures = forEachCameraPicture(video, () => {
+      // This call blocks the page for a few milliseconds while the model runs.
+      const result = landmarker.detectForVideo(video, performance.now());
+      onFace(readFace(result, video.videoWidth, video.videoHeight));
+    });
   }).catch(error => {
     if (stopped) return;
     console.error('Face tracking could not start', error);
@@ -98,7 +88,7 @@ export function startFaceTracking(video: HTMLVideoElement, onFace: (face: FaceRe
 
   return () => {
     stopped = true;
-    video.cancelVideoFrameCallback(frameRequest);
+    stopPictures();
   };
 }
 

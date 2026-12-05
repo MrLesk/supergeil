@@ -104,6 +104,7 @@ sentences again after you change them.
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
 | `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. `photoFromVideo.ts` makes the photo file. The screen is `src/studio/GuidedFaceCapture.tsx`. |
 | `src/assets/face/` | The MediaPipe face model file, from Google (Apache 2.0 licence). |
+| `src/cameraPictures.ts` | Shared by both webcam trackers. It lets a tracker run about once per camera picture, not once per screen refresh. |
 | `src/voice/` | Voice control. `liveSession.ts` is the audio connection to OpenAI. `outfitQuestions.ts` turns the wardrobe into questions and the answers into outfit changes. `useVoiceControl.ts` connects both to the studio. |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |

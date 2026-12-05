@@ -14,6 +14,7 @@ import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?ur
 // The "full" model. Google also offers "lite" (faster, less exact) and "heavy" (slower, more exact).
 // To change it: put the new file in src/assets/pose/ and change this import.
 import modelPath from '../assets/pose/pose_landmarker_full.task?url';
+import { forEachCameraPicture } from '../cameraPictures';
 import type { LivePose } from '../types';
 import { poseFromLandmarks } from './poseFromLandmarks';
 
@@ -44,9 +45,7 @@ function loadLandmarker(): Promise<PoseLandmarker> {
  */
 export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose | null) => void, onError: () => void): () => void {
   let stopped = false;
-  let landmarker: PoseLandmarker | null = null;
-  let frameRequest = 0;
-  let lastVideoTime = -1;
+  let stopPictures = () => {};
 
   // MediaPipe reads pictures from a <video> element. This one is never added to the page.
   const video = document.createElement('video');
@@ -54,28 +53,20 @@ export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose |
   video.playsInline = true;
   video.srcObject = stream;
 
-  /** Runs once per screen refresh while the tracking is on. */
-  const trackFrame = () => {
-    if (stopped || !landmarker) return;
-    frameRequest = requestAnimationFrame(trackFrame);
-    // The screen refreshes more often than the camera delivers pictures. Only look at new pictures.
-    if (video.currentTime === lastVideoTime) return;
-    lastVideoTime = video.currentTime;
-
-    // This call blocks the page for a few milliseconds while the model runs.
-    const result = landmarker.detectForVideo(video, performance.now());
-    // The model looks for one person. Without a person the list is empty.
-    const person = result.worldLandmarks[0];
-    onPose(person ? poseFromLandmarks(person) : null);
-  };
-
   const start = async () => {
-    const loaded = await loadLandmarker();
+    const landmarker = await loadLandmarker();
     // The user may have stopped Live movement while the model was loading.
     if (stopped) return;
-    landmarker = loaded;
     await video.play();
-    frameRequest = requestAnimationFrame(trackFrame);
+    if (stopped) return;
+
+    stopPictures = forEachCameraPicture(video, () => {
+      // This call blocks the page for a few milliseconds while the model runs.
+      const result = landmarker.detectForVideo(video, performance.now());
+      // The model looks for one person. Without a person the list is empty.
+      const person = result.worldLandmarks[0];
+      onPose(person ? poseFromLandmarks(person) : null);
+    });
   };
 
   start().catch(error => {
@@ -87,7 +78,7 @@ export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose |
 
   return () => {
     stopped = true;
-    cancelAnimationFrame(frameRequest);
+    stopPictures();
     video.srcObject = null;
   };
 }
