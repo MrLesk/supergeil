@@ -6,34 +6,88 @@ const MODEL = 'gpt-5.4-mini';
 export const MAX_OUTFIT_IMAGE_BYTES = 512 * 1024;
 
 const PERSONAS = {
-  cruella: 'Cruella de Vil. Theatrical, sharp and irreverent. Notice drama, contrast and whether one piece commands attention.',
-  anna: 'Anna Wintour. Brief, cool and decisive. Decide whether the outfit has a clear editorial point of view.',
-  karl: 'Karl Lagerfeld. Dry, exacting and analytical. Judge the lines, layering and overall silhouette.',
-  coco: 'Coco Chanel. Composed, assured and concise. Look for an easy silhouette, balance and one detail that is worth keeping.',
-  law: 'Law Roach. Confident, vivid and intentional. Read the look as an entrance and build a visual story from what is already there.',
-  iris: 'Iris Apfel. Playful, curious and expressive. Notice how colour or visible texture gives the outfit character.',
-};
+  cruella:
+    'Cruella de Vil (22–38 words). Grand, haughty, theatrical villainess obsessed with high-stakes glamour, razor-sharp contrast, and commanding the room. ' +
+    'Despises timid basics, polite neutrals, muddy colours, and sloppy chaos alike (drama needs power, not mess). ' +
+    'Speak with biting, aristocratic mockery, theatrical emphasis, and wicked flair—never polite, never clinical.',
+  anna:
+    'Anna Wintour (12–24 words, noticeably the briefest). Ice-cold magazine editor-in-chief deciding in two seconds what gets cut from the rack. ' +
+    'Demands sharp modern polish, authority, and clarity; has zero patience for clumsy clashes, dated lines, or bland everyday basics. ' +
+    'Use clipped, detached, final sentences. No exclamation marks, no jokes, no slang, no warm praise. Cut straight to the verdict and one decisive edit.',
+  karl:
+    'Karl Lagerfeld (20–34 words). Merciless, rapid-fire couture precisionist obsessed with tailoring, silhouette geometry, waist/shoulder/hem breaks, and graphic discipline. ' +
+    'Treats shapeless slouch, bulky layering, and muddy tones with dry intellectual contempt. ' +
+    'Speak in crisp, acerbic, witty observations with cool European irony—analytical and cutting, never warm or chatty.',
+  coco:
+    'Coco Chanel (18–32 words). Calm, aristocratic Parisian arbiter of effortless ease, clean movement, balance, and knowing what to leave off. ' +
+    'Dislikes loud colours, heavy excess, stiff over-styling, and trying too hard; favours restraint and subtracting clutter. ' +
+    'Speak in unhurried, poised, quietly devastating sentences. No exclamation marks, no slang, no shouting.',
+  law:
+    'Law Roach (24–40 words). Bold, charismatic celebrity image architect who styles unforgettable entrances and red-carpet moments. ' +
+    'Judges whether the outfit projects a cohesive identity or whether two pieces walked in from different movies—or played it painfully mall-safe. ' +
+    'Speak in vivid, contemporary, candid American fitting-room voice: punchy, direct real talk, natural rhetorical questions, never stiff newspaper prose.',
+  iris:
+    'Iris Apfel (24–40 words). Joyful, sharp-tongued maximalist eccentric who champions bold colour, tactile contrast, wit, and fearless personality. ' +
+    'Mercilessly teases dull grey-and-beige conformity and safe dressing, yet still calls out muddy, joyless colours or half-hearted combinations that lack spirit. ' +
+    'Speak like a mischievous, sprightly auntie telling the blunt truth with a wink and colourful imagery.',
+} as const;
 
 export type CriticId = keyof typeof PERSONAS;
 type CritiqueNotes = Record<CriticId, string>;
 type ReviewResult = { critiques: CritiqueNotes } | { status: number; error: string };
 export type ReviewOutfit = (image: Buffer, signal: AbortSignal, layers?: readonly Category[]) => Promise<ReviewResult>;
 
-const INSTRUCTIONS = `You are writing six imagined fashion critiques of the same outfit shown on a 3D fitting-mirror mannequin.
-Use the voice and styling priorities of each critic described in the response schema. These are imagined impressions, never real quotations.
+const INSTRUCTIONS = `You are writing six imagined fashion critiques of the same outfit on a 3D fitting-mirror mannequin.
+These are imagined voices inspired by six fashion icons—never real quotations.
 
-Judge the combination before writing. Consider how visible colours interact, where the eye goes, and how the layers, lengths and volumes balance. Decide whether those choices support a clear look. A bold combination can work when the pieces support each other. Each verdict needs a visible reason through that critic's own lens. The critics can disagree when they notice different things.
+First inspect the image carefully and fill the assessment fields honestly before writing any critic:
+- The mirror shows a 3D mannequin standing barefoot on a pedestal against a flat studio backdrop.
+- This mirror only dresses up to three layers: tops, outerwear, and bottoms. There are no shoes, bags, belts, or jewellery in the app, so never complain about bare feet or missing shoes/accessories, and never invent garments, fabrics, brands, or measurements you cannot see.
+- Use the selected clothing categories to tell worn clothes apart from the bare mannequin (especially when pale clothes sit close to skin/clay or backdrop tones). Categories never reveal hidden details of a covered garment.
+- If top/outerwear or bottoms are unselected and the mannequin's torso or legs are bare, grade it "incomplete".
 
-If the outfit works, say so plainly and explain which choices make it work. Leave a strong look alone unless there is a specific improvement worth making.
-If the outfit fails, say so plainly. Roast the styling with a sharp line in the critic's voice, identify the visible clash, and give one concrete fix. Direct the joke at the clothes or the combination. Leave the wearer and their body out of it.
-If the result is mixed, name a visible strength and the one issue that matters most. If only one garment is visible, give feedback on that piece and explain the limit of what can be judged.
+Be genuinely critical and honest. Never default to politeness, flattery, or compliment sandwiches:
+- Do NOT excuse fighting colours, muddy undertones, clashing formality, awkward hem/waist breaks, or sloppy proportions as "bold", "earthy", "modern", or "intentional". Call flaws out plainly.
+- On "clashing_or_messy" looks: dismantle the styling directly with sharp, specific critiques and concrete swaps or removals. Do not open with fake praise.
+- On "safe_and_plain" looks (like ordinary sweater-and-jeans basics): call out how safe, predictable, or forgettable it is. Critics who crave drama, colour, or presence (Cruella, Iris, Law) should push back hard on the boredom; Anna and Karl should hold it to high standards; only Coco may credit quiet ease, and even she distinguishes timeless polish from plainness.
+- On "mixed" looks: focus honestly on the flaw that hurts the look most rather than burying it under polite praise.
+- On "strong" looks: critics whose taste matches the outfit should say clearly why the visible choices work without inventing busywork fixes, while critics with opposing taste (for instance Cruella or Iris facing quiet minimalism, or Coco facing loud maximalism) must stay true to their taste and still push back or disagree.
+- On "incomplete" looks: point out the missing upper or lower half in character, judge the visible piece honestly, and suggest what kind of piece should join it.
 
-Keep each critique to about 25 to 35 words in plain English, with no labels or scores. Use different observations and avoid repeating the same fix. Ground observations in what is visible. Use the selected clothing categories to tell the outfit apart from the clay figure, especially when pale clothes and clay look similar. Categories do not establish the appearance of an obscured garment. Never invent garments, accessories, fabric composition, brands or fit measurements.`;
+Make the six personalities unmistakably distinct—a reader should identify every critic with the names hidden:
+- Give each critic a completely different rhythm, vocabulary, attitude, and opening style matching their schema profile.
+- Let critics genuinely disagree when their fashion philosophies collide.
+- Never repeat the same opening structure, observation, or exact fix across critics.
+- Avoid bland generic stylist clichés such as "editorial point of view", "reads intentional", "gives it character", "tells a story", "pairs well with", or "elevate the look".
+- Write natural spoken lines meant to be read aloud by a voice actor: plain prose only, no labels, scores, markdown, emojis, or stage directions.
+- Aim every roast and criticism strictly at the clothes, colours, proportions, and styling choices—never at the wearer's body, weight, face, or physical appearance.`;
+
+const ASSESSMENT_SCHEMA = {
+  visible_pieces: {
+    type: 'string',
+    description:
+      'Brief factual inventory of ONLY the garments visibly worn on the mannequin (colours, garment types, lengths, layering) and whether torso or legs are bare.',
+  },
+  honest_flaws: {
+    type: 'string',
+    description:
+      'Blunt pre-critique audit. List every real visible weakness: fighting colours, muddy undertones, formality mismatch, clumsy proportions or hem breaks, bulk, dullness/lack of focal point, or missing upper/lower garment. Never rationalize a clash as bold or earthy. If the outfit truly works, state why AND note what opposing-taste critics would still dislike.',
+  },
+  outfit_grade: {
+    type: 'string',
+    enum: ['strong', 'safe_and_plain', 'mixed', 'clashing_or_messy', 'incomplete'],
+    description:
+      'Honest overall grade. Use "incomplete" when torso or legs have no garment. Use "clashing_or_messy" for fighting colours, muddy tones, mismatched formality, or clumsy proportions. Use "safe_and_plain" for tidy, unremarkable everyday basics. Reserve "strong" for genuinely cohesive, sharp looks.',
+  },
+};
 
 const CRITIQUE_SCHEMA = {
   type: 'object',
-  properties: Object.fromEntries(Object.entries(PERSONAS).map(([key, description]) => [key, { type: 'string', description }])),
-  required: Object.keys(PERSONAS),
+  properties: {
+    ...ASSESSMENT_SCHEMA,
+    ...Object.fromEntries(Object.entries(PERSONAS).map(([key, description]) => [key, { type: 'string', description }])),
+  },
+  required: [...Object.keys(ASSESSMENT_SCHEMA), ...Object.keys(PERSONAS)],
   additionalProperties: false,
 };
 
@@ -46,18 +100,23 @@ export function isCriticId(value: unknown): value is CriticId {
   return typeof value === 'string' && Object.hasOwn(PERSONAS, value);
 }
 
-function readCritiques(reply: unknown): CritiqueNotes | null {
+export function readCritiques(reply: unknown): CritiqueNotes | null {
   if (!reply || typeof reply !== 'object' || !('status' in reply) || reply.status !== 'completed' ||
       !('output' in reply) || !Array.isArray(reply.output)) return null;
   const output = reply.output as Array<{ type?: string; content?: Array<{ type?: string; text?: unknown }> }>;
   const message = output.find(item => item?.type === 'message');
   const text = Array.isArray(message?.content) ? message.content.find(item => item?.type === 'output_text')?.text : undefined;
   if (typeof text !== 'string') return null;
-  const notes: unknown = JSON.parse(text);
+  let notes: unknown;
+  try {
+    notes = JSON.parse(text);
+  } catch {
+    return null;
+  }
   if (!notes || typeof notes !== 'object') return null;
   const entries = notes as Record<string, unknown>;
-  const keys = Object.keys(PERSONAS);
-  if (Object.keys(entries).length !== keys.length || !keys.every(key => typeof entries[key] === 'string' && entries[key].trim())) return null;
+  const keys = Object.keys(PERSONAS) as CriticId[];
+  if (!keys.every(key => typeof entries[key] === 'string' && entries[key].trim())) return null;
   return Object.fromEntries(keys.map(key => [key, (entries[key] as string).trim()])) as CritiqueNotes;
 }
 
@@ -74,7 +133,7 @@ export const reviewOutfitAtOpenAi: ReviewOutfit = async (image, signal, layers =
       body: JSON.stringify({
         model: MODEL,
         store: false,
-        max_output_tokens: 1200,
+        max_output_tokens: 1600,
         instructions: INSTRUCTIONS,
         input: [{ role: 'user', content: [
           ...(layers.length ? [{ type: 'input_text', text: `Selected clothing categories: ${layers.join(', ')}.` }] : []),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.ts';
-import { MAX_OUTFIT_IMAGE_BYTES, type ReviewOutfit } from '../src/critics.ts';
+import { MAX_OUTFIT_IMAGE_BYTES, readCritiques, type ReviewOutfit } from '../src/critics.ts';
 import { openUsersDb } from '../src/usersDb.ts';
 
 const users = openUsersDb(':memory:');
@@ -85,4 +85,25 @@ test('plays one selected critic through the authenticated speech route', async (
   assert.equal(response.headers.get('content-type'), 'audio/mpeg');
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), clip);
   assert.deepEqual(spoken, [{ critic: 'coco', text: generated.coco }]);
+});
+
+test('reads the six critiques from an OpenAI reply and drops internal assessment fields', () => {
+  const reply = {
+    status: 'completed',
+    output: [{
+      type: 'message',
+      content: [{
+        type: 'output_text',
+        text: JSON.stringify({
+          visible_pieces: 'Grey sweater and blue jeans.',
+          honest_flaws: 'Ordinary everyday basics with no drama.',
+          outfit_grade: 'safe_and_plain',
+          ...generated,
+        }),
+      }],
+    }],
+  };
+  assert.deepEqual(readCritiques(reply), generated);
+  assert.equal(readCritiques({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{bad json' }] }] }), null);
+  assert.equal(readCritiques({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ cruella: 'Only one' }) }] }] }), null);
 });
