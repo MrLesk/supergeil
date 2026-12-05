@@ -1,0 +1,226 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import type { Session } from '../auth/useSession';
+import { MannequinAvatar } from '../avatar/MannequinAvatar';
+import { IconButton } from '../components/core/IconButton';
+import { MirrorViewport } from '../components/mirror/MirrorViewport';
+import { PipPreview } from '../components/mirror/PipPreview';
+import { BackdropPicker } from '../components/overlay/BackdropPicker';
+import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
+import * as api from '../services/api';
+import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
+import type { AvatarFiles, Category, Filter, Garment, LivePose, Outfit } from '../types';
+import { AccountSheet } from './AccountSheet';
+import { EditAvatarSheet } from './EditAvatarSheet';
+import { useDockInset, useStageLayout } from './layout';
+import { Onboarding, type SetupResult } from './Onboarding';
+import { TopBar } from './TopBar';
+import { WardrobeDock } from './WardrobeDock';
+
+const EMPTY_OUTFIT: Outfit = { tops: null, outerwear: null, bottoms: null };
+// The order in which garments are layered on the avatar, bottom layer first.
+const LAYER_ORDER: Category[] = ['bottoms', 'tops', 'outerwear'];
+const MAX_FILES_PER_UPLOAD = 20;
+
+/** Live movement: the webcam is off (null), starting, running, or not available. */
+type LiveCamera = null | { stream: MediaStream | null; error: string | null };
+
+interface StudioProps {
+  session: Session;
+  /** Why the last sign-in failed, or null. */
+  signInError: string | null;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => void;
+}
+
+/**
+ * The whole product is this one screen: the mirror with the avatar, the wardrobe dock and two small sheets.
+ * The setup wizard covers it on first use. This component owns the state; the pieces it renders only display it.
+ */
+export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProps) {
+  const signedIn = session.kind === 'user';
+  // Preferences are stored per user. The demo studio has its own entry.
+  const userKey = signedIn ? session.userId : 'demo';
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const layout = useStageLayout(stageRef);
+  const side = layout === 'side';
+  const inset = useDockInset(dockRef, side);
+
+  const [preferences, setPreferences] = useState(() => loadPreferences(userKey));
+  // The wizard opens by itself for a signed-in user who has not finished setup, and to show a failed sign-in.
+  const [wizardOpen, setWizardOpen] = useState(() => (signedIn && !preferences.setupDone) || signInError !== null);
+  const [sheet, setSheet] = useState<null | 'avatar' | 'account'>(null);
+
+  // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
+  const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
+  const [outfit, setOutfit] = useState<Outfit>(DEMO_OUTFIT);
+  const [filter, setFilter] = useState<Filter>('all');
+  // How many "put on" requests are still running. The fitting feedback shows while this is above zero.
+  const [fittingCount, setFittingCount] = useState(0);
+  // Index of the avatar build step in progress, or null when no avatar is being built.
+  const [buildStep, setBuildStep] = useState<number | null>(null);
+
+  const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
+  const [livePose, setLivePose] = useState<LivePose | null>(null);
+  // The running Live movement session. A ref, because stopping it must reach the newest one, not the one from an old render.
+  const liveRun = useRef<{ unsubscribe: () => void; stream: MediaStream | null } | null>(null);
+  // Functions that stop listening for uploads that are still in the queue.
+  const uploadStoppers = useRef<Array<() => void>>([]);
+
+  const updatePreferences = (change: Partial<Preferences>) => {
+    const next = { ...preferences, ...change };
+    setPreferences(next);
+    savePreferences(userKey, next);
+  };
+
+  const wornGarments = useMemo(
+    () => LAYER_ORDER.map(category => garments.find(garment => garment.id === outfit[category])).filter(garment => garment !== undefined),
+    [garments, outfit],
+  );
+
+  // --- Try-on ---
+  const toggleGarment = (garment: Garment) => {
+    const isOn = outfit[garment.category] === garment.id;
+    // Show the change at once. The backend call only drives the fitting feedback.
+    setOutfit(current => ({ ...current, [garment.category]: isOn ? null : garment.id }));
+    if (isOn) return;
+    setFittingCount(count => count + 1);
+    api.equipGarment(garment.id, true)
+      .catch(error => console.error('Could not put the garment on', error))
+      .finally(() => setFittingCount(count => count - 1));
+  };
+
+  const removeGarment = (garment: Garment) => {
+    setGarments(list => list.filter(item => item.id !== garment.id));
+    setOutfit(current => (current[garment.category] === garment.id ? { ...current, [garment.category]: null } : current));
+  };
+
+  // --- Clothes upload ---
+  const addClothes = (files: File[]) => {
+    const images = files.filter(file => file.type.startsWith('image/')).slice(0, MAX_FILES_PER_UPLOAD);
+    if (!images.length) return;
+    const batch = Date.now();
+    const uploads: api.ClothesUpload[] = images.map((file, index) => ({
+      id: `upload-${batch}-${index}`,
+      file,
+      name: file.name.replace(/\.[^.]+$/, ''),
+      previewUrl: URL.createObjectURL(file),
+    }));
+    // Each photo appears at the start of the rail at once, as a processing tile.
+    const processing: Garment[] = uploads.map(upload => ({
+      id: upload.id, name: upload.name, category: api.guessCategory(upload.name), src: upload.previewUrl, status: 'processing',
+    }));
+    setGarments(list => [...processing, ...list]);
+    setFilter('all');
+    const stop = api.batchUploadClothes(uploads, (id, ready) => {
+      setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, status: 'ready' } : item)));
+    });
+    uploadStoppers.current.push(stop);
+  };
+
+  // --- Avatar build ---
+  const buildAvatar = async (files: AvatarFiles) => {
+    setSheet(null);
+    try {
+      setBuildStep(0);
+      await api.uploadFaceAngles(files.face);
+      setBuildStep(1);
+      await api.uploadBodyPhoto(files.body);
+    } catch (error) {
+      console.error('Avatar build failed', error);
+    } finally {
+      setBuildStep(null);
+    }
+  };
+
+  // --- Live movement ---
+  const stopLive = () => {
+    liveRun.current?.unsubscribe();
+    liveRun.current?.stream?.getTracks().forEach(track => track.stop());
+    liveRun.current = null;
+    setLiveCamera(null);
+    setLivePose(null);
+  };
+
+  const toggleLive = async () => {
+    if (liveCamera) {
+      stopLive();
+      return;
+    }
+    const run: NonNullable<typeof liveRun.current> = { unsubscribe: api.subscribeLivePose(setLivePose), stream: null };
+    liveRun.current = run;
+    setLiveCamera({ stream: null, error: null });
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      // The user may have stopped Live movement while the browser asked for camera permission.
+      if (liveRun.current !== run) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      run.stream = stream;
+      setLiveCamera({ stream, error: null });
+    } catch {
+      // No camera, or the user refused permission.
+      if (liveRun.current === run) setLiveCamera({ stream: null, error: 'No camera found' });
+    }
+  };
+
+  // When the studio goes away: turn the camera off and stop waiting for uploads.
+  useEffect(() => () => {
+    liveRun.current?.unsubscribe();
+    liveRun.current?.stream?.getTracks().forEach(track => track.stop());
+    uploadStoppers.current.forEach(stop => stop());
+  }, []);
+
+  // --- Setup wizard ---
+  const finishSetup = (result: SetupResult) => {
+    updatePreferences({ mood: result.mood, setupDone: true });
+    setWizardOpen(false);
+    if (result.avatarFiles) buildAvatar(result.avatarFiles);
+  };
+
+  // The small controls that float just above the dock: webcam preview on the left, backdrop and Clear outfit on the right.
+  const floaters = (
+    <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
+      {liveCamera
+        ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
+        // The empty element keeps the right-hand group on the right.
+        : <span />}
+      <div className="kit-floaters__group">
+        <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
+        {wornGarments.length ? <IconButton icon="eraser" label="Clear outfit" variant="chrome" size="sm" onClick={() => setOutfit(EMPTY_OUTFIT)} /> : null}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="kit-stage" ref={stageRef} data-layout={layout} style={{ '--kit-side': inset.right + 'px' } as CSSProperties}>
+      <MirrorViewport
+        className="kit-mirror" mood={preferences.mood}
+        style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
+        equippedGarments={wornGarments} isFitting={fittingCount > 0} buildStep={buildStep} livePose={livePose}
+        renderAvatar={context => <MannequinAvatar {...context} insetTop={side ? 52 : 64} insetBottom={inset.bottom} insetRight={inset.right} />}
+        onDropFiles={addClothes}
+      >
+        <TopBar signedIn={signedIn} onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)} />
+        {side ? floaters : null}
+        <div className="kit-bottom" ref={dockRef}>
+          {side ? null : floaters}
+          <WardrobeDock
+            layout={layout} garments={garments} outfit={outfit} filter={filter} onFilter={setFilter}
+            onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} live={liveCamera !== null} onToggleLive={toggleLive}
+          />
+        </div>
+        {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
+        {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
+      </MirrorViewport>
+      {wizardOpen ? (
+        <Onboarding
+          signedIn={signedIn} signInError={signInError} initialMood={preferences.mood}
+          onSignIn={onSignIn} onEnterDemo={() => setWizardOpen(false)} onDone={finishSetup}
+        />
+      ) : null}
+    </div>
+  );
+}

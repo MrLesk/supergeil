@@ -3,3 +3,5 @@
 /node_modules/
 __pycache__/
 .env
+# Reference screenshots pasted into Claude Design. They show other products, so they stay out of the public repo.
+/design/uploads/
