@@ -37,6 +37,8 @@ export interface Auth0Settings {
  * The values in the .env file. Empty when the file does not exist.
  * The file is parsed here and not loaded into the process. So a value enters this server only when one of the
  * readers below asks for it, and the other secrets in the file never do.
+ * Every value that a reader below takes from the file is listed in ../../.env.example. When you read a new value,
+ * add it there too.
  */
 function readEnvFile(): Record<string, string | undefined> {
   try {

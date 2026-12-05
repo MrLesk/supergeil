@@ -14,6 +14,12 @@ npm install --prefix server
 npm install --prefix web
 ```
 
+Create your settings file once. Copy [`.env.example`](.env.example) to `.env` in the repo root and fill in the values. The example file explains each value and says which ones are required:
+
+```bash
+cp .env.example .env
+```
+
 Then start both parts with one command in the repo root:
 
 ```bash
@@ -24,7 +30,7 @@ npm run dev
 
 If one part stops by itself, the command stops the other part too and fails. The last lines of that part say why. The usual reason is a port that is already in use: another copy of the server or of the website is still running, for example in another terminal. Stop that copy first. The error names the port, and `lsof -i :5173` shows the program that holds port 5173.
 
-The command runs [`scripts/dev.mjs`](scripts/dev.mjs). That script only runs each part's own start command. To start one part alone, and for the values that the parts read from the `.env` file, see the README of the part.
+The command runs [`scripts/dev.mjs`](scripts/dev.mjs). That script only runs each part's own start command. To start one part alone, see the README of the part. [`.env.example`](.env.example) lists every value that the parts read from the `.env` file.
 
 ## Planned features
 

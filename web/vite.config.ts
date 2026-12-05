@@ -13,6 +13,7 @@ const DEV_PORT = 5173;
 const API_SERVER = 'http://127.0.0.1:8787';
 
 export default defineConfig(({ mode }) => {
+  // Every value that is read from .env here is listed in ../.env.example. When you read a new value, add it there too.
   const env = loadEnv(mode, REPO_ROOT, ['AUTH0_', 'SUPERGEIL_TUNNEL_HOST']);
   const auth0Domain = (env.AUTH0_TENANT_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/$/, '');
   const auth0ClientId = env.AUTH0_CLIENT_ID ?? '';
