@@ -18,7 +18,13 @@ const verifyToken = createTokenVerifier({
 const users = openUsersDb(DATABASE_FILE);
 
 // 127.0.0.1 means that only programs on this computer can reach the server.
-createApp({ verifyToken, users }).listen(PORT, '127.0.0.1', () => {
+createApp({ verifyToken, users }).listen(PORT, '127.0.0.1', error => {
+  // Express also calls this function when the server could not start, for example because another program
+  // already uses the port. Then it passes the error.
+  if (error) {
+    console.error(`The Supergeil server could not start at http://127.0.0.1:${PORT}: ${error.message}`);
+    process.exit(1);
+  }
   console.log(`Supergeil server is running at http://127.0.0.1:${PORT}`);
   console.log(`Database: ${DATABASE_FILE}`);
 });
