@@ -203,6 +203,8 @@ def pad_rgba_interior(rgba: np.ndarray) -> np.ndarray:
     _, idx = distance_transform_edt(~fg, return_indices=True)
     outside = ~fg
     rgb[outside] = rgb[idx[0][outside], idx[1][outside]]
+    rgb_smooth_out = cv2.GaussianBlur(rgb, (0, 0), 9.0)
+    rgb[outside] = rgb_smooth_out[outside]
     return rgb
 
 
@@ -228,16 +230,35 @@ def build_4k_garment_pbr_atlas(
     u_norm = np.clip(u_norm, 0.002, 0.998)
     v_gl = np.clip(1.0 - v_top, 0.002, 0.998)  # glTF UV v=1 at top, v=0 at bottom
 
-    # Split triangles cleanly into Front (+Z facing) vs Back (-Z facing) islands so front and back never collide!
+    # Split triangles cleanly into contiguous Front (+Z) vs Back (-Z) hemispheres meeting ONLY along the side silhouette!
     tri_pts = canon_verts[faces]
+    tri_centers = tri_pts.mean(axis=1)
+    mesh_center = canon_verts.mean(axis=0)
     fn = np.cross(tri_pts[:, 1] - tri_pts[:, 0], tri_pts[:, 2] - tri_pts[:, 0])
-    is_front_face = fn[:, 2] >= -1e-7
+    if float(np.sum((tri_centers - mesh_center) * fn)) < 0.0:
+        faces = faces[:, [0, 2, 1]]
+        fn = -fn
+
+    z_mid = 0.5 * (float(canon_verts[:, 2].min()) + float(canon_verts[:, 2].max()))
+    z_span = max(float(np.ptp(canon_verts[:, 2])), 1e-4)
+    fn_unit_z = fn[:, 2] / np.maximum(np.linalg.norm(fn, axis=1), 1e-9)
+    score = ((tri_centers[:, 2] - z_mid) / (0.28 * z_span)) + 0.55 * fn_unit_z
+
+    n_orig = len(canon_verts)
+    v_deg = np.maximum(np.bincount(faces.ravel(), minlength=n_orig).astype(np.float64), 1.0)
+    for _ in range(5):
+        v_sum = (
+            np.bincount(faces[:, 0], weights=score, minlength=n_orig)
+            + np.bincount(faces[:, 1], weights=score, minlength=n_orig)
+            + np.bincount(faces[:, 2], weights=score, minlength=n_orig)
+        )
+        v_avg = v_sum / v_deg
+        score = (v_avg[faces[:, 0]] + v_avg[faces[:, 1]] + v_avg[faces[:, 2]]) / 3.0
+    is_front_face = score >= 0.0
 
     # Duplicate only vertices shared along the side silhouette seam so every triangle stays 100% inside its island
     front_tris = faces[is_front_face]
     back_tris = faces[~is_front_face]
-
-    n_orig = len(canon_verts)
     used_front = np.zeros(n_orig, dtype=bool)
     used_back = np.zeros(n_orig, dtype=bool)
     used_front[front_tris.ravel()] = True
@@ -294,6 +315,19 @@ def build_4k_garment_pbr_atlas(
     return ext_orig_idx, new_faces, uvs, albedo, normal_u8, orm_u8, hex_col
 
 
+def compute_outward_vertex_normals(v: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    tri = v[faces]
+    fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    if float(np.sum((tri.mean(axis=1) - v.mean(axis=0)) * fn)) < 0.0:
+        fn = -fn
+    vn = np.zeros_like(v)
+    np.add.at(vn, faces[:, 0], fn)
+    np.add.at(vn, faces[:, 1], fn)
+    np.add.at(vn, faces[:, 2], fn)
+    nlen = np.maximum(np.linalg.norm(vn, axis=-1, keepdims=True), 1e-8)
+    return vn / nlen
+
+
 def enforce_smooth_cloth_drape_clearance(
     v: np.ndarray,
     canon_faces: np.ndarray,
@@ -304,7 +338,7 @@ def enforce_smooth_cloth_drape_clearance(
     is_short_or_skirt: bool = False,
 ) -> np.ndarray:
     """Ensure 3D garment sits strictly ON TOP OF the intact mannequin (>= 16-24mm clearance)
-    using bidirectional (Garment<->Body) contact detection + 22-hop diffused lift so 0% of skin pokes through!"""
+    with strict same-direction normal alignment and armpit/crotch crease protection so zero spikes ever form!"""
     nv = len(v)
     rows = np.concatenate([canon_faces[:, 0], canon_faces[:, 1], canon_faces[:, 1], canon_faces[:, 2], canon_faces[:, 2], canon_faces[:, 0]])
     cols = np.concatenate([canon_faces[:, 1], canon_faces[:, 0], canon_faces[:, 2], canon_faces[:, 1], canon_faces[:, 0], canon_faces[:, 2]])
@@ -312,64 +346,92 @@ def enforce_smooth_cloth_drape_clearance(
     A.data[:] = 1.0
     deg = np.maximum(np.asarray(A.sum(axis=1)).ravel(), 1.0)
 
-    b_tree = cKDTree(b_verts)
+    # Exclude opposing inner-armpit and inner-crotch skin creases from body donor set so ribcage/arm never fight!
+    in_armpit_crease = (
+        (np.abs(b_verts[:, 0]) > 0.135)
+        & (np.abs(b_verts[:, 0]) < 0.235)
+        & (b_verts[:, 1] > 1.15)
+        & (b_verts[:, 1] < 1.42)
+        & (np.abs(b_nrms[:, 0]) > 0.45)
+    )
+    in_crotch_crease = (
+        (np.abs(b_verts[:, 0]) < 0.068)
+        & (b_verts[:, 1] > 0.70)
+        & (b_verts[:, 1] < 0.89)
+        & (np.abs(b_nrms[:, 0]) > 0.45)
+    )
+    outer_b_mask = ~(in_armpit_crease | in_crotch_crease)
+    b_pts_clean = b_verts[outer_b_mask]
+    b_nrm_clean = b_nrms[outer_b_mask]
+
+    b_tree = cKDTree(b_pts_clean)
     min_clear = 0.024 if category == "outerwear" else 0.017
     v_cur = v.copy()
 
-    for pass_idx in range(3):
+    for pass_idx in range(2):
+        g_nrms = compute_outward_vertex_normals(v_cur, canon_faces)
         dists, nearest_idx = b_tree.query(v_cur, k=1)
-        rel = v_cur - b_verts[nearest_idx]
-        signed_d = np.sum(rel * b_nrms[nearest_idx], axis=-1)
+        nb = b_nrm_clean[nearest_idx]
+        rel = v_cur - b_pts_clean[nearest_idx]
+        signed_d = np.sum(rel * nb, axis=-1)
+        same_dir = np.sum(g_nrms * nb, axis=-1) > 0.35
 
         if category in ("tops", "outerwear"):
-            active = (v_cur[:, 1] < 1.518) & (v_cur[:, 1] > 0.55) & (dists < 0.16)
+            active = (v_cur[:, 1] < 1.518) & (v_cur[:, 1] > 0.55) & (dists < 0.055) & same_dir
         else:
-            active = (v_cur[:, 1] < 1.02) & (v_cur[:, 1] > 0.065) & (dists < 0.16)
+            active = (v_cur[:, 1] < 1.02) & (v_cur[:, 1] > 0.065) & (dists < 0.055) & same_dir
 
         raw_need = np.zeros(nv, dtype=np.float64)
-        nrm_accum = b_nrms[nearest_idx].copy()
+        nrm_accum = g_nrms.copy()
 
         need_mask = active & (signed_d < min_clear)
         if need_mask.any():
-            raw_need[need_mask] = min_clear - signed_d[need_mask]
+            raw_need[need_mask] = np.minimum(0.042, min_clear - signed_d[need_mask])
+            nrm_accum[need_mask] = nb[need_mask]
 
-        # Reverse Body -> Garment check: guarantee every covered body vertex sits strictly INSIDE the garment!
+        # Same-hemisphere Body -> Garment check (strictly dist < 50mm & dot(g_nrm, b_nrm) > 0.45!)
         g_tree = cKDTree(v_cur)
         if category in ("tops", "outerwear"):
             if is_sleeveless:
-                b_cov_mask = (b_verts[:, 1] > 0.90) & (b_verts[:, 1] < 1.445) & (np.abs(b_verts[:, 0]) < 0.165)
+                b_cov_mask = (b_pts_clean[:, 1] > 0.90) & (b_pts_clean[:, 1] < 1.445) & (np.abs(b_pts_clean[:, 0]) < 0.165)
             else:
-                b_cov_mask = (b_verts[:, 1] > 0.89) & (b_verts[:, 1] < 1.455) & ~((b_verts[:, 1] >= 1.435) & ((b_verts[:, 0] / 0.074) ** 2 + ((b_verts[:, 2] - 0.018) / 0.062) ** 2 < 1.0))
+                b_cov_mask = (b_pts_clean[:, 1] > 0.89) & (b_pts_clean[:, 1] < 1.455) & ~(
+                    (b_pts_clean[:, 1] >= 1.435) & ((b_pts_clean[:, 0] / 0.074) ** 2 + ((b_pts_clean[:, 2] - 0.018) / 0.062) ** 2 < 1.0)
+                )
         else:
             y_lo = 0.52 if is_short_or_skirt else 0.115
-            b_cov_mask = (b_verts[:, 1] > y_lo) & (b_verts[:, 1] < 0.965) & (np.abs(b_verts[:, 0]) < 0.215)
+            b_cov_mask = (b_pts_clean[:, 1] > y_lo) & (b_pts_clean[:, 1] < 0.965) & (np.abs(b_pts_clean[:, 0]) < 0.215)
 
-        b_cov_pts = b_verts[b_cov_mask]
-        b_cov_nrm = b_nrms[b_cov_mask]
+        b_cov_pts = b_pts_clean[b_cov_mask]
+        b_cov_nrm = b_nrm_clean[b_cov_mask]
         if len(b_cov_pts) > 0:
-            _, g_near = g_tree.query(b_cov_pts, k=8)
-            for k_col in range(8):
+            g_dists, g_near = g_tree.query(b_cov_pts, k=5)
+            for k_col in range(5):
                 gi = g_near[:, k_col]
+                gd = g_dists[:, k_col]
+                align = np.sum(g_nrms[gi] * b_cov_nrm, axis=-1)
                 proj = np.sum((v_cur[gi] - b_cov_pts) * b_cov_nrm, axis=-1)
-                deficit = min_clear - proj
-                push_m = deficit > 0.0
+                deficit = np.minimum(0.042, min_clear - proj)
+                push_m = (gd < 0.050) & (align > 0.45) & (deficit > 0.0)
                 if push_m.any():
                     gi_p = gi[push_m]
-                    def_p = deficit[push_m]
-                    nrm_p = b_cov_nrm[push_m]
-                    np.maximum.at(raw_need, gi_p, def_p)
-                    nrm_accum[gi_p] = nrm_p
+                    np.maximum.at(raw_need, gi_p, deficit[push_m])
+                    nrm_accum[gi_p] = 0.5 * g_nrms[gi_p] + 0.5 * b_cov_nrm[push_m]
 
         if raw_need.max() < 1e-4:
             break
 
-        hops = 20 if pass_idx == 0 else (12 if pass_idx == 1 else 5)
-        decay = 0.96 if pass_idx == 0 else 0.90
+        # 1. Dilate across 18 hops so cloth bridges smoothly across anatomy
         lift = raw_need.copy()
         nrm_field = nrm_accum.copy()
-        for _ in range(hops):
-            lift = np.maximum(raw_need, decay * ((A @ lift) / deg))
-            nrm_field = 0.5 * nrm_field + 0.5 * ((A @ nrm_field) / deg[:, None])
+        for _ in range(18):
+            lift = np.maximum(raw_need, 0.95 * ((A @ lift) / deg))
+            nrm_field = 0.4 * nrm_field + 0.6 * ((A @ nrm_field) / deg[:, None])
+
+        # 2. Jacobi smooth lift envelope across 8 hops so neighboring vertices NEVER step sharply!
+        for _ in range(8):
+            lift = 0.35 * lift + 0.65 * ((A @ lift) / deg)
+            nrm_field = 0.35 * nrm_field + 0.65 * ((A @ nrm_field) / deg[:, None])
 
         nrm_len = np.maximum(np.linalg.norm(nrm_field, axis=-1, keepdims=True), 1e-6)
         nrm_field /= nrm_len
@@ -384,12 +446,7 @@ def enforce_smooth_cloth_drape_clearance(
             lift = np.where(v_cur[:, 1] > 0.965, lift * waist_lock, lift)
 
         v_lifted = v_cur + lift[:, None] * nrm_field
-        if pass_idx < 2:
-            v_sm = taubin_smooth_mesh(v_lifted, canon_faces, steps=3)
-            w_sm = np.clip(lift / 0.010, 0.0, 1.0)[:, None]
-            v_cur = v_lifted * (1.0 - 0.55 * w_sm) + v_sm * (0.55 * w_sm)
-        else:
-            v_cur = v_lifted
+        v_cur = taubin_smooth_mesh(v_lifted, canon_faces, steps=6)
 
     return v_cur
 
@@ -677,7 +734,7 @@ def generate_3d_garment_glb(
     filename_hint: str = "",
     atlas_w: int = 4096,
     atlas_h: int = 2048,
-    octree_res: int = 208,
+    octree_res: int = 168,
     on_cutout_ready=None,
 ) -> dict:
     """Full pipeline: Photo -> RGBA Cutout -> Warm Hunyuan3D -> 4K Front-Locked PBR -> Male & Female Fitted .GLBs!
@@ -740,7 +797,11 @@ def generate_3d_garment_glb(
 
     canon_verts = np.asarray(raw_mesh.vertices, dtype=np.float64)
     canon_faces = np.asarray(raw_mesh.faces, dtype=np.int64)
-    canon_verts = taubin_smooth_mesh(canon_verts, canon_faces, steps=6)
+    tri_pts0 = canon_verts[canon_faces]
+    fn0 = np.cross(tri_pts0[:, 1] - tri_pts0[:, 0], tri_pts0[:, 2] - tri_pts0[:, 0])
+    if float(np.sum((tri_pts0.mean(axis=1) - canon_verts.mean(axis=0)) * fn0)) < 0.0:
+        canon_faces = canon_faces[:, [0, 2, 1]]
+    canon_verts = taubin_smooth_mesh(canon_verts, canon_faces, steps=8)
 
     ext_orig_idx, split_faces, uvs, albedo_u8, normal_u8, orm_u8, hex_col = build_4k_garment_pbr_atlas(
         canon_verts, canon_faces, sq, atlas_w=atlas_w, atlas_h=atlas_h

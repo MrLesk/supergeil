@@ -66,6 +66,7 @@ interface GenderMannequin {
   upperArmLength: number;
   forearmLength: number;
   shoulderPos: Record<'leftArm' | 'rightArm', Vector3>;
+  headRestPos: Vector3;
   headRestWorldInv: Matrix4;
   origBodyIndices: Uint32Array;
   triFlags: Uint8Array;
@@ -297,13 +298,23 @@ function sampleFaceSkinColorFromHead(templateRoot: Object3D): string | null {
 
   if (samples.length < 12) return null;
   samples.sort((a, b) => a.luma - b.luma);
-  const pick = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.82))];
-  // Compensate for baked vertex-AO (~0.94 mean) & slightly desaturate facial redness by 10% for natural body skin tone
-  const mean = (pick.r + pick.g + pick.b) / 3;
-  const r = Math.min(246, Math.round(((pick.r * 0.90 + mean * 0.10) / 0.94)));
-  const g = Math.min(242, Math.round(((pick.g * 0.92 + mean * 0.08) / 0.94)));
-  const b = Math.min(238, Math.round(((pick.b * 0.92 + mean * 0.08) / 0.94)));
-  const hex = (n: number) => Math.max(0, n).toString(16).padStart(2, '0');
+  // Average the 54th..64th percentile of cheek/forehead skin so the body matches the lit face brightness
+  // without bleaching out warm undertones or looking darker than the forehead and cheeks.
+  const lo = Math.floor(samples.length * 0.54);
+  const hi = Math.max(lo + 1, Math.floor(samples.length * 0.64));
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  for (let i = lo; i < hi; i += 1) {
+    sr += samples[i].r;
+    sg += samples[i].g;
+    sb += samples[i].b;
+  }
+  const n = hi - lo;
+  const r = Math.min(244, Math.round((sr / n) * 1.00));
+  const g = Math.min(240, Math.round((sg / n) * 1.02));
+  const b = Math.min(236, Math.round((sb / n) * 1.04));
+  const hex = (v: number) => Math.max(0, v).toString(16).padStart(2, '0');
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
@@ -320,13 +331,13 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
     normalScale: new Vector2(0.72, 0.72),
     roughnessMap: oldMat.roughnessMap ?? null,
     aoMap: oldMat.aoMap ?? null,
-    aoMapIntensity: 0.28,
+    aoMapIntensity: 0.24,
     roughness: 1.0,
     metalness: 0.0,
-    sheen: 0.14,
-    sheenRoughness: 0.55,
+    sheen: 0.06,
+    sheenRoughness: 0.58,
     sheenColor: new Color(0xffdfd4),
-    specularIntensity: 0.65,
+    specularIntensity: 0.52,
     ior: 1.40,
   });
 
@@ -340,18 +351,18 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-         float neckBlend = 1.0 - smoothstep(0.0005, 0.015, vNeckRimDist);
+         float neckBlend = 1.0 - smoothstep(0.001, 0.022, vNeckRimDist);
          diffuseColor.rgb = mix(diffuseColor.rgb, uBodySkin, neckBlend * 0.99);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         roughnessFactor = mix(roughnessFactor, 0.62, 1.0 - smoothstep(0.0005, 0.015, vNeckRimDist));`,
+         roughnessFactor = mix(roughnessFactor, 0.64, 1.0 - smoothstep(0.001, 0.022, vNeckRimDist));`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-         float neckNormalFade = 1.0 - smoothstep(0.000, 0.020, vNeckRimDist);
+         float neckNormalFade = 1.0 - smoothstep(0.000, 0.024, vNeckRimDist);
          normal = normalize(mix(normal, nonPerturbedNormal, neckNormalFade));`,
       )
       .replace(
@@ -359,7 +370,8 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
         `vec3 sssTint = vec3(1.0, 0.35, 0.22);
          float dirLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
          float wrap = clamp(1.0 - dirLuma * 1.4, 0.0, 1.0);
-         outgoingLight += diffuseColor.rgb * sssTint * (0.028 * wrap);
+         float sssMask = smoothstep(0.001, 0.022, vNeckRimDist);
+         outgoingLight += diffuseColor.rgb * sssTint * (0.024 * wrap * sssMask);
          #include <opaque_fragment>`,
       );
   };
@@ -465,7 +477,10 @@ function buildWeldedHeadForGender(
     for (let i = 0; i < pos.count; i += 1) {
       const xw = (pos.getX(i) - neckCx) * scale + targetCx;
       const yw = (pos.getY(i) - rawBox.min.y) * scale + weldBaseY;
-      const zw = (pos.getZ(i) - neckCz) * scale + targetCz;
+      // Nudge head +5mm forward above yJoin so the chin overhangs the throat naturally while yJoin stays flush!
+      const fwdT = Math.max(0, Math.min(1, (yw - yJoin) / 0.018));
+      const fwdShift = 0.005 * fwdT * fwdT * (3 - 2 * fwdT);
+      const zw = (pos.getZ(i) - neckCz) * scale + targetCz + fwdShift;
       pos.setXYZ(i, xw, yw, zw);
     }
     // Remove downward-facing marching-cubes bottom cap faces before computing vertex normals so no dark crease forms!
@@ -505,7 +520,7 @@ function buildWeldedHeadForGender(
           const tSub = Math.max(0, Math.min(1, -dyJoin / Math.max(yJoin - weldBaseY, 0.004)));
           const yComp = yJoin - 0.006 * tSub;
           yw = yComp * (1 - sr) + yw * sr;
-          const tuck = 1.007 - 0.022 * tSub;
+          const tuck = 1.001 - 0.013 * tSub;
           const rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, hMin), hMax), ang) * tuck * bodyGirth;
           const tx = targetCx * bodyGirth + rBody * Math.cos(ang);
           const tz = targetCz * bodyGirth + rBody * Math.sin(ang);
@@ -516,8 +531,8 @@ function buildWeldedHeadForGender(
           const ty = Math.max(0, Math.min(1, dyJoin / blendBand));
           const sy = ty * ty * (3 - 2 * ty);
           const keepOrig = 1 - (1 - sy) * (1 - sr);
-          let rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, hMin), hMax), ang) * 1.007 * bodyGirth;
-          if (dyJoin > 0.010 && rBody > r) rBody = r;
+          let rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, hMin), hMax), ang) * 1.001 * bodyGirth;
+          if (dyJoin > 0.008 && rBody > r) rBody = r;
           const tx = targetCx * bodyGirth + rBody * Math.cos(ang);
           const tz = targetCz * bodyGirth + rBody * Math.sin(ang);
           xw = tx + (xw - tx) * keepOrig;
@@ -532,6 +547,31 @@ function buildWeldedHeadForGender(
     pos.needsUpdate = true;
     geom.setAttribute('aNeckRimDist', new BufferAttribute(rimDist, 1));
     geom.computeVertexNormals();
+    // Smooth vertex normals right along the yJoin collar band toward pure outward cylinder normals so no lighting ridge appears!
+    const nrm = geom.getAttribute('normal');
+    if (nrm) {
+      for (let i = 0; i < pos.count; i += 1) {
+        const yw = pos.getY(i);
+        const ady = Math.abs(yw - yJoin);
+        if (ady < 0.008) {
+          const dx = pos.getX(i) - targetCx * bodyGirth;
+          const dz = pos.getZ(i) - targetCz * bodyGirth;
+          const r = Math.hypot(dx, dz);
+          if (r > 1e-4 && r < 0.076 * bodyGirth) {
+            const tn = 1 - ady / 0.008;
+            const wn = tn * tn * (3 - 2 * tn) * 0.85;
+            const cyNx = dx / r;
+            const cyNz = dz / r;
+            const nx = nrm.getX(i) * (1 - wn) + cyNx * wn;
+            const ny = nrm.getY(i) * (1 - wn) + 0.04 * wn;
+            const nz = nrm.getZ(i) * (1 - wn) + cyNz * wn;
+            const nLen = Math.hypot(nx, ny, nz) || 1;
+            nrm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
+          }
+        }
+      }
+      nrm.needsUpdate = true;
+    }
     applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy);
   }
 
@@ -589,7 +629,7 @@ function bindGarmentGeometryToSkeleton(
   donor: SpatialSkinDonor,
   skeleton: Skeleton,
   material: MeshStandardMaterial,
-  category: Category,
+  _category: Category,
 ): GarmentMeshRecord {
   const geom = srcGeom.clone();
   geom.applyMatrix4(worldMat);
@@ -603,17 +643,19 @@ function bindGarmentGeometryToSkeleton(
   const outIdx = new Uint16Array(vCount * 4);
   const outWgt = new Float32Array(vCount * 4);
 
-  const { bucketMinY, bucketStepY, buckets, positions, normals, skinIndices, skinWeights } = donor;
+  const { bucketMinY, bucketStepY, buckets, positions, skinIndices, skinWeights } = donor;
   const maxB = buckets.length - 1;
-  const minClear = category === 'outerwear' ? 0.020 : 0.013;
 
   for (let i = 0; i < vCount; i += 1) {
-    let gx = pos.getX(i);
-    let gy = pos.getY(i);
-    let gz = pos.getZ(i);
+    const gx = pos.getX(i);
+    const gy = pos.getY(i);
+    const gz = pos.getZ(i);
+    pristinePos[i * 3] = gx;
+    pristinePos[i * 3 + 1] = gy;
+    pristinePos[i * 3 + 2] = gz;
 
     const bCenter = Math.max(0, Math.min(maxB, Math.floor((gy - bucketMinY) / bucketStepY)));
-    const kTop = 6;
+    const kTop = 12;
     const nearV = new Int32Array(kTop).fill(-1);
     const nearD2 = new Float64Array(kTop).fill(Infinity);
 
@@ -640,63 +682,11 @@ function bindGarmentGeometryToSkeleton(
       }
     }
 
-    // Client-side outward clearance safety guard so no garment vertex ever sits inside MannequinBody!
-    if (nearV[0] >= 0 && nearD2[0] < 0.016) {
-      const inCollarSocket = (category === 'tops' || category === 'outerwear')
-        && gy > 1.445
-        && ((gx / 0.064) ** 2 + ((gz - 0.020) / 0.058) ** 2 < 1.15);
-      const inWaistSocket = category === 'bottoms'
-        && gy > 0.962
-        && ((gx / 0.132) ** 2 + ((gz - 0.005) / 0.090) ** 2 < 1.15);
-      if (!inCollarSocket && !inWaistSocket) {
-        let bx = 0;
-        let by = 0;
-        let bz = 0;
-        let nx = 0;
-        let ny = 0;
-        let nz = 0;
-        let wTot = 0;
-        for (let m = 0; m < 4; m += 1) {
-          const vi = nearV[m];
-          if (vi < 0) continue;
-          const w = 1 / (nearD2[m] + 0.0004);
-          bx += positions[vi * 3] * w;
-          by += positions[vi * 3 + 1] * w;
-          bz += positions[vi * 3 + 2] * w;
-          nx += normals[vi * 3] * w;
-          ny += normals[vi * 3 + 1] * w;
-          nz += normals[vi * 3 + 2] * w;
-          wTot += w;
-        }
-        if (wTot > 0) {
-          bx /= wTot;
-          by /= wTot;
-          bz /= wTot;
-          const nLen = Math.hypot(nx, ny, nz) || 1;
-          nx /= nLen;
-          ny /= nLen;
-          nz /= nLen;
-          const signedDist = (gx - bx) * nx + (gy - by) * ny + (gz - bz) * nz;
-          if (signedDist < minClear) {
-            const lift = minClear - signedDist;
-            gx += nx * lift;
-            gy += ny * lift;
-            gz += nz * lift;
-            pos.setXYZ(i, gx, gy, gz);
-          }
-        }
-      }
-    }
-
-    pristinePos[i * 3] = gx;
-    pristinePos[i * 3 + 1] = gy;
-    pristinePos[i * 3 + 2] = gz;
-
     const boneAccum = new Map<number, number>();
     for (let m = 0; m < kTop; m += 1) {
       const vi = nearV[m];
       if (vi < 0) continue;
-      const wSpatial = 1 / (nearD2[m] + 0.0008);
+      const wSpatial = 1 / (nearD2[m] + 0.0025);
       for (let c = 0; c < 4; c += 1) {
         const bw = skinWeights[vi * 4 + c];
         if (bw > 0.001) {
@@ -891,9 +881,11 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Mesh
     : 0.105;
 
   const headRestWorldInv = new Matrix4();
+  const headRestPos = new Vector3();
   if (bones.Head) {
     bones.Head.updateWorldMatrix(true, false);
     headRestWorldInv.copy(bones.Head.matrixWorld).invert();
+    headRestPos.setFromMatrixPosition(bones.Head.matrixWorld);
   }
 
   const contrappostoQuats = buildContrappostoQuats(gender, gltfScene, bones, restQuats, restWorldQuats);
@@ -956,6 +948,7 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Mesh
     upperArmLength,
     forearmLength,
     shoulderPos,
+    headRestPos,
     headRestWorldInv,
     origBodyIndices,
     triFlags,
@@ -1073,12 +1066,13 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   const skinMat = new MeshPhysicalMaterial({
     color: new Color(DEFAULT_SKIN_COLOR),
     vertexColors: true,
-    roughness: 0.62,
+    roughness: 0.64,
     metalness: 0,
-    sheen: 0.15,
+    sheen: 0.06,
     sheenRoughness: 0.58,
     sheenColor: new Color(0xffdfd4),
-    specularIntensity: 0.48,
+    specularIntensity: 0.45,
+    envMapIntensity: 0.78,
     ior: 1.40,
     side: DoubleSide,
   });
@@ -1561,6 +1555,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   const vCurLowerDir = new Vector3();
   const vFootL = new Vector3();
   const vFootR = new Vector3();
+  const vHeadNow = new Vector3();
   const armatureInv = new Matrix4();
 
   function aimLimbChainInArmatureSpace(
@@ -1679,6 +1674,12 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
 
     if (gm.bones.Head) {
       headPoseGroup.matrix.copy(armatureInv).multiply(gm.bones.Head.matrixWorld).multiply(gm.headRestWorldInv);
+      if (Math.abs(bodyGirth - 1) > 1e-4) {
+        // Keep posed spine horizontal shift synced with girthGroup's (x, z) scaling so contrapposto never offsets the neck!
+        vHeadNow.setFromMatrixPosition(gm.bones.Head.matrixWorld).applyMatrix4(armatureInv);
+        headPoseGroup.matrix.elements[12] += (vHeadNow.x - gm.headRestPos.x) * (bodyGirth - 1);
+        headPoseGroup.matrix.elements[14] += (vHeadNow.z - gm.headRestPos.z) * (bodyGirth - 1);
+      }
       headPoseGroup.matrixWorldNeedsUpdate = true;
     } else {
       headPoseGroup.matrix.identity();

@@ -226,12 +226,12 @@ def slice_head_keep_sculpted_neck(mesh_obj, full_height: float) -> dict:
     if cut_edges:
         bmesh.ops.edgeloop_fill(bm, edges=cut_edges)
 
-    # Taper ONLY the top inner peg (z > 1.538m) inward so everything up to z = 1.538m stays 100% untouched anatomy!
+    # Taper ONLY the top inner peg (z > 1.534m) inward and smooth it so no larynx lip sticks out at y = 1.536m!
     for v in bm.verts:
-        if v.co.z > 1.538:
+        if v.co.z > 1.534:
             dx = v.co.x - neck_cx_bl
             dy = v.co.y - neck_cy_bl
-            t_up = max(0.0, min(1.0, (v.co.z - 1.538) / 0.010))
+            t_up = max(0.0, min(1.0, (v.co.z - 1.534) / 0.012))
             shrink = 1.0 - 0.28 * (t_up * t_up * (3.0 - 2.0 * t_up))
             v.co.x = neck_cx_bl + dx * shrink
             v.co.y = neck_cy_bl + dy * shrink
@@ -240,6 +240,12 @@ def slice_head_keep_sculpted_neck(mesh_obj, full_height: float) -> dict:
         for v in cut_verts:
             v.co.x = neck_cx_bl + (v.co.x - neck_cx_bl) * 0.72
             v.co.y = neck_cy_bl + (v.co.y - neck_cy_bl) * 0.72
+
+    # Lightly smooth only the upper neck band (z > 1.530m) over 2 passes so the larynx/front throat is silky smooth!
+    neck_top_vs = [v for v in bm.verts if v.co.z > 1.530 and abs(v.co.x) < 0.088]
+    if neck_top_vs:
+        for _ in range(2):
+            bmesh.ops.smooth_vert(bm, verts=neck_top_vs, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=False)
 
     bmesh.ops.triangulate(bm, faces=list(bm.faces))
     bm.to_mesh(mesh_obj.data)
@@ -251,13 +257,13 @@ def slice_head_keep_sculpted_neck(mesh_obj, full_height: float) -> dict:
 def measure_decimated_neck_meta(mesh_obj, cx_gl: float, cz_gl: float) -> dict:
     """Measure exact 36-angle neck surface R(y, theta) AFTER decimation so runtime head welding matches final GLB vertices to 0.01mm!"""
     verts = mesh_obj.data.vertices
-    profile_heights = [1.528, 1.534, 1.540]
+    profile_heights = [1.526, 1.532, 1.538]
     n_angles = 36
     profile_radii: list[list[float]] = []
     neck_pts_gl = [
         (v.co.x, v.co.z, -v.co.y)
         for v in verts
-        if 1.522 <= v.co.z <= 1.543 and math.hypot(v.co.x - cx_gl, (-v.co.y) - cz_gl) < 0.098
+        if 1.520 <= v.co.z <= 1.542 and math.hypot(v.co.x - cx_gl, (-v.co.y) - cz_gl) < 0.098
     ]
     for hy in profile_heights:
         slab = [(px, pz) for (px, py, pz) in neck_pts_gl if abs(py - hy) <= 0.004]
@@ -292,7 +298,7 @@ def measure_decimated_neck_meta(mesh_obj, cx_gl: float, cz_gl: float) -> dict:
     return {
         "neckCenterX": round(cx_gl, 5),
         "neckCenterZ": round(cz_gl, 5),
-        "neckWeldY": 1.536,
+        "neckWeldY": 1.534,
         "neckTopY": round(max(zs), 5),
         "neckRadiusX": 0.068,
         "neckRadiusZ": 0.061,
