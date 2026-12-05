@@ -19,7 +19,7 @@ interface TopBarProps {
 export function TopBar({ signedIn, avatarHead, onEditAvatar, onAccount, onSignIn }: TopBarProps) {
   return (
     <header className="kit-top">
-      <Logo height={34} />
+      <Logo height={40} />
       <div className="kit-top__actions">
         <TextButton onClick={onEditAvatar}>Edit avatar</TextButton>
         {signedIn

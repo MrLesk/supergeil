@@ -86,7 +86,7 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
   return (
     <div className="kit-onb sg-neutral">
       <header className="kit-onb__bar">
-        <Logo height={34} />
+        <Logo height={40} />
         <div className="kit-onb__nav">
           {step > firstStep ? <TextButton tone="quiet" onClick={() => setStep(step - 1)}>Back</TextButton> : null}
           <span>{step + 1} / {STEPS.length}</span>

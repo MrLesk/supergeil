@@ -19,10 +19,12 @@ export function Logo({ height = 40 }: LogoProps) {
   const { path, x, top, width } = WORDMARK_OUTLINE;
   // The reflection mirrors the letters below the baseline, so the box is twice the letter height plus the gap.
   const boxHeight = REFLECTION_GAP - 2 * top;
+  // Pull the reflection out of the flex layout height so flexbox aligns the solid letters, not the fading reflection.
+  const reflectionPx = ((REFLECTION_GAP - top) / boxHeight) * height;
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg" viewBox={[x, top, width, boxHeight].join(' ')} height={height} width={(height * width) / boxHeight}
-      role="img" aria-label="Supergeil" style={{ display: 'block', flex: 'none' }}
+      role="img" aria-label="Supergeil" style={{ display: 'block', flex: 'none', marginBottom: -reflectionPx }}
     >
       <defs>
         <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="0" y1="9.2" x2="0" y2="-70.8">
