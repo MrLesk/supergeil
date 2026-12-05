@@ -34,14 +34,22 @@ export interface Garment {
 export type Outfit = Record<Category, string | null>;
 
 /**
- * One frame of body tracking while Live movement is on. All values are angles in radians.
- * This is the shape of the mock stream. The real pose backend may change it.
+ * One frame of body tracking while Live movement is on. All values are angles in radians. Zero is the rest pose.
+ * src/pose/ measures them from the webcam, and the avatar applies them.
+ *
+ * The avatar is the user's mirror image and faces the viewer. So the avatar's left arm is on the right side of
+ * the screen, and it follows the user's right arm.
  */
 export interface LivePose {
+  /** The upper body tilts sideways. Positive: toward the left side of the screen. */
   lean: number;
+  /** The upper body turns. Positive: toward the right side of the screen. */
   twist: number;
+  /** The avatar's left arm (right side of the screen) rises to the side. 0: it hangs down. PI: it points straight up. */
   armL: number;
+  /** The avatar's right arm (left side of the screen) rises to the side. 0: it hangs down. PI: it points straight up. */
   armR: number;
+  /** The head tilts sideways, on top of the lean. Positive: toward the left side of the screen. */
   head: number;
 }
 

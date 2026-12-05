@@ -7,14 +7,13 @@
 // (design/design_handoff_supergeil_mirror/README.md, "Backend contract"). They are assumptions and have never
 // run against a server. Confirm them with whoever builds the backend before you set the switch to false.
 
-import type { AvatarFiles, Category, LivePose } from '../types';
+import type { AvatarFiles, Category } from '../types';
 
 /** true: every call below is simulated in the browser. false: calls go to the local backend. */
 export const USE_MOCK_API: boolean = true;
 
 const API_BASE = 'http://localhost:8000';
 const WS_GARMENTS = 'ws://localhost:8000/ws/garments';
-const WS_POSE = 'ws://localhost:8000/ws/pose';
 
 /** One clothing photo on its way to the backend. */
 export interface ClothesUpload {
@@ -156,29 +155,4 @@ export async function equipGarment(garmentId: string, on: boolean): Promise<void
     return;
   }
   await post('/avatar/equip', { garmentId, on });
-}
-
-/**
- * Receive body-tracking frames while Live movement is on. Call the returned function to stop.
- * The mock sends a slow idle sway at 15 frames per second. It does not track the webcam.
- */
-export function subscribeLivePose(onPose: (pose: LivePose) => void): () => void {
-  if (USE_MOCK_API) {
-    const start = performance.now();
-    const timer = setInterval(() => {
-      const seconds = (performance.now() - start) / 1000;
-      onPose({
-        lean: 0.05 * Math.sin(seconds * 0.9),
-        twist: 0.14 * Math.sin(seconds * 0.5),
-        armL: 0.32 + 0.3 * Math.sin(seconds * 1.1),
-        armR: 0.24 + 0.24 * Math.sin(seconds * 0.8 + 1),
-        head: 0.07 * Math.sin(seconds * 1.3),
-      });
-    }, 66);
-    return () => clearInterval(timer);
-  }
-
-  const socket = new WebSocket(WS_POSE);
-  socket.onmessage = event => onPose(JSON.parse(event.data));
-  return () => socket.close();
 }

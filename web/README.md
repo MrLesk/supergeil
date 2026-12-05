@@ -32,7 +32,8 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Sign-in and sign-out | Real, through Auth0's hosted login page. |
 | Backdrop choice and "setup finished" | Saved per user in the browser (localStorage). |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
-| Avatar build, clothes upload, try-on, live movement | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
+| Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, both arms and the tilt of the head. It has no elbows and its legs do not move. |
+| Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
 | Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
 
@@ -46,6 +47,8 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
 | `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. |
+| `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's angles. |
+| `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
 | `src/services/` | `api.ts` (backend calls, mocked) and `preferences.ts` (what the browser remembers). |
@@ -73,4 +76,6 @@ Differences from the design prototype:
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
 - The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.
 - A music button sits next to the backdrop dots.
+- Live movement does not use the backend. The design handoff planned a pose WebSocket (`ws/pose`). The browser
+  now tracks the body itself, so `src/services/api.ts` has no pose call.
 - The top-left corner shows the Supergeil logo. The prototype shows the `studio.` wordmark there.

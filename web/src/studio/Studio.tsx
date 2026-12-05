@@ -6,6 +6,7 @@ import { MirrorViewport } from '../components/mirror/MirrorViewport';
 import { PipPreview } from '../components/mirror/PipPreview';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
+import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
 import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
 import type { AvatarFiles, Category, Filter, Garment, LivePose, Outfit } from '../types';
@@ -66,7 +67,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
   const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
   const [livePose, setLivePose] = useState<LivePose | null>(null);
   // The running Live movement session. A ref, because stopping it must reach the newest one, not the one from an old render.
-  const liveRun = useRef<{ unsubscribe: () => void; stream: MediaStream | null } | null>(null);
+  // `stream` and `stopTracking` are null until the browser has given us the camera.
+  const liveRun = useRef<{ stream: MediaStream | null; stopTracking: (() => void) | null } | null>(null);
   // Functions that stop listening for uploads that are still in the queue.
   const uploadStoppers = useRef<Array<() => void>>([]);
 
@@ -138,7 +140,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
 
   // --- Live movement ---
   const stopLive = () => {
-    liveRun.current?.unsubscribe();
+    liveRun.current?.stopTracking?.();
     liveRun.current?.stream?.getTracks().forEach(track => track.stop());
     liveRun.current = null;
     setLiveCamera(null);
@@ -150,7 +152,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
       stopLive();
       return;
     }
-    const run: NonNullable<typeof liveRun.current> = { unsubscribe: api.subscribeLivePose(setLivePose), stream: null };
+    const run: NonNullable<typeof liveRun.current> = { stream: null, stopTracking: null };
     liveRun.current = run;
     setLiveCamera({ stream: null, error: null });
     try {
@@ -161,6 +163,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
         return;
       }
       run.stream = stream;
+      run.stopTracking = startPoseTracking(stream, setLivePose, () => {
+        // The tracking did not start. Turn the camera off and say so in the small preview.
+        stream.getTracks().forEach(track => track.stop());
+        run.stream = null;
+        setLiveCamera({ stream: null, error: 'Tracking failed' });
+      });
       setLiveCamera({ stream, error: null });
     } catch {
       // No camera, or the user refused permission.
@@ -170,7 +178,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
 
   // When the studio goes away: turn the camera off and stop waiting for uploads.
   useEffect(() => () => {
-    liveRun.current?.unsubscribe();
+    liveRun.current?.stopTracking?.();
     liveRun.current?.stream?.getTracks().forEach(track => track.stop());
     uploadStoppers.current.forEach(stop => stop());
   }, []);

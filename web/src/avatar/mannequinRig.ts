@@ -29,6 +29,8 @@ const SKIN_COLOR = '#B9ADA0';
 const FALLBACK_FABRIC_COLOR = '#9C958B';
 const FADE_MS = 520;
 const REST_POSE: LivePose = { lean: 0, twist: 0, armL: 0, armR: 0, head: 0 };
+// The arms never hang closer to the body than this angle (radians). Closer, they would cut into the hips and the clothes.
+const ARM_REST_ANGLE = 0.1;
 const POSE_KEYS = Object.keys(REST_POSE) as (keyof LivePose)[];
 
 // The light values were tuned in the design prototype on an older three.js. Newer versions use physical light
@@ -286,8 +288,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     upperBody.rotation.z = pose.lean;
     upperBody.rotation.y = pose.twist;
     head.rotation.z = pose.head;
-    leftArm.rotation.z = 0.1 + pose.armL;
-    rightArm.rotation.z = -0.1 - pose.armR;
+    leftArm.rotation.z = Math.max(ARM_REST_ANGLE, pose.armL);
+    rightArm.rotation.z = -Math.max(ARM_REST_ANGLE, pose.armR);
 
     if (fades.length) {
       changed = true;
