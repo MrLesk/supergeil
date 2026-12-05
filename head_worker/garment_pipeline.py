@@ -198,7 +198,7 @@ def normalize_clothing_cutout_if_needed(src_path: Path, out_cutout_path: Path, a
         return rgba, round(time.perf_counter() - t0, 2)
 
     # General cluttered/worn photo -> canonicalize with OpenAI gpt-image-2.6-sunburst
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
     prompt = (
         "Isolate this exact single garment as a clean front-facing ghost-mannequin studio product cutout on a 100% transparent background. "
         "Preserve 100% of all logos, printed text, graphics, drawstrings, pockets, buttons, zippers, ribbed cuffs, seams, and exact fabric weave and color. "
@@ -852,6 +852,7 @@ def generate_3d_garment_glb(
     atlas_h: int = 2048,
     octree_res: int = 168,
     on_cutout_ready=None,
+    gpu_lock=None,
 ) -> dict:
     """Full pipeline: Photo -> RGBA Cutout -> Warm Hunyuan3D -> 4K Front-Locked PBR -> Male & Female Fitted .GLBs!
 
@@ -887,15 +888,24 @@ def generate_3d_garment_glb(
         raw_mesh = next(iter(s_raw.geometry.values())) if isinstance(s_raw, trimesh.Scene) else s_raw
         hy3d_s = 0.0
     else:
-        raw_mesh = hy3d_pipe(
-            image=pil_sq,
-            num_inference_steps=8,
-            octree_resolution=octree_res,
-            num_chunks=20000,
-            generator=torch.Generator("cpu").manual_seed(42),
-            output_type="trimesh",
-        )[0]
-        torch.mps.empty_cache()
+        def _run_hy3d():
+            pipe_obj = hy3d_pipe() if callable(hy3d_pipe) and not hasattr(hy3d_pipe, "enable_flashvdm") else hy3d_pipe
+            mesh_out = pipe_obj(
+                image=pil_sq,
+                num_inference_steps=8,
+                octree_resolution=octree_res,
+                num_chunks=20000,
+                generator=torch.Generator("cpu").manual_seed(42),
+                output_type="trimesh",
+            )[0]
+            torch.mps.empty_cache()
+            return mesh_out
+
+        if gpu_lock is not None:
+            with gpu_lock:
+                raw_mesh = _run_hy3d()
+        else:
+            raw_mesh = _run_hy3d()
         raw_mesh.export(str(raw_cache))
         hy3d_s = round(time.perf_counter() - t_hy0, 2)
 

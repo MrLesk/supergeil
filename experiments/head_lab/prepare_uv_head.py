@@ -125,16 +125,52 @@ def main():
         v.co.x = (v.co.x - cx) * scale
         v.co.y = (v.co.y - cy) * scale
         v.co.z = (v.co.z - z_min) * scale
+    has_open_edges = any(e.is_boundary or not e.is_manifold for e in bm.edges)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
+    bpy.context.view_layer.update()
 
-    # 1.5mm Voxel Remesh -> guaranteed watertight genus-0 manifold with zero micro-tunnels!
-    rem = obj.modifiers.new(name="VoxelRemesh", type="REMESH")
-    rem.mode = "VOXEL"
-    rem.voxel_size = 0.00145
-    rem.use_smooth_shade = True
-    bpy.ops.object.modifier_apply(modifier=rem.name)
+    # If Hunyuan3D produced any open or non-manifold edges (e.g. thin cap brim or hair lock),
+    # add a thin inward solidify wall before OpenVDB voxel remesh so the volume stays 100% watertight.
+    if has_open_edges:
+        sol = obj.modifiers.new(name="SolidifySeal", type="SOLIDIFY")
+        sol.thickness = 0.006
+        sol.offset = -1.0
+        bpy.ops.object.modifier_apply(modifier=sol.name)
+
+    # 1.45mm native OpenVDB Voxel Remesh -> guaranteed watertight genus-0 manifold
+    obj.data.remesh_voxel_size = 0.00145
+    bpy.ops.object.voxel_remesh()
+    # Keep only the main outer shell component (drop any tiny 8-vertex floating voxel specks)
+    bm_v = bmesh.new()
+    bm_v.from_mesh(obj.data)
+    bm_v.verts.ensure_lookup_table()
+    vis_v = set()
+    v_comps = []
+    for v in bm_v.verts:
+        if v.index in vis_v:
+            continue
+        comp = []
+        st = [v]
+        vis_v.add(v.index)
+        while st:
+            cur = st.pop()
+            comp.append(cur)
+            for e in cur.link_edges:
+                nb = e.other_vert(cur)
+                if nb.index not in vis_v:
+                    vis_v.add(nb.index)
+                    st.append(nb)
+        v_comps.append(comp)
+    v_comps.sort(key=len, reverse=True)
+    for comp in v_comps[1:]:
+        bmesh.ops.delete(bm_v, geom=comp, context="VERTS")
+    bmesh.ops.recalc_face_normals(bm_v, faces=list(bm_v.faces))
+    bm_v.to_mesh(obj.data)
+    bm_v.free()
+    obj.data.update()
+    bpy.ops.object.shade_smooth()
 
     # Subtle corrective smooth to polish voxel grid while keeping crisp eyelids, nostrils, and hair locks
     sm = obj.modifiers.new(name="Smooth", type="CORRECTIVE_SMOOTH")

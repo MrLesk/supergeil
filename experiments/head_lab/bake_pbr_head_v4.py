@@ -225,13 +225,24 @@ def detect_true_3d_clay_landmarks(vertices: np.ndarray, faces: np.ndarray, norma
     clahe = cv2.createCLAHE(clipLimit=2.8, tileGridSize=(8, 8)).apply(clay)
     clay_rgb = cv2.cvtColor(clahe, cv2.COLOR_GRAY2RGB)
 
-    opts = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(LANDMARKER)),
-        num_faces=1,
-    )
-    with mp.tasks.vision.FaceLandmarker.create_from_options(opts) as det:
-        res = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=clay_rgb))
-        pts_2d = np.array([(p.x * size, p.y * size) for p in res.face_landmarks[0]], dtype=np.float64)
+    pts_2d = None
+    for conf in (0.5, 0.25, 0.1):
+        opts = mp.tasks.vision.FaceLandmarkerOptions(
+            base_options=mp.tasks.BaseOptions(model_asset_path=str(LANDMARKER)),
+            num_faces=1,
+            min_face_detection_confidence=conf,
+            min_face_presence_confidence=conf,
+        )
+        with mp.tasks.vision.FaceLandmarker.create_from_options(opts) as det:
+            for cand_img in (clay_rgb, cv2.cvtColor(clay, cv2.COLOR_GRAY2RGB)):
+                res = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cand_img))
+                if res.face_landmarks:
+                    pts_2d = np.array([(p.x * size, p.y * size) for p in res.face_landmarks[0]], dtype=np.float64)
+                    break
+        if pts_2d is not None:
+            break
+    if pts_2d is None:
+        raise RuntimeError("Could not detect 3D clay face landmarks on rendered head mesh.")
 
     lmk_3d = np.zeros((478, 3), dtype=np.float64)
     for i, (u, v) in enumerate(pts_2d):

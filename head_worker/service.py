@@ -174,7 +174,7 @@ def normalize_three_angles(work_dir: Path, input_faces: dict[str, str], api_key:
 
     def run_one(spec):
         role, src_p, dst_p, prompt = spec
-        client = OpenAI(api_key=api_key)
+        client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
         t0 = time.perf_counter()
         with src_p.open("rb") as fh:
             res = client.images.edit(
@@ -229,7 +229,7 @@ def generate_turnaround_three_views(work_dir: Path, api_key: str) -> dict:
 
     def run_one(spec):
         name, refs, dst, prompt = spec
-        client = OpenAI(api_key=api_key)
+        client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
         t0 = time.perf_counter()
         with refs[0].open("rb") as f1, refs[1].open("rb") as f2:
             res = client.images.edit(
@@ -248,22 +248,32 @@ def generate_turnaround_three_views(work_dir: Path, api_key: str) -> dict:
     return {"wall_seconds": round(time.perf_counter() - t_start, 2), "per_view": per_view}
 
 
-def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str]):
+def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], resume: bool = False):
     t_total0 = time.perf_counter()
     try:
-        with GPU_LOCK:
-            work_dir.mkdir(parents=True, exist_ok=True)
-            api_key = load_openai_key()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        api_key = load_openai_key()
 
-            set_job_state(job_id, status="running", step=0, message="Normalizing studio lighting")
+        set_job_state(job_id, status="running", step=0, message="Normalizing studio lighting")
+        norm_files = [work_dir / f"selfie_{r}_normalized.png" for r in ("front", "left", "right")]
+        if resume and all(p.is_file() and p.stat().st_size > 1024 for p in norm_files):
+            norm_stats = {"wall_seconds": 0.0, "per_image": {}}
+        else:
             norm_stats = normalize_three_angles(work_dir, input_faces, api_key)
 
-            set_job_state(job_id, step=1, message="Sculpting 3D head & turnaround views")
+        set_job_state(job_id, step=1, message="Sculpting 3D head & turnaround views")
 
-            def local_shape_and_uv():
+        def local_shape_and_uv():
+            clean_glb = work_dir / "clean_uv_head.glb"
+            if resume and clean_glb.is_file() and clean_glb.stat().st_size > 1024:
+                set_job_state(job_id, step=2, message="Unwrapping genus-0 UV topology")
+                return {"hy3d_seconds": 0.0, "uv_seconds": 0.0}
+
+            raw_glb = work_dir / "raw_hy3d_head.glb"
+            t_m0 = time.perf_counter()
+            with GPU_LOCK:
                 pipe = get_warm_hy3d_pipeline()
                 front_im = Image.open(work_dir / "selfie_front_normalized.png").convert("RGBA")
-                t_m0 = time.perf_counter()
                 mesh = pipe(
                     image=front_im,
                     num_inference_steps=8,
@@ -272,70 +282,68 @@ def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str]):
                     generator=torch.Generator("cpu").manual_seed(42),
                     output_type="trimesh",
                 )[0]
-                raw_glb = work_dir / "raw_hy3d_head.glb"
                 mesh.export(str(raw_glb))
-                hy3d_s = round(time.perf_counter() - t_m0, 2)
                 torch.mps.empty_cache()
+            hy3d_s = round(time.perf_counter() - t_m0, 2)
 
-                set_job_state(job_id, step=2, message="Unwrapping genus-0 UV topology")
-                clean_glb = work_dir / "clean_uv_head.glb"
-                t_u0 = time.perf_counter()
-                subprocess.run(
-                    [
-                        "/opt/homebrew/bin/blender",
-                        "-b",
-                        "-P",
-                        str(LAB_DIR / "prepare_uv_head.py"),
-                        "--",
-                        str(raw_glb),
-                        str(clean_glb),
-                    ],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                uv_s = round(time.perf_counter() - t_u0, 2)
-                return {"hy3d_seconds": hy3d_s, "uv_seconds": uv_s}
-
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                fut_turn = pool.submit(generate_turnaround_three_views, work_dir, api_key)
-                fut_geom = pool.submit(local_shape_and_uv)
-                turn_stats = fut_turn.result()
-                geom_stats = fut_geom.result()
-
-            set_job_state(job_id, step=3, message="Baking 4K skin pores & hair PBR")
-            out_glb = work_dir / "head_v9_pbr.glb"
-            t_b0 = time.perf_counter()
+            set_job_state(job_id, step=2, message="Unwrapping genus-0 UV topology")
+            t_u0 = time.perf_counter()
             subprocess.run(
                 [
-                    sys.executable,
-                    str(LAB_DIR / "bake_pbr_head_v9.py"),
-                    str(work_dir / "clean_uv_head.glb"),
-                    str(out_glb),
-                    str(work_dir),
+                    "/opt/homebrew/bin/blender",
+                    "-b",
+                    "-P",
+                    str(LAB_DIR / "prepare_uv_head.py"),
+                    "--",
+                    str(raw_glb),
+                    str(clean_glb),
                 ],
                 check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
-            bake_s = round(time.perf_counter() - t_b0, 2)
-            neck_hex = sample_delit_neck_hex(out_glb)
-            total_s = round(time.perf_counter() - t_total0, 2)
+            uv_s = round(time.perf_counter() - t_u0, 2)
+            return {"hy3d_seconds": hy3d_s, "uv_seconds": uv_s}
 
-            result = {
-                "headGlbPath": str(out_glb),
-                "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),
-                "neckSkinHex": neck_hex,
-                "timings": {
-                    "normalizationParallelSeconds": norm_stats["wall_seconds"],
-                    "turnaroundParallelSeconds": turn_stats["wall_seconds"],
-                    "hy3dSeconds": geom_stats["hy3d_seconds"],
-                    "uvUnwrapSeconds": geom_stats["uv_seconds"],
-                    "pbrBakeSeconds": bake_s,
-                    "totalSeconds": total_s,
-                },
-            }
-            (work_dir / "avatar_meta.json").write_text(json.dumps(result, indent=2))
-            set_job_state(job_id, status="ready", step=3, message="Avatar ready", result=result)
-            print(f"[head_worker] Completed job {job_id} in {total_s:.2f}s (skin={neck_hex})", flush=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_turn = pool.submit(generate_turnaround_three_views, work_dir, api_key)
+            fut_geom = pool.submit(local_shape_and_uv)
+            turn_stats = fut_turn.result()
+            geom_stats = fut_geom.result()
+
+        set_job_state(job_id, step=3, message="Baking 4K skin pores & hair PBR")
+        out_glb = work_dir / "head_v9_pbr.glb"
+        t_b0 = time.perf_counter()
+        subprocess.run(
+            [
+                sys.executable,
+                str(LAB_DIR / "bake_pbr_head_v9.py"),
+                str(work_dir / "clean_uv_head.glb"),
+                str(out_glb),
+                str(work_dir),
+            ],
+            check=True,
+        )
+        bake_s = round(time.perf_counter() - t_b0, 2)
+        neck_hex = sample_delit_neck_hex(out_glb)
+        total_s = round(time.perf_counter() - t_total0, 2)
+
+        result = {
+            "headGlbPath": str(out_glb),
+            "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),
+            "neckSkinHex": neck_hex,
+            "timings": {
+                "normalizationParallelSeconds": norm_stats["wall_seconds"],
+                "turnaroundParallelSeconds": turn_stats["wall_seconds"],
+                "hy3dSeconds": geom_stats["hy3d_seconds"],
+                "uvUnwrapSeconds": geom_stats["uv_seconds"],
+                "pbrBakeSeconds": bake_s,
+                "totalSeconds": total_s,
+            },
+        }
+        (work_dir / "avatar_meta.json").write_text(json.dumps(result, indent=2))
+        set_job_state(job_id, status="ready", step=3, message="Avatar ready", result=result)
+        print(f"[head_worker] Completed job {job_id} in {total_s:.2f}s (skin={neck_hex})", flush=True)
     except Exception as exc:
         traceback.print_exc()
         set_job_state(job_id, status="failed", error=str(exc), message="Avatar build failed")
@@ -343,29 +351,28 @@ def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str]):
 
 def execute_garment_job(job_id: str, work_dir: Path, image_path: Path, filename_hint: str):
     try:
-        with GPU_LOCK:
-            work_dir.mkdir(parents=True, exist_ok=True)
-            api_key = load_openai_key()
-            # Step 1: the photo becomes the normalized clothing, a clean cutout (cutout.png).
-            set_job_state(job_id, status="running", step=1, message="Normalizing the clothing photo")
-            pipe = get_warm_hy3d_pipeline()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        api_key = load_openai_key()
+        # Step 1: the photo becomes the normalized clothing, a clean cutout (cutout.png).
+        set_job_state(job_id, status="running", step=1, message="Normalizing the clothing photo")
 
-            def report_cutout_ready():
-                # Step 2: cutout.png is complete, and the 3D garment is built from it. The website does not wait for
-                # the 3D garment: it shows the cutout at once and names the garment from it. The server reads
-                # "cutoutReady" for that (WorkerGarmentJob in server/src/garment3dRoutes.ts).
-                set_job_state(job_id, step=2, cutoutReady=True, message="Sculpting 3D PBR garment")
+        def report_cutout_ready():
+            # Step 2: cutout.png is complete, and the 3D garment is built from it. The website does not wait for
+            # the 3D garment: it shows the cutout at once and names the garment from it. The server reads
+            # "cutoutReady" for that (WorkerGarmentJob in server/src/garment3dRoutes.ts).
+            set_job_state(job_id, step=2, cutoutReady=True, message="Sculpting 3D PBR garment")
 
-            meta = generate_3d_garment_glb(
-                src_image_path=image_path,
-                work_dir=work_dir,
-                hy3d_pipe=pipe,
-                api_key=api_key,
-                filename_hint=filename_hint,
-                on_cutout_ready=report_cutout_ready,
-            )
-            set_job_state(job_id, status="ready", step=3, message="Garment ready", result=meta)
-            print(f"[head_worker] Completed 3D garment {job_id} in {meta['timings']['totalSeconds']:.2f}s", flush=True)
+        meta = generate_3d_garment_glb(
+            src_image_path=image_path,
+            work_dir=work_dir,
+            hy3d_pipe=get_warm_hy3d_pipeline,
+            api_key=api_key,
+            filename_hint=filename_hint,
+            on_cutout_ready=report_cutout_ready,
+            gpu_lock=GPU_LOCK,
+        )
+        set_job_state(job_id, status="ready", step=3, message="Garment ready", result=meta)
+        print(f"[head_worker] Completed 3D garment {job_id} in {meta['timings']['totalSeconds']:.2f}s", flush=True)
     except Exception as exc:
         traceback.print_exc()
         set_job_state(job_id, status="failed", error=str(exc), message="Garment 3D build failed")
@@ -407,6 +414,7 @@ def create_head_job():
     job_id = str(payload["jobId"])
     work_dir = Path(payload["userDir"]).resolve()
     faces = payload.get("faces") or {}
+    resume = bool(payload.get("resume", False))
     with JOBS_LOCK:
         JOBS[job_id] = {
             "jobId": job_id,
@@ -418,7 +426,7 @@ def create_head_job():
             "createdAt": time.time(),
             "updatedAt": time.time(),
         }
-    t = threading.Thread(target=execute_head_job, args=(job_id, work_dir, faces), daemon=True)
+    t = threading.Thread(target=execute_head_job, args=(job_id, work_dir, faces, resume), daemon=True)
     t.start()
     return jsonify(JOBS[job_id]), 202
 
