@@ -102,10 +102,13 @@ def transfer_lighting(photo, crop, box, guide):
     return Image.fromarray(pixels)
 
 
-def normalize_portrait(upload):
-    photo = detect_photos([upload])[0]
+def normalize_lighting(photo):
     box = crop_box(photo)
     crop = photo.image.crop(box).resize((CROP_SIZE, CROP_SIZE), Image.Resampling.LANCZOS)
     guide = run_editor(crop)
-    # Use the same decoder convention as the head pipeline for pixels and EXIF orientation.
-    return photo.image, transfer_lighting(photo, crop, box, guide)
+    return transfer_lighting(photo, crop, box, guide)
+
+
+def normalize_portrait(upload):
+    photo = detect_photos([upload])[0]
+    return photo.image, normalize_lighting(photo)
