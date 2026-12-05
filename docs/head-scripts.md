@@ -68,3 +68,14 @@ The script renders three views, edits them with local FLUX, and aligns the edits
 Use the native 512×512 front reference and the GLB with the FLUX hair. The script aligns the existing 3D depth to the reference, extends the neck to the visible neckline, and maps the reference colors across the hairline, face, and neck. The result is a closed surface with a saved orthographic front camera named `FLUX front`. The optional turn references supply color to the side and rear surfaces.
 
 The script saves front and turned renders from the exported GLB and reports color error against the reference. The pixel match is measured on the hair and skin foreground. Reproducing the front view uses the saved camera and the GLB's baked lighting material. The turned shape is estimated from the earlier 3D depth and available reference views.
+
+## Refine curls in the turned views
+
+```sh
+.venv/bin/python head_side_refine.py head-front-match.glb \
+  --sides flux-left.png flux-right.png -o head-side-refined.glb
+```
+
+Give the script an approved front-matched GLB and both of its native 512×512 FLUX turn references. It aligns each turn using facial landmarks, uses the silhouettes to constrain curl depth, and projects the side colors onto a higher-resolution rear texture. Wider turns reuse detail from the outer curl bands. The front texture and the front outline are preserved.
+
+The script compares the original and new GLBs at the saved front camera before writing the result. It also writes a comparison PNG and reports the number of changed front pixels. The two sides guide the shape and color. The back is estimated.
