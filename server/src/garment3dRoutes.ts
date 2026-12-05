@@ -3,7 +3,9 @@
 //   POST /api/garment-3d/jobs                       <- multipart form with "file" (one clothing photo)
 //                                                   -> 202 { jobId, status }       needs the sign-in header
 //   POST /api/demo/garment-3d/jobs                  the same for visitors of the demo studio, without sign-in
-//   GET  /api/garment-3d/jobs/:jobId                -> { jobId, status, step, message, garment?: { cutoutUrl, meshUrl, category, color } }
+//   GET  /api/garment-3d/jobs/:jobId                -> while the build runs: { jobId, status, step, message, cutoutUrl, error }
+//                                                      cutoutUrl is null until the worker has normalized the photo
+//                                                   -> when it is ready: { jobId, status, step, message, garment: { cutoutUrl, meshUrl, category, color } }
 //   GET  /api/garment-3d/assets/:assetId/cutout.png -> transparent RGBA garment cutout
 //   GET  /api/garment-3d/assets/:assetId/mesh.glb   -> 4K PBR 3D garment .glb (?gender=male|female)
 //
@@ -42,6 +44,11 @@ interface WorkerGarmentJob {
   status: 'queued' | 'running' | 'ready' | 'failed';
   step: number;
   message: string;
+  /**
+   * True as soon as the worker has written cutout.png, the normalized clothing. That is early in a build: the 3D
+   * garment takes about 15 seconds more. The worker sets it in report_cutout_ready (head_worker/service.py).
+   */
+  cutoutReady: boolean;
   error: string | null;
   result: {
     category: 'tops' | 'outerwear' | 'bottoms';
@@ -184,6 +191,8 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
       status: job.status,
       step: job.step,
       message: job.message,
+      // The website shows the normalized clothing and names the garment from it while the 3D garment is still built.
+      cutoutUrl: job.cutoutReady ? `/api/garment-3d/assets/${jobId}/cutout.png` : null,
       error: job.status === 'failed' ? GARMENT_BUILD_FAILED : null,
     });
   });

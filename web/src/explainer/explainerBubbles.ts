@@ -74,26 +74,41 @@ export const EXPLAINER_BUBBLES = {
   // --- Clothes. The naming is in server/src/garmentLabels.ts, only for signed-in users. The 3D garment is built ---
   // --- by head_worker/garment_pipeline.py, which server/src/garment3dRoutes.ts starts for every upload. A photo ---
   // --- that is not a clean cutout yet goes to the GPT image API first (normalize_clothing_cutout_if_needed). ---
-  // --- The naming comes after the build, and it reads that clean cutout (addClothes in studio/Studio.tsx). ---
-  // For a signed-in user: each garment is built and then named.
-  clothesBuildingAndNaming: {
-    title: 'Building 3D clothes',
-    text: 'Hunyuan3D-2mini Turbo shapes each photo into a 3D mesh on this Mac. An OpenAI vision model then names and tags the clean cutout of the garment for voice control.',
+  // --- The steps of an upload, and when each bubble comes, are in addClothes (studio/Studio.tsx). ---
+  // Step 1, shown when the upload starts.
+  clothesNormalizing: {
+    title: 'Normalizing the photos',
+    text: 'The GPT image API redraws each photo as a clean cutout: only the garment, with no background. A photo that is a clean cutout already skips this.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // For the demo studio: nobody is signed in there, so no photo is named. The 3D garment is built in the same way.
-  clothesBuildingOnly: {
-    title: 'Building 3D clothes',
-    text: 'A photo with a background first goes to the GPT image API, which redraws it as a clean cutout. Hunyuan3D-2mini Turbo then shapes a 3D garment from it, on this Mac. Sign in so an OpenAI vision model also names and tags it.',
+  // Step 2, shown when the first cutout is there. Studio.tsx shows that cutout in the bubble, between the title and
+  // the text. For a signed-in user: the 3D build and the naming start together, and both read the cutout.
+  clothesShapingAndNaming: {
+    title: 'Photo normalized',
+    text: 'This is the clean cutout. Two things now run at the same time: Hunyuan3D-2mini Turbo shapes it into a 3D mesh on this Mac, and an OpenAI vision model names and tags it for voice control.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // The 3D garments are rigged to the mannequin skeleton in avatar/mannequinRig.ts. If a 3D build fails, the garment
-  // is a simple shape instead (batchUploadClothes in services/api.ts). The text does not cover that case.
+  // Step 2 for the demo studio: nobody is signed in there, so no garment is named. The 3D garment is built in the same way.
+  clothesShapingOnly: {
+    title: 'Photo normalized',
+    text: 'This is the clean cutout. Hunyuan3D-2mini Turbo now shapes it into a 3D mesh, on this Mac. Sign in so an OpenAI vision model names and tags it at the same time.',
+    place: 'wardrobe',
+    kind: 'step',
+  },
+  // The 3D garments are rigged to the mannequin skeleton in avatar/mannequinRig.ts.
   clothesReady: {
     title: '3D clothes ready',
     text: 'Tap a garment to put it on. Each piece is a 4K PBR 3D mesh fitted over the mannequin and rigged to follow its pose.',
+    place: 'wardrobe',
+    kind: 'result',
+  },
+  // Shown in place of "3D clothes ready" when a build of the upload failed, for example because the local server
+  // or its worker does not run. Such a garment is a simple shape (batchUploadClothes in services/api.ts).
+  clothesBuildFailed: {
+    title: '3D build failed',
+    text: 'The local server could not build a 3D garment from a photo. That garment is a simple shape in the colour of the photo. Check that the server and its worker run, then upload the photo again.',
     place: 'wardrobe',
     kind: 'result',
   },

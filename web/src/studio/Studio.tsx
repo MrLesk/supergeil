@@ -234,31 +234,52 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       name: file.name.replace(/\.[^.]+$/, ''),
       previewUrl: URL.createObjectURL(file),
     }));
-    // Each photo appears at the start of the rail at once, as a processing tile.
+    // Each photo appears at the start of the rail at once, as a processing tile with the raw photo on it.
     const processing: Garment[] = uploads.map(upload => ({
       id: upload.id, name: upload.name, category: api.guessCategory(upload.name), src: upload.previewUrl, status: 'processing',
+      build: { stage: 'waiting', stageStartedAt: Date.now() },
     }));
     setGarments(list => [...processing, ...list]);
     uploads.forEach(upload => accountWardrobe.saveWhenReady(upload.id));
     // Both parts of the filter are switched off, so the new tiles show. A new tile has no tags yet, and a tag filter would hide it.
     setFilter('all');
     setTagFilter([]);
-    explainer.show(signedIn ? 'clothesBuildingAndNaming' : 'clothesBuildingOnly');
+    /** Puts new values on the garment of one upload. */
+    const updateUpload = (id: string, changes: Partial<Garment>) => {
+      setGarments(list => list.map(item => (item.id === id ? { ...item, ...changes } : item)));
+    };
+    // The naming of each upload that has started, by garment id. It runs while the 3D garment is built.
+    const naming = new Map<string, Promise<GarmentLabels | null>>();
     let stillProcessing = uploads.length;
+    let aBuildFailed = false;
+
+    // What happens to each upload, in this order. The tile shows every step: a progress ring, the name of the step
+    // under the tile, and the picture. The explainer bubbles tell the audience the same.
+    // 1. The server normalizes the photo: it makes a clean cutout of the garment.
+    // 2. Two things start together and both read the cutout: the server builds the 3D garment, and (only for a
+    //    signed-in user) an OpenAI model names and tags the garment.
+    // 3. The garment turns ready when both have ended.
+    explainer.show('clothesNormalizing');
     const stop = api.batchUploadClothes(uploads, {
-      // From this moment the progress ring on the tile fills (components/wardrobe/BuildProgressRing.tsx).
-      onBuildStarted: id => {
-        setGarments(list => list.map(item => (item.id === id ? { ...item, buildStartedAt: Date.now() } : item)));
+      onBuildStarted: id => updateUpload(id, { build: { stage: 'normalizing', stageStartedAt: Date.now() } }),
+      onNormalized: (id, pictureUrl) => {
+        // From here the tile shows the normalized clothing in place of the raw photo.
+        updateUpload(id, { src: pictureUrl, build: { stage: 'shaping', stageStartedAt: Date.now() } });
+        explainer.show(signedIn ? 'clothesShapingAndNaming' : 'clothesShapingOnly', [pictureUrl]);
+        // The naming reads the normalized clothing, never the raw photo: a raw photo can show a room or a person.
+        // The server names pictures only for signed-in users. In the demo studio a garment keeps its file name.
+        if (signedIn) naming.set(id, labelsOrNull(pictureUrl));
       },
       onReady: async (id, ready) => {
-        // The naming comes after the build, because it needs the picture in `ready.src`: the normalized clothing.
-        // The raw photo is not used for it. Only after a failed build `ready.src` is the raw photo, as there is no other picture.
-        // The server names pictures only for signed-in users. In the demo studio a garment keeps its file name.
-        const labels = signedIn ? await labelsOrNull(ready.src) : null;
+        // Wait for the naming. It has often ended by now, because it is faster than the 3D build.
+        // An upload whose photo was never normalized has no naming, and keeps its file name.
+        const labels = (await naming.get(id)) ?? null;
         // The garment turns ready here, after its naming has ended. So its category is final before it can be worn.
-        setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, ...labels, status: 'ready' } : item)));
+        updateUpload(id, { ...ready, ...labels, status: 'ready', build: undefined });
+        // A garment without a 3D file is the simple shape of a failed build (ReadyGarment in services/api.ts).
+        if (!ready.meshUrl) aBuildFailed = true;
         stillProcessing -= 1;
-        if (stillProcessing === 0) explainer.show('clothesReady');
+        if (stillProcessing === 0) explainer.show(aBuildFailed ? 'clothesBuildFailed' : 'clothesReady');
       },
     // The last value: a signed-in user starts the builds with their sign-in, a visitor of the demo studio (null) without.
     }, signedIn ? getIdToken : null);

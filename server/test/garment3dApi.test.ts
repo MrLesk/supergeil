@@ -10,8 +10,8 @@ import { createApp } from '../src/app.ts';
 import { createTokenVerifier } from '../src/auth.ts';
 import { openUsersDb } from '../src/usersDb.ts';
 
-// Tests who may start a 3D clothes build (src/garment3dRoutes.ts). A stand-in plays the Python worker, so no garment
-// is built and nothing goes to OpenAI.
+// Tests who may start a 3D clothes build, and what the website hears while a build runs (src/garment3dRoutes.ts).
+// A stand-in plays the Python worker, so no garment is built and nothing goes to OpenAI.
 
 const ISSUER = 'https://test-tenant.example/';
 const AUDIENCE = 'test-client-id';
@@ -30,6 +30,9 @@ let stopAll = () => {};
 /** The ids of the builds that the stand-in worker was asked to start. */
 const startedBuilds: string[] = [];
 
+/** What the stand-in worker answers when it is asked how far a build is. A test sets the fields it needs. */
+const workerBuildState = { status: 'running', step: 1, cutoutReady: false };
+
 before(async () => {
   // The stand-in worker accepts every build and remembers its id.
   const workerServer = createServer((req, res) => {
@@ -42,6 +45,12 @@ before(async () => {
         res.writeHead(202, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ jobId: body.jobId, status: 'queued', step: 0, message: 'Queued' }));
       });
+      return;
+    }
+    if (req.method === 'GET' && req.url?.startsWith('/jobs/')) {
+      const jobId = req.url.slice('/jobs/'.length);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jobId, ...workerBuildState, message: 'Working', error: null, result: null }));
       return;
     }
     res.writeHead(404).end();
@@ -125,4 +134,19 @@ test('starts a build for a visitor of the demo studio through the /api/demo rout
   assert.equal(response.status, 202);
   const { jobId } = (await response.json()) as { jobId: string };
   assert.ok(startedBuilds.includes(jobId), 'the worker got this build');
+});
+
+// The website shows the normalized clothing and names the garment from it while the 3D garment is still built.
+// So the address of the cutout must come as soon as the worker has the cutout, and not before: a cutout file that
+// is still being written would be a broken picture.
+test('gives the address of the cutout as soon as the worker has it, before the garment is ready', async () => {
+  const start = await startBuild('/api/demo/garment-3d/jobs', null);
+  const { jobId } = (await start.json()) as { jobId: string };
+  const askHowFar = async () => (await (await fetch(`${baseUrl}/api/garment-3d/jobs/${jobId}`)).json()) as { status: string; cutoutUrl: string | null };
+
+  workerBuildState.cutoutReady = false;
+  assert.deepEqual(await askHowFar().then(job => [job.status, job.cutoutUrl]), ['running', null]);
+
+  workerBuildState.cutoutReady = true;
+  assert.deepEqual(await askHowFar().then(job => [job.status, job.cutoutUrl]), ['running', `/api/garment-3d/assets/${jobId}/cutout.png`]);
 });

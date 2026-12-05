@@ -61,7 +61,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at the normalized picture of each garment (the clean cutout from the 3D build, not the raw photo) and gives the garment a name, a description, a category and tags. OpenAI bills every picture. See [Names, tags and the filter](#names-tags-and-the-filter). |
 | 3D head | Real. The face photos go to the local server and its Python worker ([`../head_worker/`](../head_worker/README.md)). The worker sends them to OpenAI's image model, which redraws them as even studio photos and adds side and back views. A model on this computer (Hunyuan3D) then shapes the head. A build takes about two minutes, and OpenAI bills every build. A signed-in user's head is saved in the account. In the demo studio it lasts until the page reloads. |
 | Body photo | Simulated. The photo is taken, but no code reads it. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
-| 3D clothes from a photo | Real, also in the demo studio. The local server and its Python worker build a 3D garment from each uploaded photo. A signed-in user starts a build with their sign-in. The demo studio starts it without sign-in, which only works on this computer's own address: through the Cloudflare Tunnel link, a visitor who is not signed in gets the simple shape of a failed build. A photo that is not a clean cutout goes to OpenAI's image model first, so OpenAI bills such a photo. When a build fails, the garment is a simple shape in the average colour of the photo, and its tile keeps the raw photo. While a garment is built, its tile shows a progress ring. The ring is an estimate from the time the build has run, because the server does not report how far a build is (`src/components/wardrobe/BuildProgressRing.tsx`). |
+| 3D clothes from a photo | Real, also in the demo studio. The local server and its Python worker build a 3D garment from each uploaded photo. A signed-in user starts a build with their sign-in. The demo studio starts it without sign-in, which only works on this computer's own address: through the Cloudflare Tunnel link, a visitor who is not signed in gets the simple shape of a failed build. A photo that is not a clean cutout goes to OpenAI's image model first, so OpenAI bills such a photo. A build has two stages: first the photo is normalized (made into a clean cutout), then the 3D garment is shaped from the cutout. The tile shows them: a progress ring whose first half stands for the first stage and whose second half stands for the second, the name of the stage under the tile, and the normalized picture as soon as the server has it. Inside a stage the ring is an estimate from the time the stage has run, because the server only reports when a stage starts (`src/components/wardrobe/BuildProgressRing.tsx`). When a build fails, the garment is a simple shape in the average colour of the photo, and a bubble says so. |
 | Try-on | In the browser. A click puts the 3D garment on the mannequin. The short "Fitting…" wait is simulated (`equipGarment` in `src/services/api.ts`). |
 | Avatar | A realistic mannequin (one male, one female 3D model) with the user's 3D head, when one is built. Without a head of their own, a user sees the mannequin's plain head. |
 | Wardrobe | The demo wardrobe is built in. The clothes a signed-in user uploads are saved in the SQLite database of the local server, each with the picture on its tile (the normalized clothing, not the raw photo): they are there again after a reload and on every device. Uploads in the demo studio are gone after a reload. The outfit the avatar wears is not saved. |
@@ -120,10 +120,11 @@ Where the words come from:
 - The demo wardrobe has them in `src/data/demoWardrobe.ts`.
 - For a signed-in user, the normalized picture of each upload goes to the local server, and an OpenAI model looks
   at it (`src/services/garmentLabels.ts`, and [`../server/README.md`](../server/README.md#garment-labels)). The
-  normalized picture is the clean cutout that the 3D build makes from the photo, so the naming starts when the
-  build has ended. The raw photo is not used: it can show a room or a person, and the model would describe those
-  too. The naming takes about 4 seconds and costs less than 0.05 cents per picture. A garment turns ready only
-  after its naming has ended.
+  normalized picture is the clean cutout that the build makes from the photo as its first stage. The naming
+  starts as soon as that picture is there, and runs at the same time as the second stage, the 3D garment. The raw
+  photo is not used: it can show a room or a person, and the model would describe those too. The naming takes
+  about 4 seconds and costs less than 0.05 cents per picture. A garment turns ready only after its naming has
+  ended. A garment whose build failed before the photo was normalized is not named.
 - In the demo studio, and when the naming fails, an upload keeps its file name and has no tags.
 
 Where the words are used:
@@ -151,7 +152,7 @@ with which model or tool. They come and go by themselves. A click goes through t
 | --- | --- |
 | An avatar head is built | One for each build step: normalizing the photos, shaping the 3D mesh, unwrapping the mesh, painting the texture. The second one shows the three normalized photos. At the end, "Head ready" stands beside the new head. |
 | The setup wizard has saved the body details | "Body sized", beside the avatar. |
-| Clothes are uploaded | One while the 3D garments are built, then "3D clothes ready". A signed-in user and a visitor of the demo studio get different texts, because only a signed-in user's photos are also named by a model. |
+| Clothes are uploaded | One for each stage: "Normalizing the photos", then "Photo normalized", which shows the clean cutout and says what runs now, then "3D clothes ready". A signed-in user and a visitor of the demo studio get different texts for the second one, because only a signed-in user's clothes are also named by a model. When a build failed, "3D build failed" comes in place of the last one. |
 
 The rules are in `src/explainer/useExplainer.ts`:
 
@@ -221,8 +222,8 @@ Differences from the design prototype:
 - Each garment shows its name under its tile, and a hint with the full name and the description. In the prototype
   the name was only a browser tooltip.
 - The dock has a "Filter" button that opens a sheet with tags. The prototype only has the category tabs.
-- A garment tile shows a progress ring in its middle while the garment is built. The prototype shows a small
-  spinner in the corner of the tile.
+- While a garment is built, its tile shows a progress ring in its middle, and the text under the tile names the
+  stage of the build. The prototype shows a small spinner in the corner of the tile.
 - The × on a garment tile opens a popup that asks before the garment is removed
   (`src/studio/RemoveGarmentSheet.tsx`). In the prototype the garment is removed at once.
 - The "Add clothes" button is an icon without a label: a shirt with a small plus. The prototype shows a plus with

@@ -72,6 +72,20 @@ into one file is an open task.
 The folder `experiments/head_lab/` also holds photos and heads of real people on the computer that ran the
 experiments. They are in `.gitignore`. Never commit them: the repository is public.
 
+## How a garment build runs
+
+`execute_garment_job` in `service.py` runs these steps. The work itself is in `generate_3d_garment_glb`
+(`garment_pipeline.py`).
+
+| Step | What happens |
+| --- | --- |
+| 1 | The photo is normalized: it becomes `cutout.png`, a clean cutout of the garment. A photo that is one already is only copied. A studio photo on plain white or plain black is cut out on this computer. Any other photo goes to OpenAI's image model. |
+| 2 | Hunyuan3D shapes the garment from the cutout. Then it is fitted to the male and to the female mannequin, and the two `.glb` files are written. |
+| 3 | The garment is ready. |
+
+At the start of step 2 the worker sets `cutoutReady` in the build's answer. The website does not wait for the 3D
+garment: it shows the cutout at once and lets a model name the garment from it, while step 2 runs.
+
 ## Things to know before you change something
 
 - **One build at a time.** Head builds and garment builds share one lock (`GPU_LOCK`). A second build waits.
@@ -89,6 +103,7 @@ These values exist in two places and must stay equal:
 | The step numbers 0 to 3 of a head build | `execute_head_job` in `service.py` | `BUILD_STATUS_LINES` in `web/src/components/mirror/MirrorViewport.tsx`, `HEAD_BUILD_STEP_BUBBLES` in `web/src/explainer/explainerBubbles.ts`, and `FIRST_STEP_WITH_NORMALIZED_FACES` in `server/src/avatarRoutes.ts` |
 | The file names `selfie_<angle>_normalized.png` | `normalize_three_angles` in `service.py` | `normalizedFaceFile` in `server/src/avatarRoutes.ts` |
 | The fields of a finished head (`headGlbPath`, `neckSkinHex`) | `result` in `execute_head_job` | `WorkerJobResponse` in `server/src/avatarRoutes.ts` |
+| The field `cutoutReady` of a garment build | `report_cutout_ready` in `execute_garment_job` (`service.py`) | `WorkerGarmentJob` in `server/src/garment3dRoutes.ts` |
 | The files of a finished garment (`cutout.png`, `garment_male.glb`, `garment_female.glb`) and its fields | `generate_3d_garment_glb` in `garment_pipeline.py` | `WorkerGarmentJob` and the two file routes in `server/src/garment3dRoutes.ts` |
 
 ## The routes
@@ -100,4 +115,4 @@ Only the local server calls them.
 | `GET /health` | `{ "ok": true, "modelLoaded": true }` |
 | `POST /jobs/head` with `{ "jobId", "userDir", "faces": { "front", "left", "right" } }`. The values are file paths. | Status 202 and the new build. |
 | `POST /jobs/garment` with `{ "jobId", "workDir", "imagePath", "filename" }` | Status 202 and the new build. |
-| `GET /jobs/<jobId>` | The build: `status` (`queued`, `running`, `ready` or `failed`), `step`, `message`, `error`, and `result` when it is ready. |
+| `GET /jobs/<jobId>` | The build: `status` (`queued`, `running`, `ready` or `failed`), `step`, `message`, `error`, and `result` when it is ready. A garment build also has `cutoutReady`. |

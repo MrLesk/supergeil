@@ -5,6 +5,7 @@ import { IconButton } from '../components/core/IconButton';
 import { Dock } from '../components/wardrobe/Dock';
 import { FilterTabs } from '../components/wardrobe/FilterTabs';
 import { GarmentRail } from '../components/wardrobe/GarmentRail';
+import { BUILD_STAGE_LABELS } from '../components/wardrobe/BuildProgressRing';
 import { GarmentTile } from '../components/wardrobe/GarmentTile';
 import type { Filter, Garment, GarmentTag, Layout, Outfit } from '../types';
 import { GarmentHint, HINT_MAX_WIDTH } from './GarmentHint';
@@ -164,8 +165,11 @@ export function WardrobeDock({
                 onBlur={hideHint}
               >
                 <GarmentTile garment={garment} equipped={equipped} onToggle={() => onToggle(garment)} onRemove={() => onRemove(garment)} />
-                {/* aria-hidden: the tile already tells screen readers the name. */}
-                <span className="kit-garment__name" aria-hidden="true">{garment.name}</span>
+                {/* While the garment is built, the text says what the build is doing right now. After that it is the name.
+                    aria-hidden: the tile already tells screen readers the name, and the progress ring tells them the stage. */}
+                <span className="kit-garment__name" aria-hidden="true">
+                  {garment.build ? BUILD_STAGE_LABELS[garment.build.stage] : garment.name}
+                </span>
               </div>
             );
           })}

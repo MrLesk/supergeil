@@ -35,7 +35,8 @@ export interface ClothesUpload {
 export interface ReadyGarment {
   /**
    * The picture for the tile: the normalized clothing, a clean cutout that the server made from the photo.
-   * After a failed build there is no such picture, and this is the raw photo (ClothesUpload.previewUrl).
+   * After a build that failed before the photo was normalized, there is no such picture, and this is the raw photo
+   * (ClothesUpload.previewUrl).
    */
   src: string;
   color: string;
@@ -45,13 +46,20 @@ export interface ReadyGarment {
 /** What batchUploadClothes tells its caller about each uploaded photo. `id` is the id of the ClothesUpload. */
 export interface ClothesUploadEvents {
   /**
-   * Runs once per item, when the server starts to build its 3D garment. Before that, the item waits behind the
-   * builds of the items before it. Does not run for an item whose build fails before it starts.
+   * Runs once per item, when the server starts its build. The first thing the build does is to normalize the photo.
+   * Before that, the item waits behind the builds of the items before it.
+   * Does not run for an item whose build fails before it starts.
    */
   onBuildStarted: (id: string) => void;
   /**
-   * Runs once per item: when its 3D garment is ready, or when its build failed. After a failed build the garment
-   * has no meshUrl, and the mannequin wears a simple shape in the average colour of the photo.
+   * Runs once per item, when the server has normalized the photo. `pictureUrl` is the address of the normalized
+   * clothing, a clean cutout of the garment. The server goes on to build the 3D garment from it.
+   * Always runs before onReady. Only for an item whose build failed before this point it does not run at all.
+   */
+  onNormalized: (id: string, pictureUrl: string) => void;
+  /**
+   * Runs once per item, as the last event: when its 3D garment is ready, or when its build failed. After a failed
+   * build the garment has no meshUrl, and the mannequin wears a simple shape in the average colour of the photo.
    */
   onReady: (id: string, garment: ReadyGarment) => void;
 }
@@ -149,12 +157,14 @@ export async function uploadBodyPhoto(photo: File | undefined): Promise<void> {
  */
 export function batchUploadClothes(
   items: ClothesUpload[],
-  { onBuildStarted, onReady }: ClothesUploadEvents,
+  { onBuildStarted, onNormalized, onReady }: ClothesUploadEvents,
   getIdToken: (() => Promise<string>) | null,
 ): () => void {
   let stopped = false;
 
   const processOne = async (item: ClothesUpload) => {
+    // The address of the normalized clothing, once the server has made it.
+    let normalizedUrl: string | null = null;
     try {
       const form = new FormData();
       form.append('file', item.file);
@@ -175,6 +185,8 @@ export function batchUploadClothes(
         const job = (await pollRes.json()) as {
           status: 'queued' | 'running' | 'ready' | 'failed';
           error?: string | null;
+          /** The normalized clothing while the 3D garment is still built. Null before the server has made it. */
+          cutoutUrl?: string | null;
           garment?: { cutoutUrl: string; meshUrl: string; color: string };
         };
         if (job.status === 'failed') {
@@ -184,6 +196,13 @@ export function batchUploadClothes(
         if (job.status === 'running' && !buildStarted && !stopped) {
           buildStarted = true;
           onBuildStarted(item.id);
+        }
+        // The server has the normalized clothing long before the 3D garment. A photo that is a clean cutout already
+        // is normalized so fast that no answer may show that moment: then the 'ready' answer brings the picture.
+        const newNormalizedUrl = job.cutoutUrl ?? job.garment?.cutoutUrl;
+        if (newNormalizedUrl && !normalizedUrl && !stopped) {
+          normalizedUrl = newNormalizedUrl;
+          onNormalized(item.id, normalizedUrl);
         }
         if (job.status === 'ready' && job.garment) {
           if (!stopped) {
@@ -199,7 +218,8 @@ export function batchUploadClothes(
     } catch (error) {
       console.error(`3D garment generation failed for "${item.name}", falling back to tailored shell`, error);
       if (!stopped) {
-        onReady(item.id, { src: item.previewUrl, color: await sampleColor(item.previewUrl) });
+        // The tile keeps the normalized clothing when the build got that far. It goes back to the raw photo only when not.
+        onReady(item.id, { src: normalizedUrl ?? item.previewUrl, color: await sampleColor(item.previewUrl) });
       }
     }
   };

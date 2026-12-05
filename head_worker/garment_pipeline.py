@@ -678,13 +678,20 @@ def generate_3d_garment_glb(
     atlas_w: int = 4096,
     atlas_h: int = 2048,
     octree_res: int = 208,
+    on_cutout_ready=None,
 ) -> dict:
-    """Full pipeline: Photo -> RGBA Cutout -> Warm Hunyuan3D -> 4K Front-Locked PBR -> Male & Female Fitted .GLBs!"""
+    """Full pipeline: Photo -> RGBA Cutout -> Warm Hunyuan3D -> 4K Front-Locked PBR -> Male & Female Fitted .GLBs!
+
+    on_cutout_ready: a function without arguments, or None. It is called once, as soon as cutout.png is complete.
+    That is long before the 3D garment is done, so the caller can show the cutout early (execute_garment_job in service.py).
+    """
     t0 = time.perf_counter()
     work_dir.mkdir(parents=True, exist_ok=True)
     cutout_path = work_dir / "cutout.png"
 
     rgba, norm_s = normalize_clothing_cutout_if_needed(src_image_path, cutout_path, api_key)
+    if on_cutout_ready is not None:
+        on_cutout_ready()
     category = guess_garment_category(filename_hint or src_image_path.name, rgba)
 
     # Pad square RGBA with clean 6% transparent margin so Hunyuan3D never clips cuffs or hood!

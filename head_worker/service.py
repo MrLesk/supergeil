@@ -346,16 +346,25 @@ def execute_garment_job(job_id: str, work_dir: Path, image_path: Path, filename_
         with GPU_LOCK:
             work_dir.mkdir(parents=True, exist_ok=True)
             api_key = load_openai_key()
-            set_job_state(job_id, status="running", step=1, message="Sculpting 3D PBR garment")
+            # Step 1: the photo becomes the normalized clothing, a clean cutout (cutout.png).
+            set_job_state(job_id, status="running", step=1, message="Normalizing the clothing photo")
             pipe = get_warm_hy3d_pipeline()
+
+            def report_cutout_ready():
+                # Step 2: cutout.png is complete, and the 3D garment is built from it. The website does not wait for
+                # the 3D garment: it shows the cutout at once and names the garment from it. The server reads
+                # "cutoutReady" for that (WorkerGarmentJob in server/src/garment3dRoutes.ts).
+                set_job_state(job_id, step=2, cutoutReady=True, message="Sculpting 3D PBR garment")
+
             meta = generate_3d_garment_glb(
                 src_image_path=image_path,
                 work_dir=work_dir,
                 hy3d_pipe=pipe,
                 api_key=api_key,
                 filename_hint=filename_hint,
+                on_cutout_ready=report_cutout_ready,
             )
-            set_job_state(job_id, status="ready", step=2, message="Garment ready", result=meta)
+            set_job_state(job_id, status="ready", step=3, message="Garment ready", result=meta)
             print(f"[head_worker] Completed 3D garment {job_id} in {meta['timings']['totalSeconds']:.2f}s", flush=True)
     except Exception as exc:
         traceback.print_exc()
@@ -380,6 +389,8 @@ def create_garment_job():
             "status": "queued",
             "step": 0,
             "message": "Queued for M5 GPU",
+            # Turns True when cutout.png is complete: see report_cutout_ready in execute_garment_job.
+            "cutoutReady": False,
             "result": None,
             "error": None,
             "createdAt": time.time(),

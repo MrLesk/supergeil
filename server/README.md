@@ -133,7 +133,7 @@ cutout yet goes to OpenAI's image model first.
 | --- | --- |
 | `POST /api/garment-3d/jobs` with a `multipart/form-data` body: the photo as `file` (JPEG, PNG or WebP, up to 20 MB) | Starts a build. Needs the sign-in header. Status 202 and `{ "jobId": "…", "status": "queued", … }`. |
 | `POST /api/demo/garment-3d/jobs` with the same body | The same for a visitor of the demo studio, without sign-in. |
-| `GET /api/garment-3d/jobs/:jobId` | How far the build is. When the status is `ready`, the answer has `garment` with `cutoutUrl`, `meshUrl`, `category` and `color`. |
+| `GET /api/garment-3d/jobs/:jobId` | How far the build is. While the build runs, the answer has `cutoutUrl`: `null` at first, and the address of the cutout as soon as the worker has normalized the photo. The website shows that picture and names the garment from it while the 3D garment is still built. When the status is `ready`, the answer has `garment` with `cutoutUrl`, `meshUrl`, `category` and `color`. |
 | `GET /api/garment-3d/assets/:jobId/cutout.png` | The garment as a picture without a background. |
 | `GET /api/garment-3d/assets/:jobId/mesh.glb?gender=male` | The 3D garment. `gender` is `male` or `female`. |
 
@@ -173,9 +173,10 @@ When a signed-in user uploads a clothing photo, the website asks this server for
 short description, the category and the tags. The wardrobe shows the name under the garment. The wardrobe filter
 uses the tags. Voice control finds a garment by all of them.
 
-The website does not send the raw photo. It waits for the 3D build of the garment and sends the normalized
-clothing: the clean cutout that the build made (`cutout.png`, see `src/garment3dRoutes.ts`). Only when the build
-failed is there no such picture, and the website sends the raw photo. This section calls the picture "the photo".
+The website does not send the raw photo. It waits until the build of the garment has normalized the photo, and
+sends the normalized clothing: the clean cutout (`cutout.png`, see `src/garment3dRoutes.ts`). The naming then
+runs while the 3D garment is built. A garment whose build failed before that point is not named. This section
+calls the picture "the photo".
 
 1. The browser makes the photo smaller and sends it as the body of the request.
 2. The server sends the photo to an OpenAI model that can look at images (`src/garmentLabels.ts`). The request also

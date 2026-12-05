@@ -13,6 +13,19 @@ export type Filter = 'all' | Category;
 /** Where the wardrobe dock sits. See useStageLayout in studio/layout.ts. */
 export type Layout = 'portrait' | 'landscape' | 'side';
 
+/** What the build of an uploaded garment is doing right now. See Garment.build. */
+export interface GarmentBuild {
+  /**
+   * - waiting: the upload waits behind the builds of other uploads.
+   * - normalizing: the server turns the raw photo into the normalized clothing, a clean cutout.
+   * - shaping: the server builds the 3D garment from the cutout. For a signed-in user, an OpenAI model names the
+   *   garment at the same time.
+   */
+  stage: 'waiting' | 'normalizing' | 'shaping';
+  /** When this stage began, as Date.now() gave it. The progress ring on the tile counts from it. */
+  stageStartedAt: number;
+}
+
 export interface Garment {
   id: string;
   /** Shown under the tile and read by screen readers. */
@@ -32,15 +45,14 @@ export interface Garment {
   /** 'processing' from the upload of a photo until its 3D garment is built and named. Such a garment cannot be worn yet. */
   status: 'ready' | 'processing';
   /**
-   * When the server started to build the 3D garment of an upload, as Date.now() gave it. The progress ring on the
-   * tile counts from this moment (components/wardrobe/BuildProgressRing.tsx).
-   * Not set while the upload waits behind other builds, and never set for the demo clothes and the saved clothes.
+   * How far the build of an upload is. Only set while status is 'processing'. The tile shows it as a progress ring
+   * (components/wardrobe/BuildProgressRing.tsx), and the text under the tile names the stage (studio/WardrobeDock.tsx).
    */
-  buildStartedAt?: number;
+  build?: GarmentBuild;
   /**
-   * The picture on the tile. For an upload this is the raw photo while the garment is processing. After that it is
-   * the normalized clothing: the clean cutout the server made from the photo. Without a picture the tile shows a
-   * chip in the fabric colour.
+   * The picture on the tile. For an upload this is the raw photo at first. As soon as the server has normalized
+   * the photo, it is the normalized clothing: a clean cutout of the garment. That happens while the garment is
+   * still processing. Without a picture the tile shows a chip in the fabric colour.
    */
   src?: string;
   /** Fabric colour (any CSS colour). */

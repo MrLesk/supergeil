@@ -34,7 +34,7 @@ export function GarmentTile({ garment, equipped, onToggle, onRemove }: GarmentTi
         ? <img className="sg-tile__img" src={garment.src} alt="" draggable={false} />
         // No cutout yet: show a chip in the fabric colour. The CSS reads the colour from --sw.
         : <span className="sg-tile__ph" style={{ '--sw': garment.color } as CSSProperties} />}
-      {processing ? <BuildProgressRing startedAt={garment.buildStartedAt} /> : null}
+      {processing && garment.build ? <BuildProgressRing build={garment.build} /> : null}
       {worn ? <span className="sg-tile__check"><Icon name="check" size={10} strokeWidth={2.5} /></span> : null}
       {processing ? null : (
         <button type="button" className="sg-tile__remove" aria-label={'Remove ' + garment.name} onClick={event => { event.stopPropagation(); onRemove(); }}>
