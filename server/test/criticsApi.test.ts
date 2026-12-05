@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import { MAX_OUTFIT_IMAGE_BYTES, type ReviewOutfit } from '../src/critics.ts';
+import { openUsersDb } from '../src/usersDb.ts';
+
+const users = openUsersDb(':memory:');
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
+const generated = { cruella: 'A', anna: 'B', karl: 'C', tim: 'D', law: 'E', iris: 'F' };
+const images: Buffer[] = [];
+let result: Awaited<ReturnType<ReviewOutfit>> = { critiques: generated };
+const server = createApp({
+  users,
+  verifyToken: async token => token === 'test-token' ? { userId: 'test-user', email: null } : null,
+  reviewOutfit: async image => {
+    images.push(image);
+    return result;
+  },
+});
+
+let url = '';
+let listener: ReturnType<typeof server.listen>;
+
+before(async () => {
+  listener = server.listen(0, '127.0.0.1');
+  await new Promise(resolve => listener.once('listening', resolve));
+  url = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/api/critics/review`;
+});
+
+after(() => {
+  listener.close();
+  users.close();
+});
+
+function review(image: Buffer, auth = true) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpeg', ...(auth ? { Authorization: 'Bearer test-token' } : {}) },
+    body: new Uint8Array(image),
+  });
+}
+
+test('requires a valid ID token and a bounded JPEG before requesting model feedback', async () => {
+  assert.equal((await review(jpeg, false)).status, 401);
+  assert.equal((await review(Buffer.from('not a JPEG'))).status, 400);
+  assert.equal((await review(Buffer.alloc(MAX_OUTFIT_IMAGE_BYTES + 1))).status, 413);
+  assert.equal(images.length, 0);
+});
+
+test('passes the complete image through and returns the generated notes or the provider error', async () => {
+  const response = await review(jpeg);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { critiques: generated });
+  assert.deepEqual(images, [jpeg]);
+
+  result = { status: 502, error: 'The critics could not review this image. Try again.' };
+  const failure = await review(jpeg);
+  assert.equal(failure.status, 502);
+  assert.deepEqual(await failure.json(), { error: result.error });
+});

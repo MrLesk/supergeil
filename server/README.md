@@ -1,10 +1,11 @@
 # Supergeil server
 
-A small local service for the demo. It does three things for the website in [`../web/`](../web/README.md):
+A small local service for the demo website in [`../web/`](../web/README.md).
 
 - It stores the body details of each signed-in user (gender, height and weight) in a SQLite database.
 - It starts the voice control sessions at OpenAI.
 - It names uploaded clothing photos: an OpenAI model looks at a photo and gives the garment a name and tags.
+- It sends a mirror frame to GPT for six imagined outfit critiques.
 
 ## Run it
 
@@ -21,8 +22,8 @@ The server reads three values from the `.env` file in the repo root:
 
 - `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`. Both are public values. The server does not read the Auth0 client
   secrets.
-- `OPENAI_KEY`, for voice control and for naming clothes. This one is a secret. The server reads it at the moment
-  it calls OpenAI and sends it only to OpenAI. Without it, everything else works.
+- `OPENAI_KEY` enables voice control, garment naming and outfit feedback. The server reads this secret when it
+  makes one of those requests and sends it only to OpenAI.
 
 On start, Node prints one warning that SQLite is an experimental feature. That is expected.
 
@@ -39,11 +40,14 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | `PUT /api/profile` with the body `{ "gender": "female", "heightCm": 168, "weightKg": 61 }` | Saves the details and answers like `GET`. |
 | `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
 | `POST /api/garments/labels` with one photo as the body, and its type in the `Content-Type` header (`image/jpeg`, `image/png` or `image/webp`) | `{ "labels": { "name": "OpenAI DevDay blue hoodie", "description": "blue hoodie", "category": "tops", "tags": ["blue", "hoodie", "logo", "casual"] } }`. See [Garment labels](#garment-labels). |
+| `POST /api/critics/review` with an `image/jpeg` body | Reviews a mirror frame using GPT-5.4 mini. Returns `{ "critiques": { "cruella": "…", "anna": "…", "karl": "…", "tim": "…", "law": "…", "iris": "…" } }`. |
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
-that the details, the voice request or the photo are not valid. Status 413 means that the photo is larger than 5 MB.
-For the two calls that use OpenAI, status 503 means that `OPENAI_KEY` is missing, and status 502 means that OpenAI
-gave no usable answer.
+that the details, the voice request or the image are not valid. Status 413 means that the image exceeds its size limit.
+For OpenAI calls, status 503 means that `OPENAI_KEY` is missing, and status 502 means that OpenAI gave no usable answer.
+
+Outfit feedback accepts JPEG frames up to 512 KiB. It sends the rendered image to the OpenAI Responses API with
+`store: false` and does not save the image or critiques in the local database.
 
 The rules for the details are in `src/bodyProfile.ts`:
 
@@ -166,6 +170,8 @@ missing. It does not change a table that already exists. That is fine for the de
 | `src/garmentLabels.ts` | Asks OpenAI for the labels of a clothing photo. |
 | `../shared/garmentVocabulary.ts` | The fixed lists of categories and tags. The website imports the same file. |
 | `scripts/labelPhoto.ts` | Names one photo with a real call to OpenAI: `npm run label-photo -- <photo>`. |
+| `src/critics.ts` | Defines the six personalities and sends a mirror frame to GPT for feedback. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |
 | `test/garmentLabels.test.ts` | Tests the labels route with a stand-in for OpenAI, and the check of OpenAI's answer. It never calls OpenAI. |
+| `test/criticsApi.test.ts` | Checks authentication, image validation and response handling with a stand-in for OpenAI. |

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Session } from '../auth/useSession';
-import { MannequinAvatar } from '../avatar/MannequinAvatar';
+import { MannequinAvatar, type AvatarCaptureHandle } from '../avatar/MannequinAvatar';
 import { Button } from '../components/core/Button';
 import { IconButton } from '../components/core/IconButton';
 import { MirrorViewport } from '../components/mirror/MirrorViewport';
@@ -59,6 +59,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+  const avatarRef = useRef<AvatarCaptureHandle>(null);
   const layout = useStageLayout(stageRef);
   const side = layout === 'side';
   const inset = useDockInset(dockRef, side);
@@ -68,6 +69,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
+  const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
   // Explainer bubbles tell the audience of the demo what the app is doing. Their texts are in explainer/explainerBubbles.ts.
   const explainer = useExplainer();
@@ -82,6 +84,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const [fittingCount, setFittingCount] = useState(0);
   // Index of the avatar build step in progress, or null when no avatar is being built.
   const [buildStep, setBuildStep] = useState<number | null>(null);
+  const canReviewOutfit = preferences.avatarBuilt && buildStep === null;
 
   const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
   const [livePose, setLivePose] = useState<LivePose | null>(null);
@@ -92,15 +95,24 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const uploadStoppers = useRef<Array<() => void>>([]);
 
   const updatePreferences = (change: Partial<Preferences>) => {
-    const next = { ...preferences, ...change };
-    setPreferences(next);
-    savePreferences(userKey, next);
+    setPreferences(current => ({ ...current, ...change }));
   };
+
+  useEffect(() => savePreferences(userKey, preferences), [userKey, preferences]);
 
   const wornGarments = useMemo(
     () => LAYER_ORDER.map(category => garments.find(garment => garment.id === outfit[category])).filter(garment => garment !== undefined),
     [garments, outfit],
   );
+
+  const captureOutfit = useCallback((signal: AbortSignal) => (
+    avatarRef.current?.captureOutfit(signal) ?? Promise.resolve(null)
+  ), []);
+
+  const openCritics = () => {
+    setReviewedOutfit(wornGarments);
+    setSheet('critics');
+  };
 
   // --- Try-on ---
   /**
@@ -183,12 +195,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   // --- Avatar build ---
   const buildAvatar = async (files: AvatarFiles) => {
+    if (buildStep !== null) return;
     setSheet(null);
     try {
       setBuildStep(0);
       await api.uploadFaceAngles(files.face);
       setBuildStep(1);
       await api.uploadBodyPhoto(files.body);
+      updatePreferences({ avatarBuilt: true });
     } catch (error) {
       console.error('Avatar build failed', error);
     } finally {
@@ -257,7 +271,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {liveCamera
           ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
           : null}
-        <Button size="sm" aria-haspopup="dialog" onClick={() => setSheet('critics')}>Get outfit feedback</Button>
+        {canReviewOutfit ? <Button size="sm" aria-haspopup="dialog" onClick={openCritics}>Get outfit feedback</Button> : null}
       </div>
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
@@ -279,7 +293,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         className="kit-mirror" mood={preferences.mood}
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
         equippedGarments={wornGarments} isFitting={fittingCount > 0} buildStep={buildStep} livePose={livePose}
-        renderAvatar={context => <MannequinAvatar {...context} insetTop={side ? 52 : 64} insetBottom={inset.bottom} insetRight={inset.right} />}
+        renderAvatar={context => <MannequinAvatar ref={avatarRef} {...context} insetTop={side ? 52 : 64} insetBottom={inset.bottom} insetRight={inset.right} />}
         onDropFiles={addClothes}
       >
         <TopBar signedIn={signedIn} onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)} />
@@ -302,7 +316,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {sheet === 'filter' ? (
           <TagFilterSheet garments={garments} category={filter} selected={tagFilter} onChange={setTagFilter} onClose={() => setSheet(null)} />
         ) : null}
-        {sheet === 'critics' ? <CriticsSheet outfit={wornGarments} onClose={() => setSheet(null)} /> : null}
+        {canReviewOutfit && sheet === 'critics' ? (
+          <CriticsSheet outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
+            getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
+        ) : null}
       </MirrorViewport>
       {wizardOpen ? (
         <Onboarding

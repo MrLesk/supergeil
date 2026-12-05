@@ -110,6 +110,8 @@ export interface MannequinRig {
   setPose(pose: LivePose | null): void;
   /** The garments to wear. The rig fades the differences in and out. */
   setGarments(garments: Garment[]): void;
+  /** Capture the dressed figure, including the current angle and pose, as a JPEG. */
+  captureOutfit(signal: AbortSignal): Promise<Blob | null>;
   /** Stop drawing and free the WebGL resources. Call it when the host element goes away. */
   dispose(): void;
 }
@@ -421,6 +423,39 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   }
   frameRequest = requestAnimationFrame(tick);
 
+  async function captureOutfit(signal: AbortSignal) {
+    // Let the new clothes become opaque and the previous ones leave the scene.
+    while (fades.length && !signal.aborted) {
+      await new Promise<number>(resolve => requestAnimationFrame(resolve));
+    }
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (signal.aborted || !width || !height || renderer.getContext().isContextLost()) return null;
+
+    // Crop around the same full figure the camera frames. Skip the empty side space and keep the whole
+    // outfit in view even if the mirror's CSS zoom or pan has moved parts of it off-screen.
+    const top = Math.max(0, insetTop - 16);
+    const cropHeight = Math.min(height - top, Math.max(120, height - insetTop - insetBottom) + 32);
+    if (cropHeight <= 0) return null;
+    const cropWidth = Math.min(width, cropHeight);
+    const left = (width - cropWidth) / 2;
+    const resolution = Math.min(canvas.width / width, 768 / Math.max(cropWidth, cropHeight));
+    const image = document.createElement('canvas');
+    image.width = Math.max(1, Math.round(cropWidth * resolution));
+    image.height = Math.max(1, Math.round(cropHeight * resolution));
+    const context = image.getContext('2d');
+    if (!context) return null;
+
+    const scaleX = canvas.width / width;
+    const scaleY = canvas.height / height;
+    context.fillStyle = getComputedStyle(host).getPropertyValue('--paper').trim() || '#D8D9E2';
+    context.fillRect(0, 0, image.width, image.height);
+    // The WebGL buffer can be cleared after display. Copy it immediately after rendering the scene.
+    renderer.render(scene, camera);
+    context.drawImage(canvas, left * scaleX, top * scaleY, cropWidth * scaleX, cropHeight * scaleY, 0, 0, image.width, image.height);
+    return new Promise<Blob | null>(resolve => image.toBlob(resolve, 'image/jpeg', 0.9));
+  }
+
   return {
     setRotation(degrees) { rotationTarget = (degrees * Math.PI) / 180; },
     setZoom(nextZoom) {
@@ -432,6 +467,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     setInsets(top, bottom) { insetTop = top; insetBottom = bottom; frameFigure(); },
     setPose(nextPose) { poseTarget = toRigPose(nextPose); },
     setGarments,
+    captureOutfit,
     dispose() {
       cancelAnimationFrame(frameRequest);
       clearTimeout(zoomTimer);

@@ -6,10 +6,12 @@ import type { Mood } from '../types';
 export interface Preferences {
   /** The chosen backdrop. */
   mood: Mood;
+  /** This mirror has completed an avatar build for the current user. */
+  avatarBuilt: boolean;
 }
 
 const MOODS: Mood[] = ['street', 'club', 'gala'];
-const DEFAULTS: Preferences = { mood: 'street' };
+const DEFAULTS: Preferences = { mood: 'street', avatarBuilt: false };
 
 // userKey is the Auth0 user id, or 'demo' for the demo studio.
 const storageKey = (userKey: string) => 'supergeil.preferences.' + userKey;
@@ -18,7 +20,7 @@ export function loadPreferences(userKey: string): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey(userKey)) ?? '{}');
     // Stored data can be old or edited by hand, so check every field.
-    return { mood: MOODS.includes(saved.mood) ? saved.mood : DEFAULTS.mood };
+    return { mood: MOODS.includes(saved.mood) ? saved.mood : DEFAULTS.mood, avatarBuilt: saved.avatarBuilt === true };
   } catch {
     return DEFAULTS;
   }

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { AvatarRenderContext } from '../components/mirror/MirrorViewport';
 import { createMannequinRig, type MannequinRig } from './mannequinRig';
 
 interface MannequinAvatarProps extends AvatarRenderContext {
+  ref?: Ref<AvatarCaptureHandle>;
   /** Space in px that the top bar covers. */
   insetTop: number;
   /** Space in px that the dock covers at the bottom. */
@@ -11,14 +12,20 @@ interface MannequinAvatarProps extends AvatarRenderContext {
   insetRight: number;
 }
 
+export type AvatarCaptureHandle = Pick<MannequinRig, 'captureOutfit'>;
+
 /**
  * The placeholder avatar. Replace this component with a .glb viewer when the real avatar exists:
  * it is mounted through MirrorViewport's renderAvatar and receives everything a viewer needs as props.
  */
-export function MannequinAvatar({ rotation, zoom, equippedGarments, livePose, insetTop, insetBottom, insetRight }: MannequinAvatarProps) {
+export function MannequinAvatar({ ref, rotation, zoom, equippedGarments, livePose, insetTop, insetBottom, insetRight }: MannequinAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<MannequinRig | null>(null);
   const [failed, setFailed] = useState(false);
+
+  useImperativeHandle(ref, () => ({
+    captureOutfit: signal => rigRef.current?.captureOutfit(signal) ?? Promise.resolve(null),
+  }), []);
 
   // Create the rig once. The effects below run after this one and pass the current props to the rig.
   useEffect(() => {

@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
+import { isOutfitJpeg, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
 import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
 import type { UsersDb } from './usersDb.ts';
 import { parseVoiceSessionRequest, startVoiceSessionAtOpenAi, type StartVoiceSession } from './voice.ts';
@@ -12,6 +13,8 @@ interface AppParts {
   startVoiceSession?: StartVoiceSession;
   /** Names a clothing photo at OpenAI. Leave it out to use the real one from garmentLabels.ts. The tests pass a fake. */
   labelGarment?: LabelGarment;
+  /** Generates the six outfit notes. Tests can pass a stand-in. */
+  reviewOutfit?: ReviewOutfit;
 }
 
 /** The token from an "Authorization: Bearer <token>" header, or null. */
@@ -21,16 +24,20 @@ function bearerToken(request: Request): string | null {
 }
 
 /**
- * Builds the HTTP API.
+ * Builds the HTTP API for the mirror.
  *
  *   GET /api/profile   -> { profile: { gender, heightCm, weightKg } }, or { profile: null } when nothing is saved yet
  *   PUT /api/profile   <- { gender, heightCm, weightKg }   -> { profile: ... }
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
+ *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
  *
  * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
  */
-export function createApp({ verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi, labelGarment = labelGarmentAtOpenAi }: AppParts) {
+export function createApp({
+  verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi,
+  labelGarment = labelGarmentAtOpenAi, reviewOutfit = reviewOutfitAtOpenAi,
+}: AppParts) {
   const app = express();
   app.use(express.json());
 
@@ -98,6 +105,25 @@ export function createApp({ verifyToken, users, startVoiceSession = startVoiceSe
     response.json({ labels: result.labels });
   }));
 
+  const readOutfitFrame = express.raw({ type: 'image/jpeg', limit: MAX_OUTFIT_IMAGE_BYTES });
+  app.post('/api/critics/review', readOutfitFrame, forSignedInUser(async (_user, request, response) => {
+    if (!isOutfitJpeg(request.body)) {
+      response.status(400).json({ error: 'Send a JPEG image of the mirror outfit.' });
+      return;
+    }
+    const controller = new AbortController();
+    const abortReview = () => controller.abort();
+    response.once('close', abortReview);
+    try {
+      const result = await reviewOutfit(request.body, controller.signal);
+      if (controller.signal.aborted) return;
+      if ('error' in result) response.status(result.status).json({ error: result.error });
+      else response.json(result);
+    } finally {
+      response.off('close', abortReview);
+    }
+  }));
+
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found.' });
   });
@@ -109,7 +135,7 @@ export function createApp({ verifyToken, users, startVoiceSession = startVoiceSe
       response.status(400).json({ error: 'The request body is not valid JSON.' });
       return;
     }
-    // readPhoto marks a photo that is larger than MAX_PHOTO_BYTES with status 413.
+    // Both image routes return 413 when their body exceeds the allowed size.
     if (error?.status === 413) {
       response.status(413).json({ error: 'The photo is too large.' });
       return;

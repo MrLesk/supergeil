@@ -364,12 +364,56 @@
   outline-offset: -3px;
 }
 
+.critics-review {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.critics-review > div {
+  min-width: 0;
+}
+
+.critics-review__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
+.critics-review__status p {
+  margin: 0;
+}
+
+.critics-review__frame {
+  flex: none;
+  width: 76px;
+  margin: 0;
+  color: var(--text-secondary);
+  text-align: center;
+  font: var(--type-micro);
+}
+
+.critics-review__frame img {
+  display: block;
+  width: 100%;
+  max-height: 100px;
+  object-fit: contain;
+  background: var(--chrome-raised);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-1);
+}
+
 .critics-outfit {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-4);
-  margin-bottom: var(--space-4);
   font: var(--type-label);
 }
 

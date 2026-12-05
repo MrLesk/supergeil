@@ -22,12 +22,14 @@ npm run dev
 Then open <http://localhost:5173>. The port is fixed so it matches the local Auth0 settings.
 For a shareable HTTPS link to this dev server, see the [Cloudflare Tunnel setup](../docs/cloudflare-tunnel.md).
 
-Select **Get outfit feedback** above the wardrobe to open six imagined styling notes about the outfit in the mirror.
-The written feedback uses garment details and runs in the browser.
+Sign in and build your avatar. Once the build completes, put on an outfit and select **Get outfit feedback** above
+the wardrobe. The mirror sends a JPEG of the rendered avatar to the local server. GPT reviews that image and writes
+six imagined critiques, one per personality. The pop-up shows the frame used for the review. The feature uses the
+server's `OPENAI_KEY`.
 
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
-"Your details did not load." Voice control and the naming of uploaded clothes also need the server.
+"Your details did not load." Voice control, outfit feedback and the naming of uploaded clothes also need the server.
 
 The site reads two values from the `.env` file in the repo root: `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`.
 Both are public values. The site does not use the client secrets, and they must never be added to `vite.config.ts`.
