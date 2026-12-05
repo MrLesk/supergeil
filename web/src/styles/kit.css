@@ -55,8 +55,3 @@ body{overflow:hidden}
 .kit-onb__step>:first-child{margin-top:auto}
 .kit-onb__actions{margin-top:0;margin-bottom:auto}
 }
-/* --- Added for the product. Everything above is a copy of design/ui_kits/mirror/kit.css. --- */
-/* Shown while Auth0 restores the session (App.tsx). */
-.kit-splash{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
-/* Failed sign-in on the first wizard step (Onboarding.tsx). */
-.kit-onb__error{margin:0;font:var(--type-caption);color:var(--signal-error);text-align:center;text-wrap:balance}

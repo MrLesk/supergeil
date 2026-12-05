@@ -31,6 +31,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | --- | --- |
 | Sign-in and sign-out | Real, through Auth0's hosted login page. |
 | Backdrop choice and "setup finished" | Saved per user in the browser (localStorage). |
+| Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Avatar build, clothes upload, try-on, live movement | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
 | Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
@@ -45,9 +46,10 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
 | `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. |
+| `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
 | `src/services/` | `api.ts` (backend calls, mocked) and `preferences.ts` (what the browser remembers). |
-| `src/styles/` | The design system's CSS and fonts. |
+| `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
 
 ## How this relates to `design/`
@@ -55,8 +57,9 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 `design/` is the reference from Claude Design. `web/` is the product. Change the product here, not in `design/`.
 
 - `src/styles/` is a copy of `design/styles.css`, `design/tokens/`, the four CSS files in `design/components/`,
-  the fonts, and `design/ui_kits/mirror/kit.css`. After a design update, copy those files again. `kit.css` has two
-  product rules at its end; keep them.
+  the fonts, and `design/ui_kits/mirror/kit.css`. After a design update, copy those files again and keep the
+  two comment lines at the top of `kit.css`.
+- `src/styles/product.css` is not a copy. It holds the CSS rules that only the product has. Add new rules there.
 - The components in `src/components/` and `src/studio/` are TypeScript ports of `design/components/` and
   `design/ui_kits/mirror/`. Only the options the app uses were ported.
 - The app keeps the design system's CSS class names (`sg-…`, `kit-…`). Tailwind is not installed.
@@ -66,3 +69,7 @@ Differences from the design prototype:
 - Sign-in is real. After Auth0 sends the user back, the wizard continues at the avatar step. A user who finished
   the wizard once goes straight to the mirror.
 - New uploads scroll the garment rail back to its start. In the prototype they were hidden off-screen.
+- The avatar turns at most 45 degrees to each side, because its back has no high-quality model. In the prototype
+  it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
+- The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.
+- A music button sits next to the backdrop dots.

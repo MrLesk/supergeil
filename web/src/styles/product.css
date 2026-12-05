@@ -1,0 +1,53 @@
+/* Rules that the product added. They are not in design/.
+   Keep them in this file: styles.css, tokens/, components/ and kit.css are copies of the design files
+   and are replaced after a design update. */
+
+/* Shown while Auth0 restores the session (App.tsx). */
+.kit-splash {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Failed sign-in on the first wizard step (Onboarding.tsx). */
+.kit-onb__error {
+  margin: 0;
+  font: var(--type-caption);
+  color: var(--signal-error);
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* Tooltip of a dot in the small backdrop capsule (BackdropPicker.tsx, size "xs"): a black pill with the
+   backdrop's name, centred above the dot. */
+.sg-backdrop__tip {
+  position: absolute;
+  left: 50%;
+  /* 9px is the distance from the top of a dot to the top of the capsule. The pill floats one step above the capsule. */
+  bottom: calc(100% + 9px + var(--space-2));
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--chrome);
+  color: var(--chrome-ink);
+  font: var(--type-micro);
+  white-space: nowrap;
+  /* The pill must never catch a click or a drag that is meant for the mirror. */
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+/* Keyboard users see the pill while the focus is on the dot. */
+.sg-backdrop:focus-visible .sg-backdrop__tip {
+  opacity: 1;
+}
+
+/* Only a real mouse can hover. On a touch screen "hover" stays on after a tap, and the pill would not go away. */
+@media (hover: hover) {
+  .sg-backdrop:hover .sg-backdrop__tip {
+    opacity: 1;
+  }
+}

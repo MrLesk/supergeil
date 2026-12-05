@@ -14,6 +14,7 @@ import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
 import { TopBar } from './TopBar';
+import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
 
 const EMPTY_OUTFIT: Outfit = { tops: null, outerwear: null, bottoms: null };
@@ -51,6 +52,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
   // The wizard opens by itself for a signed-in user who has not finished setup, and to show a failed sign-in.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && !preferences.setupDone) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account'>(null);
+  const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
 
   // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
   const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
@@ -180,7 +182,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
     if (result.avatarFiles) buildAvatar(result.avatarFiles);
   };
 
-  // The small controls that float just above the dock: webcam preview on the left, backdrop and Clear outfit on the right.
+  // The small controls that float just above the dock: webcam preview on the left; backdrop, music and Clear outfit on the right.
   const floaters = (
     <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
       {liveCamera
@@ -189,6 +191,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
         : <span />}
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
+        <IconButton icon={musicOn ? 'volume-2' : 'volume-x'} label="Music" variant="chrome" size="sm" aria-pressed={musicOn} onClick={toggleMusic} />
         {wornGarments.length ? <IconButton icon="eraser" label="Clear outfit" variant="chrome" size="sm" onClick={() => setOutfit(EMPTY_OUTFIT)} /> : null}
       </div>
     </div>

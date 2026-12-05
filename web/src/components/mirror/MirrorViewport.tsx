@@ -6,6 +6,8 @@ import { StatusCaption } from './StatusCaption';
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 const ROTATION_DEGREES_PER_PIXEL = 0.45;
+// The avatar turns at most this far to each side. Its back has no high-quality model, so it must never face the user.
+const MAX_ROTATION_DEGREES = 45;
 const BUILD_STATUS_LINES = ['Reconstructing face', 'Calibrating body'];
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -18,7 +20,7 @@ export interface AvatarRenderContext {
   equippedGarments: Garment[];
   /** Null while Live movement is off. */
   livePose: LivePose | null;
-  /** Sum of all horizontal drags, in degrees. It has no limit, so it can pass 360. */
+  /** In degrees. 0 faces the user; dragging to the right raises it. Always between -45 and 45 (MAX_ROTATION_DEGREES). */
   rotation: number;
   /** 1 to 3. The mirror already scales the avatar layer; use this only to render more pixels. */
   zoom: number;
@@ -48,7 +50,8 @@ interface MirrorViewportProps {
 
 /**
  * The fitting-mirror stage: studio paper, spotlight, avatar layer and feedback captions.
- * Gestures: drag sideways to rotate, wheel or pinch to zoom, drag up and down to pan while zoomed, double-click to reset.
+ * Gestures: drag sideways to turn the avatar up to 45 degrees to each side, wheel or pinch to zoom,
+ * drag up and down to pan while zoomed, double-click to reset zoom and pan.
  */
 export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, livePose, renderAvatar, onDropFiles, className = '', style, children }: MirrorViewportProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -126,11 +129,15 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
       return;
     }
 
-    // One pointer: sideways rotates the avatar, up and down pans while zoomed in.
+    // One pointer: sideways turns the avatar, up and down pans while zoomed in.
     const stageHeight = rootRef.current ? rootRef.current.getBoundingClientRect().height : 0;
     setView(current => {
-      const limit = ((current.zoom - 1) / 2) * stageHeight;
-      return { ...current, rotation: current.rotation + deltaX * ROTATION_DEGREES_PER_PIXEL, y: clamp(current.y + deltaY, -limit, limit) };
+      const panLimit = ((current.zoom - 1) / 2) * stageHeight;
+      return {
+        ...current,
+        rotation: clamp(current.rotation + deltaX * ROTATION_DEGREES_PER_PIXEL, -MAX_ROTATION_DEGREES, MAX_ROTATION_DEGREES),
+        y: clamp(current.y + deltaY, -panLimit, panLimit),
+      };
     });
   };
 

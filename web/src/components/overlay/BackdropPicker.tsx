@@ -22,14 +22,16 @@ export function BackdropPicker({ value, onChange, size }: BackdropPickerProps) {
         const selected = backdrop.value === value;
         return (
           <button
-            key={backdrop.value} type="button" role="radio" aria-checked={selected} aria-label={backdrop.label} title={backdrop.label}
+            key={backdrop.value} type="button" role="radio" aria-checked={selected} aria-label={backdrop.label}
             className="sg-backdrop" onClick={() => onChange(backdrop.value)}
           >
             {/* data-mood gives this swatch the colours of its own paper. */}
             <span className="sg-backdrop__paper" data-mood={backdrop.value}>
               {selected && size === 'lg' ? <span className="sg-backdrop__check"><Icon name="check" size={12} strokeWidth={3} /></span> : null}
             </span>
+            {/* The cards show this name. The capsule hides it (overlay.css), so its dots get a tooltip instead. */}
             <span className="sg-backdrop__name">{backdrop.label}</span>
+            {size === 'xs' ? <span className="sg-backdrop__tip" aria-hidden>{backdrop.label}</span> : null}
           </button>
         );
       })}
