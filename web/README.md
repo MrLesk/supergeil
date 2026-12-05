@@ -19,7 +19,8 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:5173>. The port is fixed, because Auth0 only accepts logins from this address.
+Then open <http://localhost:5173>. The port is fixed so it matches the local Auth0 settings.
+For a shareable HTTPS link to this dev server, see the [Cloudflare Tunnel setup](../docs/cloudflare-tunnel.md).
 
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
