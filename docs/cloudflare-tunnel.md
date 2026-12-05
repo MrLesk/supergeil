@@ -20,19 +20,17 @@ The tunnel gives the demo a stable HTTPS address while it runs on your Mac. Use 
 
 ## Run the demo
 
-Run each command in its own terminal from the repo root. If Vite is already running, restart it with the hostname setting.
+Run each command in its own terminal from the repo root. If the demo is already running, restart it with the hostname setting.
 
 ```bash
-npm --prefix server start
-```
-
-```bash
-SUPERGEIL_TUNNEL_HOST=supergeil.example.com npm --prefix web run dev
+SUPERGEIL_TUNNEL_HOST=supergeil.example.com npm run dev
 ```
 
 ```bash
 cloudflared tunnel --no-autoupdate run --token-file ~/.cloudflared/supergeil.token
 ```
+
+The first command starts the local server and the website together: see [Run the demo](../README.md#run-the-demo). Only the website reads the hostname setting.
 
 Open the HTTPS address and try sign-in and sign-out. Vite forwards `/api` calls to the Node server on port 8787 through the same address.
 
@@ -42,4 +40,4 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://supergeil.example.com/api/prof
 curl -sS -o /dev/null -w '%{http_code}\n' https://supergeil.example.com/api/demo/avatar
 ```
 
-Expect `200` for the page, `401` for the profile without a token, and `404` for the local guest avatar route. The public link serves Vite's development files and works while the Mac is awake and all three processes are running. Stop `cloudflared` to take the link offline.
+Expect `200` for the page, `401` for the profile without a token, and `404` for the local guest avatar route. The public link serves Vite's development files and works while the Mac is awake and both commands are running. Stop `cloudflared` to take the link offline.
