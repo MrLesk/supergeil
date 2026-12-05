@@ -143,4 +143,6 @@ Differences from the design prototype:
   product shows a round preview with a ring of marks that guides the user, like the face setup on a phone.
   The marks use `--signal-ok`: acid green in the Edit avatar sheet, white in the setup wizard.
 - A webcam photo is saved as the camera sees it. The preview is flipped like a mirror, the photo is not.
+- The three face slots are shown as left, front, right, with the front photo in the middle. The prototype shows
+  the front first. The webcam still takes the front photo first.
 - The top-left corner shows the Supergeil logo. The prototype shows the `studio.` wordmark there.

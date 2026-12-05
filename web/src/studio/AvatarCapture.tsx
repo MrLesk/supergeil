@@ -6,11 +6,16 @@ import { UploadSlot } from '../components/overlay/UploadSlot';
 import type { AvatarFiles, FaceAngle, FacePhotos, Photo } from '../types';
 import { GuidedFaceCapture } from './GuidedFaceCapture';
 
+// The face slots in the order they are shown on screen. The front photo sits in the middle, between the two sides.
 const FACE_SLOTS: { angle: FaceAngle; label: string }[] = [
-  { angle: 'front', label: 'Front' },
   { angle: 'left', label: 'Left 3/4' },
+  { angle: 'front', label: 'Front' },
   { angle: 'right', label: 'Right 3/4' },
 ];
+
+// The order in which the webcam takes the photos. It is not the order on screen: the guide starts with the front,
+// because the user first has to find the right distance to the camera.
+const WEBCAM_ORDER: FaceAngle[] = ['front', 'left', 'right'];
 
 /** True when the user has given at least one photo. */
 export function hasPhotos(face: FacePhotos, body: Photo | null): boolean {
@@ -60,8 +65,8 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
     setCamera(null);
   };
 
-  // The webcam fills the empty face slots in order: front, left, right.
-  const nextSlot = FACE_SLOTS.find(slot => !face[slot.angle]);
+  // The next photo for the webcam: the first empty slot in WEBCAM_ORDER. Undefined when all three slots are full.
+  const nextAngle = WEBCAM_ORDER.find(angle => !face[angle]);
 
   const toggleCamera = async () => {
     if (camera) {
@@ -85,7 +90,7 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
       }
       run.stream = stream;
       // All three slots are full, so the user wants new photos. Empty the slots and start again at the front.
-      if (!nextSlot) setFace({});
+      if (!nextAngle) setFace({});
       setCamera({ stream, error: null });
     } catch {
       // No camera, or the user refused permission. Stay quiet if the user has already stopped the webcam.
@@ -106,7 +111,7 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   const addWebcamPhoto = (angle: FaceAngle, photo: Photo) => {
     setFacePhoto(angle, photo);
     // Turn the camera off when this photo filled the last empty slot.
-    const moreSlotsAreEmpty = FACE_SLOTS.some(slot => slot.angle !== angle && !face[slot.angle]);
+    const moreSlotsAreEmpty = WEBCAM_ORDER.some(other => other !== angle && !face[other]);
     if (!moreSlotsAreEmpty) closeCamera();
   };
 
@@ -116,13 +121,13 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
         <div className="kit-section__head">
           <Eyebrow as="h3">Face</Eyebrow>
           <TextButton tone="quiet" icon="webcam" onClick={toggleCamera}>
-            {camera ? 'Stop webcam' : nextSlot ? 'Use webcam' : 'Retake with webcam'}
+            {camera ? 'Stop webcam' : nextAngle ? 'Use webcam' : 'Retake with webcam'}
           </TextButton>
         </div>
         {!camera ? null
           : camera.error ? <StatusCaption>{camera.error}. Upload photos instead.</StatusCaption>
           : !camera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
-          : nextSlot ? <GuidedFaceCapture stream={camera.stream} angle={nextSlot.angle} onCapture={addWebcamPhoto} />
+          : nextAngle ? <GuidedFaceCapture stream={camera.stream} angle={nextAngle} onCapture={addWebcamPhoto} />
           // The user filled the last slots by upload while the camera was on.
           : <StatusCaption>All three angles captured</StatusCaption>}
         <div className="kit-slots">
