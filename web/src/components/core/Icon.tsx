@@ -1,0 +1,35 @@
+import { Camera, Check, Eraser, ImagePlus, PersonStanding, Plus, ScanFace, UserRound, Video, Webcam, X } from 'lucide-react';
+import type { CSSProperties } from 'react';
+
+// The icons the app uses, under their Lucide names (https://lucide.dev/icons).
+// To use another icon: import it from 'lucide-react' above and add one line here.
+const ICONS = {
+  camera: Camera,
+  check: Check,
+  eraser: Eraser,
+  'image-plus': ImagePlus,
+  'person-standing': PersonStanding,
+  plus: Plus,
+  'scan-face': ScanFace,
+  'user-round': UserRound,
+  video: Video,
+  webcam: Webcam,
+  x: X,
+};
+
+export type IconName = keyof typeof ICONS;
+
+interface IconProps {
+  name: IconName;
+  /** Width and height in px. */
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+  style?: CSSProperties;
+}
+
+/** Lucide icon in the colour of the surrounding text. Decorative: the text or aria-label next to it names the action. */
+export function Icon({ name, size = 16, strokeWidth = 2, className, style }: IconProps) {
+  const Glyph = ICONS[name];
+  return <Glyph size={size} strokeWidth={strokeWidth} aria-hidden className={className} style={{ display: 'block', flex: 'none', ...style }} />;
+}

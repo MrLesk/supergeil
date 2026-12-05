@@ -1,0 +1,23 @@
+{
+  "street": [
+    {
+      "title": "Tramline Shuffle",
+      "src": "/soundtracks/street/tramline-shuffle.mp3",
+      "durationSeconds": 34.286
+    }
+  ],
+  "gala": [
+    {
+      "title": "Satin Afterglow",
+      "src": "/soundtracks/gala/satin-afterglow.mp3",
+      "durationSeconds": 45.714
+    }
+  ],
+  "club": [
+    {
+      "title": "Concrete Pulse",
+      "src": "/soundtracks/club/concrete-pulse.mp3",
+      "durationSeconds": 30.0
+    }
+  ]
+}
