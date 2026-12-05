@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { startBodyTracking, type BodyReading } from '../bodyCapture/bodyTracker';
 import { checkBody, FRAME_BOTTOM, FRAME_TOP, HOLD_STILL_MS, isStill, type BodyCheck, type Hint } from '../bodyCapture/captureGuide';
+import { Button } from '../components/core/Button';
 import { Icon } from '../components/core/Icon';
 import { StatusCaption } from '../components/mirror/StatusCaption';
-import { photoFromVideo } from '../photoFromVideo';
 import type { Photo } from '../types';
 import { useHoldStillPhoto } from './useHoldStillPhoto';
 
@@ -57,8 +57,12 @@ interface GuidedBodyCaptureProps {
  * so the frame speaks with colour: the top corners turn green when the head is inside the frame, and the
  * bottom corners when the feet are. A green line then closes around the frame, and the photo is taken.
  *
+ * The button below the preview is for taking the photo by hand, for example when a second person stands at
+ * the computer. It takes the photo at once and checks nothing.
+ *
  * The rules (frame, distances, timing) are in bodyCapture/captureGuide.ts. This file only shows them.
- * useHoldStillPhoto.ts has the waiting before the photo and the check mark after it. The face guide uses it too.
+ * useHoldStillPhoto.ts has the waiting before the photo, the photo and the check mark after it. The face guide
+ * uses it too.
  */
 export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps) {
   const guideRef = useRef<HTMLDivElement>(null);
@@ -69,18 +73,18 @@ export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps)
   const [failed, setFailed] = useState(false);
   const hold = useHoldStillPhoto(HOLD_STILL_MS, isStill);
 
+  /** Takes the photo. The guide calls it, and so does the button below the preview. */
+  const takePhoto = () => hold.takePhoto(videoRef.current, 'body.jpg', onCapture);
+
   // Runs for every camera picture. useEffectEvent makes sure that it always works with the newest `onCapture`,
   // although the body tracking below is only started once.
   const onBody = useEffectEvent((body: BodyReading | null) => {
-    const video = videoRef.current;
-    if (!video || hold.isPaused()) return;
+    if (hold.isPaused()) return;
 
     const newCheck = checkBody(body);
     setCheck(newCheck);
     const bodyInRightPose = newCheck.hint === 'hold-still' ? body : null;
-    if (hold.hasHeldStill(bodyInRightPose)) {
-      hold.showPhotoTaken(photoFromVideo(video, 'body.jpg'), onCapture);
-    }
+    if (hold.hasHeldStill(bodyInRightPose)) takePhoto();
   });
 
   useEffect(() => {
@@ -102,8 +106,7 @@ export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps)
     guideRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, []);
 
-  const poseIsRight = check?.hint === 'hold-still';
-  const frameIsDone = poseIsRight || hold.photoTaken;
+  const frameIsDone = hold.holding || hold.photoTaken;
   const topCornerClass = cornerClass(frameIsDone || Boolean(check?.headInFrame));
   const bottomCornerClass = cornerClass(frameIsDone || Boolean(check?.feetInFrame));
 
@@ -117,7 +120,7 @@ export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps)
           <path className={bottomCornerClass} d={cornerPath(FRAME.left, FRAME.bottom, 1, -1)} />
           <path className={bottomCornerClass} d={cornerPath(FRAME.right, FRAME.bottom, -1, -1)} />
           {/* The hold line: it closes around the frame while the user holds still. The photo is taken when it is closed. */}
-          {poseIsRight && !hold.photoTaken ? (
+          {hold.holding && !hold.photoTaken ? (
             <rect
               key={hold.holdCount} className="kit-guide__hold" pathLength="1" rx={CORNER_RADIUS}
               x={FRAME.left} y={FRAME.top} width={FRAME.right - FRAME.left} height={FRAME.bottom - FRAME.top}
@@ -132,10 +135,15 @@ export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps)
           </>
         ) : null}
       </div>
-      {failed ? <StatusCaption>Body guide failed. Upload a photo instead.</StatusCaption>
-        : hold.photoTaken ? <StatusCaption tone="primary">Got it</StatusCaption>
+      {hold.photoTaken ? <StatusCaption tone="primary">Got it</StatusCaption>
+        : failed ? <StatusCaption>The guide failed. Take the photo yourself.</StatusCaption>
+        // While the user holds still, a short slip out of the right pose is forgiven and shows no other hint.
+        : hold.holding ? <StatusCaption tone="primary">{HINT_TEXT['hold-still']}</StatusCaption>
         : check ? <StatusCaption tone="primary">{HINT_TEXT[check.hint]}</StatusCaption>
         : <StatusCaption shimmer>Getting ready</StatusCaption>}
+      <Button variant="outline" size="sm" icon="camera" disabled={hold.photoTaken} onClick={takePhoto}>
+        Take the photo now
+      </Button>
     </div>
   );
 }

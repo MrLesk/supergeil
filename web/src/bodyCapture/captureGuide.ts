@@ -25,8 +25,11 @@ const CENTER_TOLERANCE = 0.12;
  * face photos: the user has just walked to their place and needs a moment to stand.
  */
 export const HOLD_STILL_MS = 1500;
-/** "Still" means that the body moved less than this since the user started to hold. */
-const STILL_DISTANCE = 0.02;
+/**
+ * "Still" means that the body moved less than this since the user started to hold. The limit is loose on purpose:
+ * nobody can stand completely still. On top of this, studio/useHoldStillPhoto.ts forgives a short slip.
+ */
+const STILL_DISTANCE = 0.05;
 
 /** One instruction for the user. 'hold-still' means that everything is right and the photo can be taken. */
 export type Hint =
@@ -63,7 +66,7 @@ function bodyHint(body: BodyReading, headInFrame: boolean, feetInFrame: boolean)
   return 'hold-still';
 }
 
-/** True when the body barely moved between two measurements. A photo of a moving body is blurred. */
+/** True when the body moved only a little between two measurements. A photo of a fast-moving body is blurred. */
 export function isStill(before: BodyReading, now: BodyReading): boolean {
   return Math.abs(now.headTop - before.headTop) <= STILL_DISTANCE
     && Math.abs(now.feetBottom - before.feetBottom) <= STILL_DISTANCE

@@ -50,8 +50,8 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Backdrop choice | Saved per user in the browser (localStorage). |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the tilt of the head, and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a long coat do not move with the legs. |
-| Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. |
-| Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. |
+| Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. A button below the preview takes a photo by hand. |
+| Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. A button below the preview takes the photo by hand. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
 | Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at each photo and gives the garment a name, a description, a category and tags. OpenAI bills every photo. See [Names, tags and the filter](#names-tags-and-the-filter). |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
@@ -218,6 +218,8 @@ Differences from the design prototype:
 - The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The
   product shows a round preview with a ring of marks that guides the user, like the face setup on a phone.
   The marks use `--signal-ok`: acid green in the Edit avatar sheet, white in the setup wizard.
+  A button below the preview still takes a photo by hand, at once and without the guide's checks.
+  While the user holds still, small movements and short slips do not restart the waiting time.
 - The webcam can take the body photo too. The prototype only takes face photos by webcam. The product shows
   an upright preview with a frame. The corners of the frame turn green when the head and the feet are inside,
   because the user stands too far away to read the words.

@@ -33,9 +33,11 @@ const CENTER_TOLERANCE_SIDE = 0.25;
 
 /** The pose must be right and the head still for this long. Then the photo is taken. */
 export const HOLD_STILL_MS = 800;
-// "Still" means that the head moved less than this since the user started to hold.
-const STILL_DEGREES = 4;
-const STILL_OFFSET = 0.03;
+// "Still" means that the head moved less than this since the user started to hold. The limits are loose on
+// purpose: nobody can hold the head completely still. On top of this, studio/useHoldStillPhoto.ts forgives
+// a short slip.
+const STILL_DEGREES = 8;
+const STILL_OFFSET = 0.08;
 
 /** One instruction for the user. 'hold-still' means that everything is right and the photo can be taken. */
 export type Hint =
@@ -101,7 +103,7 @@ function levelHint(face: FaceReading): Hint | null {
   return Math.abs(face.pitchDegrees) > PITCH_TOLERANCE_DEGREES ? 'level' : null;
 }
 
-/** True when the head barely moved between two measurements. A photo of a moving head is blurred. */
+/** True when the head moved only a little between two measurements. A photo of a fast-moving head is blurred. */
 export function isStill(before: FaceReading, now: FaceReading): boolean {
   return Math.abs(now.turnDegrees - before.turnDegrees) <= STILL_DEGREES
     && Math.abs(now.pitchDegrees - before.pitchDegrees) <= STILL_DEGREES

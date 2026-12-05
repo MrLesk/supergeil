@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Button } from '../components/core/Button';
 import { Icon } from '../components/core/Icon';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { checkFace, HOLD_STILL_MS, isStill, type FaceCheck, type Hint } from '../faceCapture/captureGuide';
 import { startFaceTracking, type FaceReading } from '../faceCapture/faceTracker';
-import { photoFromVideo } from '../photoFromVideo';
 import type { FaceAngle, Photo } from '../types';
 import { useHoldStillPhoto } from './useHoldStillPhoto';
 
@@ -18,6 +18,13 @@ const HINT_TEXT: Record<Hint, string> = {
   'turn-less': 'Turn back a little',
   level: 'Hold your head level',
   'hold-still': 'Hold still',
+};
+
+/** The label of the button that takes the photo by hand. It names the photo, because the slots are hidden meanwhile. */
+const TAKE_PHOTO_TEXT: Record<FaceAngle, string> = {
+  front: 'Take the front photo now',
+  left: 'Take the left photo now',
+  right: 'Take the right photo now',
 };
 
 // The ring around the camera picture is made of short marks. Each number is the place of one mark,
@@ -42,10 +49,12 @@ interface GuidedFaceCaptureProps {
 
 /**
  * Round camera preview that guides the user to one face photo and takes it by itself. The ring of marks turns
- * green as the head gets into place. The user never presses a button.
+ * green as the head gets into place. The user does not have to press a button. The button below the preview
+ * is for users who want to take the photo by hand: it takes the photo at once and checks nothing.
  *
  * The rules (distances, angles, timing) are in faceCapture/captureGuide.ts. This file only shows them.
- * useHoldStillPhoto.ts has the waiting before a photo and the check mark after it. The body guide uses it too.
+ * useHoldStillPhoto.ts has the waiting before a photo, the photo and the check mark after it. The body guide
+ * uses it too.
  */
 export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -58,18 +67,18 @@ export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptur
   const [failed, setFailed] = useState(false);
   const hold = useHoldStillPhoto(HOLD_STILL_MS, isStill);
 
+  /** Takes the photo for the current angle. The guide calls it, and so does the button below the preview. */
+  const takePhoto = () => hold.takePhoto(videoRef.current, angle + '.jpg', photo => onCapture(angle, photo));
+
   // Runs for every camera picture. useEffectEvent makes sure that it always works with the newest `angle`
   // and `onCapture`, although the face tracking below is only started once.
   const onFace = useEffectEvent((face: FaceReading | null) => {
-    const video = videoRef.current;
-    if (!video || hold.isPaused()) return;
+    if (hold.isPaused()) return;
 
     const check = checkFace(angle, face);
     setLastCheck({ ...check, angle });
     const faceInRightPose = check.hint === 'hold-still' ? face : null;
-    if (hold.hasHeldStill(faceInRightPose)) {
-      hold.showPhotoTaken(photoFromVideo(video, angle + '.jpg'), photo => onCapture(angle, photo));
-    }
+    if (hold.hasHeldStill(faceInRightPose)) takePhoto();
   });
 
   useEffect(() => {
@@ -88,11 +97,10 @@ export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptur
   // Right after a photo, the parent passes the next angle. For a moment the answer on hand is still the one for
   // the old angle. It must not be shown: it would say "Hold still" for a pose that the user has not taken yet.
   const check = lastCheck?.angle === angle ? lastCheck : null;
-  const poseIsRight = check?.hint === 'hold-still';
 
   /** Decides if one mark of the ring is green. `markDegrees` is its place, clockwise from the top. */
   const isMarkLit = (markDegrees: number): boolean => {
-    if (hold.photoTaken || poseIsRight) return true;
+    if (hold.photoTaken || hold.holding) return true;
     if (!check || angle === 'front') return false;
     // The preview is a mirror: when the user turns to their left, the face on screen turns to the left edge.
     // So the marks on that side light up. The mark in the middle of the side (9 o'clock for left, 3 o'clock
@@ -115,7 +123,7 @@ export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptur
             />
           ))}
           {/* The hold ring: a thin circle that closes while the user holds still. The photo is taken when it is closed. */}
-          {poseIsRight && !hold.photoTaken ? (
+          {hold.holding && !hold.photoTaken ? (
             <circle
               key={hold.holdCount} className="kit-guide__hold" cx="100" cy="100" r="80.5" pathLength="1"
               transform="rotate(-90 100 100)" style={{ animationDuration: HOLD_STILL_MS + 'ms' }}
@@ -129,12 +137,17 @@ export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptur
           </>
         ) : null}
       </div>
-      {failed ? <StatusCaption>Face guide failed. Upload photos instead.</StatusCaption>
-        : hold.photoTaken ? <StatusCaption tone="primary">Got it</StatusCaption>
+      {hold.photoTaken ? <StatusCaption tone="primary">Got it</StatusCaption>
+        : failed ? <StatusCaption>The guide failed. Take the photos yourself.</StatusCaption>
+        // While the user holds still, a short slip out of the right pose is forgiven and shows no other hint.
+        : hold.holding ? <StatusCaption tone="primary">{HINT_TEXT['hold-still']}</StatusCaption>
         : check ? <StatusCaption tone="primary">{HINT_TEXT[check.hint]}</StatusCaption>
         : !lastCheck ? <StatusCaption shimmer>Getting ready</StatusCaption>
         // Waiting for the first answer for a new angle. The empty line keeps the height, so nothing below jumps.
         : <StatusCaption>&nbsp;</StatusCaption>}
+      <Button variant="outline" size="sm" icon="camera" disabled={hold.photoTaken} onClick={takePhoto}>
+        {TAKE_PHOTO_TEXT[angle]}
+      </Button>
     </div>
   );
 }

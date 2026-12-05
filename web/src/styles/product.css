@@ -158,10 +158,11 @@
 
 /* Body guide: an upright camera preview with a frame that the whole body must fit in.
    The preview has the 3:4 shape of the photo. It is as wide as the form, because the user stands two or three
-   metres away. 45vh keeps it inside a low window: the height is then never more than 60% of the window. */
+   metres away. 40vh keeps it inside a low window: the height is then never more than 53% of the window,
+   which leaves room for the hint, the button and the rest of the form. */
 .kit-bodyguide__stage {
   position: relative;
-  width: min(100%, 45vh);
+  width: min(100%, 40vh);
   aspect-ratio: 3 / 4;
   border-radius: var(--radius-md);
   overflow: hidden;
