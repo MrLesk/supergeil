@@ -51,7 +51,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Gender, height and weight | Real. Saved per user in the SQLite database of the local server in [`../server/`](../server/README.md). The mannequin does not use them yet. |
 | Backdrop choice | Saved per user in the browser (localStorage). |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
-| Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the tilt of the head, and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a long coat do not move with the legs. |
+| Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the tilt of the head, and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a coat bend with the upper body and the legs. |
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. A button below the preview takes a photo by hand. |
 | Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. A button below the preview takes the photo by hand. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
@@ -167,7 +167,7 @@ avatar's head does not follow the avatar: after the user zooms or pans, its arro
 | --- | --- |
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
-| `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. `limbPose.ts` holds the math that bends its arms and legs. |
+| `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. `limbPose.ts` holds the math that bends its arms and legs. `hangingCloth.ts` bends a skirt and a coat, so that they follow the legs. |
 | `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's pose: angles for the upper body and the head, directions for the arms and legs. `poseLandmarker.ts` loads the MediaPipe pose model, for Live movement and for the guided body photo. |
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
 | `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. The screen is `src/studio/GuidedFaceCapture.tsx`. |

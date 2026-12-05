@@ -7,6 +7,8 @@
 //
 // Arms and legs can bend. Each one is cut at its middle joint (elbow or knee) into an upper and a lower part, and
 // a ball sits at the joint. See `Limb` below. The math that turns the joints is in limbPose.ts.
+//
+// A skirt and a coat hang from the hips. They bend with the upper body and the thighs: see hangingCloth.ts.
 
 import {
   BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LatheGeometry,
@@ -14,6 +16,7 @@ import {
   Vector2, WebGLRenderer,
 } from 'three';
 import type { Category, Garment, LivePose } from '../types';
+import { bendHangingCloth, createHangingCloth, type ClothWearer, type HangingCloth } from './hangingCloth';
 import {
   easePose, footReach, keepArmOutsideTorso, keepFootLevel, pointLimb, seenFrom, toRigPose,
   type LimbJoints, type LimbName, type TorsoTube,
@@ -257,7 +260,13 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     return { ...leg, foot };
   };
   const arms = [createArm('leftArm', 1), createArm('rightArm', -1)];
-  const legs = [createLeg('leftLeg', 1), createLeg('rightLeg', -1)];
+  const leftLeg = createLeg('leftLeg', 1);
+  const rightLeg = createLeg('rightLeg', -1);
+  const legs = [leftLeg, rightLeg];
+
+  // A skirt and a coat hang from the hips and bend with the figure: see hangingCloth.ts.
+  // They hang directly on `body`, which never turns.
+  const clothWearer: ClothWearer = { body, upperBody, leftThigh: leftLeg.upper, rightThigh: rightLeg.upper, thighLength: THIGH_LENGTH };
 
   addMesh(
     new PlaneGeometry(1.5, 0.95),
@@ -274,19 +283,28 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     });
     const meshes: Mesh[] = [];
     const put = (geometry: BufferGeometry, parent: Object3D, place?: (mesh: Mesh) => void) => meshes.push(addMesh(geometry, material, parent, place));
+    /** Add a shape that hangs from the hips and bends with the figure. `depth` makes it flatter from front to back. */
+    const hang = (shape: BufferGeometry, hanger: Object3D, depth: number) => {
+      const cloth = createHangingCloth(shape, material);
+      cloth.mesh.scale.z = depth;
+      hanger.add(cloth.mesh);
+      // The figure can be in any pose when it puts on a garment.
+      bendHangingCloth(cloth, clothWearer);
+      meshes.push(cloth.mesh);
+      hangingCloths.push(cloth);
+    };
 
     if (garment.category === 'bottoms') {
       // Waistband, then a skirt or two trouser legs.
       put(lathe(OUTLINES.torso, { from: 0.84, to: 1.02, grow: 0.011 }), torso, mesh => { mesh.scale.z = 0.6; });
       if (garment.cut === 'skirt') {
-        // The skirt does not move with the legs: a raised leg comes through it.
-        put(lathe(OUTLINES.skirt), body, mesh => { mesh.scale.z = 0.74; });
+        hang(lathe(OUTLINES.skirt), body, 0.74);
       } else {
         const legFrom = garment.cut === 'short' ? 0.52 : 0.09;
         for (const leg of legs) meshes.push(...coverLimb(leg, material, legFrom, 0.014));
       }
     } else if (garment.category === 'outerwear') {
-      put(lathe(OUTLINES.coat, { from: garment.length === 'short' ? 0.86 : 0.6 }), torso, mesh => { mesh.scale.z = 0.66; });
+      hang(lathe(OUTLINES.coat, { from: garment.length === 'short' ? 0.86 : 0.6 }), body, 0.66);
       for (const arm of arms) meshes.push(...coverLimb(arm, material, -0.57, 0.026));
     } else {
       put(lathe(OUTLINES.torso, { from: 0.93, to: 1.47, grow: 0.016 }), torso, mesh => { mesh.scale.z = 0.6; });
@@ -308,6 +326,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   let poseTarget = toRigPose(null);
   const pose = toRigPose(null);
   let fades: Fade[] = [];
+  /** Every skirt and coat on the figure, also one that is still fading out. applyPose bends them. */
+  let hangingCloths: HangingCloth[] = [];
   const worn: Partial<Record<Category, WornGarment>> = {};
   // Drawing a frame costs battery, so the loop only draws when something changed.
   let needsRender = true;
@@ -330,6 +350,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
         material: current.material, out: true, startedAt: performance.now(),
         onDone: () => {
           for (const mesh of current.meshes) { mesh.removeFromParent(); mesh.geometry.dispose(); }
+          hangingCloths = hangingCloths.filter(cloth => !current.meshes.includes(cloth.mesh));
           current.material.dispose();
         },
       });
@@ -391,6 +412,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     }
     // A bent or spread leg does not reach as far down. The body comes down, so that the lower foot stays on the floor.
     body.position.y = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH) - (THIGH_LENGTH + SHIN_LENGTH);
+    // The skirt and the coat follow the new places of the upper body and the thighs.
+    for (const cloth of hangingCloths) bendHangingCloth(cloth, clothWearer);
   }
   applyPose();
 
