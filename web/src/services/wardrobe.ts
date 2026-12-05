@@ -18,7 +18,7 @@ import { fetchAsBlobUrl } from './privateFile';
  * Not kept: `id` (it is in the address), `status` (a saved garment is always ready) and `src` (a blob: URL only
  * works in the page that made it, so the photo itself is sent as a file).
  */
-type SavedDetails = Pick<Garment, 'name' | 'description' | 'category' | 'tags' | 'color'>;
+type SavedDetails = Pick<Garment, 'name' | 'description' | 'category' | 'tags' | 'color' | 'meshUrl'>;
 
 const signInHeader = (idToken: string) => ({ Authorization: 'Bearer ' + idToken });
 const garmentUrl = (garmentId: string) => '/api/garments/' + encodeURIComponent(garmentId);
@@ -37,15 +37,17 @@ async function whyRefused(response: Response): Promise<string> {
  */
 function readDetails(details: unknown): SavedDetails | null {
   if (typeof details !== 'object' || details === null) return null;
-  const { name, description, category, tags, color } = details as Record<string, unknown>;
+  const { name, description, category, tags, color, meshUrl } = details as Record<string, unknown>;
   const knownCategory = CATEGORIES.find(known => known === category);
   if (typeof name !== 'string' || !name || !knownCategory) return null;
+  const safeMeshUrl = typeof meshUrl === 'string' && meshUrl.startsWith('/') ? meshUrl : undefined;
   return {
     name,
     category: knownCategory,
     description: typeof description === 'string' ? description : undefined,
     tags: Array.isArray(tags) ? keepKnownTags(tags) : undefined,
     color: typeof color === 'string' ? color : undefined,
+    meshUrl: safeMeshUrl,
   };
 }
 
@@ -95,6 +97,7 @@ export async function saveGarment(idToken: string, garment: Garment, photo: File
     category: garment.category,
     tags: garment.tags,
     color: garment.color,
+    meshUrl: garment.meshUrl,
   };
   const form = new FormData();
   form.append('details', JSON.stringify(details));

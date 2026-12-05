@@ -8,6 +8,21 @@ const ENV_FILE = fileURLToPath(new URL('../../.env', import.meta.url));
 /** The SQLite database file. Its folder is in .gitignore, because the file holds personal data. */
 export const DATABASE_FILE = fileURLToPath(new URL('../data/supergeil.sqlite', import.meta.url));
 
+/**
+ * The work folder of the head builds: the uploaded face photos and the files the worker makes from them.
+ * A finished head of a signed-in user is stored in the database, not here. Inside data/, which is in .gitignore.
+ */
+export const AVATARS_DIR = fileURLToPath(new URL('../data/avatars', import.meta.url));
+
+/** The uploaded clothing photos and the 3D clothes made from them, one folder per build. Inside data/, which is in .gitignore. */
+export const GARMENTS_3D_DIR = fileURLToPath(new URL('../data/garments_3d', import.meta.url));
+
+/**
+ * Where the Python worker listens (../../head_worker/service.py). main.ts starts the worker on the port of this
+ * address when none runs yet. The address must have a port.
+ */
+export const HEAD_WORKER_URL = process.env.HEAD_WORKER_URL ?? 'http://127.0.0.1:7788';
+
 /** The website sends its /api calls to this port (API_SERVER in web/vite.config.ts). Change both together. */
 export const PORT = 8787;
 

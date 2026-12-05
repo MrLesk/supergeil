@@ -8,7 +8,12 @@ const MAX_ZOOM = 3;
 const ROTATION_DEGREES_PER_PIXEL = 0.45;
 // The avatar turns at most this far to each side. Its back has no high-quality model, so it must never face the user.
 const MAX_ROTATION_DEGREES = 45;
-const BUILD_STATUS_LINES = ['Reconstructing face', 'Calibrating body'];
+const BUILD_STATUS_LINES = [
+  'Normalizing studio lighting',
+  'Sculpting 3D head mesh',
+  'Unwrapping UV topology',
+  'Baking 4K skin & hair PBR',
+];
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 // True while the user drags files from the desktop, not text or page elements.
@@ -198,7 +203,7 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
           {BUILD_STATUS_LINES.map((line, index) => (
             <StatusCaption key={line} shimmer={index === buildStep} tone={index < buildStep ? 'primary' : 'secondary'}>{line}</StatusCaption>
           ))}
-          <Eyebrow className="sg-mirror__eta">{'<60s'}</Eyebrow>
+          <Eyebrow className="sg-mirror__eta">{'~2 min'}</Eyebrow>
         </div>
       ) : null}
       {isFitting && !isBuilding ? <StatusCaption shimmer className="sg-mirror__fitting">Fitting…</StatusCaption> : null}

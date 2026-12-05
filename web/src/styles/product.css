@@ -584,6 +584,26 @@
   }
 }
 
+/* Account button (AccountButton.tsx): the user's 3D face lies over the user icon and covers it.
+   The face element takes the button's own background, so the icon does not show around the head. */
+.kit-account {
+  position: relative;
+}
+
+.kit-account__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.kit-account__face[data-drawn] {
+  opacity: 1;
+}
+
 /* Explainer bubbles (src/explainer/): small black speech bubbles with an arrow. They tell the audience of the demo
    what the app is doing right now. The design system has no such bubble.
 

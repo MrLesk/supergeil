@@ -3,10 +3,13 @@
 A small local service for the demo website in [`../web/`](../web/README.md).
 
 - It stores what belongs to each signed-in user in a SQLite database: the body details (gender, height and
-  weight), the backdrop choice, and the uploaded clothes with their photos.
+  weight), the backdrop choice, the uploaded clothes with their photos, and the 3D head.
 - It starts the voice control sessions at OpenAI.
 - It names uploaded clothing photos: an OpenAI model looks at a photo and gives the garment a name and tags.
 - It sends a mirror frame to GPT for six imagined outfit critiques.
+- It passes the builds of the 3D head and of the 3D clothes to the Python worker in
+  [`../head_worker/`](../head_worker/README.md). `npm start` also starts that worker when it is set up. Without
+  the worker the server still runs, and only these two builds answer with an error.
 
 ## Run it
 
@@ -36,7 +39,7 @@ Other commands: `npm test` runs the tests. `npm run typecheck` checks the TypeSc
 
 ## The API
 
-Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
+Every call in this table needs the header `Authorization: Bearer <Auth0 ID token>`.
 
 | Call | Answer |
 | --- | --- |
@@ -48,6 +51,8 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | `PUT /api/garments/:id` with a `multipart/form-data` body: `details` (JSON text) and `photo` (one image file) | Saves the garment and answers `{ "garment": { … } }`. A garment with the same id is replaced. |
 | `GET /api/garments/:id/photo` | The photo of one garment. |
 | `DELETE /api/garments/:id` | Removes the garment and its photo. Status 204. |
+| `GET /api/avatar` | `{ "avatar": { "headUrl": "/api/avatar/head.glb?v=…", "neckSkinHex": "#bb866b" } }`, or `{ "avatar": null }` when the user has no 3D head yet. See [The 3D head](#the-3d-head). |
+| `GET /api/avatar/head.glb` | The user's 3D head, as a `.glb` file of about 40 MB. |
 | `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
 | `POST /api/garments/labels` with one photo as the body, and its type in the `Content-Type` header (`image/jpeg`, `image/png` or `image/webp`) | `{ "labels": { "name": "OpenAI DevDay blue hoodie", "description": "blue hoodie", "category": "tops", "tags": ["blue", "hoodie", "logo", "casual"] } }`. See [Garment labels](#garment-labels). |
 | `POST /api/critics/review` with an `image/jpeg` body | Reviews a mirror frame using GPT-5.4 mini. Returns `{ "critiques": { "cruella": "…", "anna": "…", "karl": "…", "coco": "…", "law": "…", "iris": "…" } }`. |
@@ -55,7 +60,7 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
 that the details, the voice request or the image are not valid. Status 413 means that the image exceeds its size limit.
-Status 404 means that the user has no such garment. Status 409 means that the wardrobe is full (200 garments for
+Status 404 means that the user has no such garment or no head. Status 409 means that the wardrobe is full (200 garments for
 one user).
 For OpenAI calls, status 503 means that `OPENAI_KEY` is missing, and status 502 means that OpenAI gave no usable answer.
 
@@ -86,6 +91,60 @@ The website saves a garment when a signed-in user has uploaded its photo and the
   fields when it loads a garment (`web/src/services/wardrobe.ts`).
 
 The demo studio has no account, so it cannot save clothes.
+
+## The 3D head
+
+A signed-in user builds a 3D head from face photos. `src/avatarRoutes.ts` passes the photos to the Python worker
+in [`../head_worker/`](../head_worker/README.md), and the website asks about once a second how far the build is.
+The worker sends the photos to OpenAI's image model. Its README says what it sends and what it needs. When the
+build is ready, the server reads the finished `.glb` file and stores its bytes in the database. A new head
+replaces the old one.
+
+Two things to know:
+
+- The server stores the head at the moment the website asks about a build that is ready. When the user closes the
+  page before that, the head is built but not stored.
+- The folder `data/avatars/` is only the work folder of a build. It holds the uploaded face photos and the files
+  the worker made. Nothing reads the head file there after the build. The folder holds personal data too.
+
+**A head shows a person's face. It must only go to that person.** `GET /api/avatar/head.glb` gives the head of the
+signed-in user and of nobody else. A visitor of the demo studio is not signed in. Such a visitor can build a head
+for the current visit: the routes under `/api/demo/avatar/` need no sign-in, and the server gives the finished
+head only to a browser that knows the id of that build. The server stores no head for visitors, and there is no
+ready-made head that every visitor gets. Do not add one.
+
+The calls of a build, for a signed-in user. A visitor of the demo studio uses the same calls under
+`/api/demo/avatar/`, without the header.
+
+| Call | Answer |
+| --- | --- |
+| `POST /api/avatar/face` with a `multipart/form-data` body: one to three photos named `front`, `left` and `right` | Starts a build. Status 202 and `{ "jobId": "…", "status": "queued", "step": 0, "message": "…" }`. |
+| `GET /api/avatar/jobs/:jobId` | How far the build is: `status`, `step` and `message`. From step 1 on also `normalizedFaceUrls`. When the status is `ready`, the answer has `avatar` with `headUrl` and `neckSkinHex`. |
+| `GET /api/avatar/jobs/:jobId/faces/:angle` | One of the three face photos as the image model redrew it. `:angle` is `front`, `left` or `right`. |
+
+## 3D clothes
+
+The website sends every uploaded clothing photo to `src/garment3dRoutes.ts`. The Python worker builds a 3D
+garment from it, in one version for the male and one for the female mannequin. A photo that is not a clean
+cutout yet goes to OpenAI's image model first.
+
+| Call | Answer |
+| --- | --- |
+| `POST /api/garment-3d/jobs` with a `multipart/form-data` body: the photo as `file` (JPEG, PNG or WebP, up to 20 MB) | Starts a build. Status 202 and `{ "jobId": "…", "status": "queued", … }`. |
+| `GET /api/garment-3d/jobs/:jobId` | How far the build is. When the status is `ready`, the answer has `garment` with `cutoutUrl`, `meshUrl`, `category` and `color`. |
+| `GET /api/garment-3d/assets/:jobId/cutout.png` | The garment as a picture without a background. |
+| `GET /api/garment-3d/assets/:jobId/mesh.glb?gender=male` | The 3D garment. `gender` is `male` or `female`. |
+
+Three things to know:
+
+- **These calls need no sign-in**, so the demo studio can build clothes too. Anyone who can reach the server can
+  start a build, and a build can cost money at OpenAI. The id of a build is a random UUID, and whoever knows it
+  can download the two files.
+- The files are in the folder `data/garments_3d/`, one folder per build. They are not in the database, they
+  belong to no user, and nothing deletes them.
+- A signed-in user's garment is saved in the database with its photo and the address of its 3D file
+  (`meshUrl` in the details). The 3D file itself stays in that folder. On another computer, or after the folder
+  was emptied, the garment still shows, but as a simple shape.
 
 ## Voice sessions
 
@@ -162,7 +221,7 @@ Two limits of this setup:
 ## Where the data is
 
 The database is the file `data/supergeil.sqlite`. The server creates it on first start. Everything the server
-keeps for a signed-in user is in this one file, also the files: the clothing photos are stored as
+keeps for a signed-in user is in this one file, also the files: the 3D head and the clothing photos are stored as
 bytes in a column (SQLite calls such a column a BLOB). Every table has the user's id at Auth0 in its key, for
 example `auth0|abc123`.
 
@@ -171,23 +230,26 @@ example `auth0|abc123`.
 | `users` | One per user | `email` (from the token, empty when the sign-in method gives none), and the body details `gender`, `height_cm`, `weight_kg`. |
 | `preferences` | One per user | `mood`: the chosen backdrop. |
 | `garments` | One per uploaded garment | `garment_id`, `details_json` (the details as JSON text), `photo` (the bytes) and `photo_type`, for example `image/png`. |
+| `avatar_heads` | One per user | `head_glb` (the bytes of the 3D head file) and `neck_skin_hex`, the skin colour for the mannequin's body. |
 
 The times in `created_at` and `updated_at` are in UTC.
 
-One clothing photo has up to 10 MB. So the file can grow fast. That is fine for the demo.
+One head has about 40 MB, and one clothing photo up to 10 MB. So the file grows fast. That is fine for the demo.
 
-To look at the rows, run this in the repo root. Do not select the column with the bytes: the terminal would print
+To look at the rows, run this in the repo root. Do not select the two columns with bytes: the terminal would print
 them as text.
 
 ```bash
 sqlite3 -header -column server/data/supergeil.sqlite "select * from users"
 sqlite3 -header -column server/data/supergeil.sqlite "select auth0_user_id, garment_id, details_json, length(photo) from garments"
+sqlite3 -header -column server/data/supergeil.sqlite "select auth0_user_id, length(head_glb), neck_skin_hex, updated_at from avatar_heads"
 ```
 
 **Never commit the `data/` folder.** It holds personal data, and the GitHub repository is public. The folder is in
 `.gitignore`. Do not remove it from there.
 
-To start with an empty database, stop the server and delete the file. This also deletes every saved garment.
+To start with an empty database, stop the server and delete the file. This also deletes every saved head and
+every saved garment.
 
 If you change the columns in `src/usersDb.ts`, also delete the file. The server only creates a table when it is
 missing. It does not change a table that already exists. That is fine for the demo. A real product needs migrations
@@ -197,13 +259,15 @@ missing. It does not change a table that already exists. That is fine for the de
 
 | File | Content |
 | --- | --- |
-| `src/main.ts` | Starts the server. |
-| `src/config.ts` | The port, the path of the database file, and the values from `.env`. |
+| `src/main.ts` | Starts the server, and the Python worker when none runs yet. |
+| `src/config.ts` | The port, the paths of the database file and of the work folders, the address of the Python worker, and the values from `.env`. |
 | `src/auth.ts` | Checks an Auth0 ID token. |
-| `src/app.ts` | The routes of the API. The routes for the uploaded clothes are in their own file. |
+| `src/app.ts` | The routes of the API. The routes for the clothes and for the 3D head are in their own files. |
 | `src/bodyProfile.ts` | The rules for gender, height and weight. |
 | `src/preferences.ts` | The rules for the backdrop choice. |
 | `src/wardrobeRoutes.ts` | The routes for the uploaded clothes. |
+| `src/avatarRoutes.ts` | The routes for the 3D head: starts a build at the head worker and stores the finished head. |
+| `src/garment3dRoutes.ts` | The routes for the 3D clothes: starts a build at the same worker and sends the finished files. |
 | `src/binaryHttp.ts` | Helpers for requests and answers that carry files. |
 | `src/usersDb.ts` | Reads and writes the SQLite database. |
 | `src/voice.ts` | Starts a voice session at OpenAI. |
@@ -215,6 +279,7 @@ missing. It does not change a table that already exists. That is fine for the de
 | `src/criticSpeech.ts` | Reads a critic’s comment with their assigned ElevenLabs voice. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
 | `test/wardrobeApi.test.ts` | Tests the routes for the backdrop choice and the uploaded clothes in the same way. |
+| `test/avatarApi.test.ts` | Tests the routes for the 3D head with a stand-in for the head worker. It checks that a head only goes to its own user. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |
 | `test/garmentLabels.test.ts` | Tests the labels route with a stand-in for OpenAI, and the check of OpenAI's answer. It never calls OpenAI. |
 | `test/criticsApi.test.ts` | Checks authentication, image validation and response handling with a stand-in for OpenAI. |

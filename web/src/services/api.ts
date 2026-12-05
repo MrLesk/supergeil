@@ -1,19 +1,22 @@
-// The one place where the website talks to the backend.
+// The clothes upload, and two calls that are still simulated.
 //
-// Sign-in is not here. Auth0 handles it: see src/auth/.
+// Not here: sign-in (Auth0, see src/auth/), the build of the 3D head (services/avatar.ts), and the saved wardrobe
+// (services/wardrobe.ts).
 //
-// The real backend does not exist yet, so the app ships with USE_MOCK_API = true and every call is simulated
-// in the browser. The paths and message shapes in the real branches come from the design handoff
-// (design/design_handoff_supergeil_mirror/README.md, "Backend contract"). They are assumptions and have never
-// run against a server. Confirm them with whoever builds the backend before you set the switch to false.
+// What is real in this file and what is not:
+// - batchUploadClothes is real. It sends each clothing photo to the local server, which builds a 3D garment from it
+//   (server/src/garment3dRoutes.ts). USE_MOCK_API does not change that.
+// - uploadBodyPhoto is simulated while USE_MOCK_API is true: it only waits. No backend reads the body photo yet.
+//   Its real branch comes from the design handoff (design/design_handoff_supergeil_mirror/README.md, "Backend
+//   contract"). It is an assumption and has never run against a server.
+// - equipGarment is simulated: it only waits a moment. The mannequin puts a garment on in the browser.
 
-import type { AvatarFiles, Category } from '../types';
+import type { Category } from '../types';
 
-/** true: every call below is simulated in the browser. false: calls go to the local backend. */
+/** true: uploadBodyPhoto is simulated in the browser. false: it calls the backend of the design handoff, which does not exist yet. */
 export const USE_MOCK_API: boolean = true;
 
 const API_BASE = 'http://localhost:8000';
-const WS_GARMENTS = 'ws://localhost:8000/ws/garments';
 
 /** One clothing photo on its way to the backend. */
 export interface ClothesUpload {
@@ -64,7 +67,10 @@ export function guessCategory(name: string): Category {
 
 const FALLBACK_COLOR = '#9C958B';
 
-/** Mock only: the average colour of a photo, so the placeholder mannequin can wear it. A white backdrop is ignored. */
+/**
+ * The average colour of a photo. A white backdrop is ignored.
+ * Only for a garment whose 3D build failed: the mannequin then wears a simple shape in this colour (batchUploadClothes).
+ */
 function sampleColor(imageUrl: string): Promise<string> {
   return new Promise(resolve => {
     const image = new Image();
@@ -97,23 +103,10 @@ function sampleColor(imageUrl: string): Promise<string> {
   });
 }
 
-/** Send the face photos. The backend reconstructs the head from them. */
-export async function uploadFaceAngles(face: AvatarFiles['face']): Promise<void> {
-  if (USE_MOCK_API) {
-    await wait(2600);
-    return;
-  }
-  const form = new FormData();
-  if (face.front) form.append('front', face.front);
-  if (face.left) form.append('left', face.left);
-  if (face.right) form.append('right', face.right);
-  await post('/avatar/face', form);
-}
-
 /**
- * Send the full-body photo. The backend sizes the body from it.
- * The real endpoint is expected to answer with the URL of the finished avatar (.glb file). Nothing reads that answer
- * yet, because the app still shows the placeholder mannequin.
+ * Send the full-body photo. Simulated while USE_MOCK_API is true: it waits and sends nothing.
+ * The planned backend would size the body from the photo. Today the mannequin gets its size from the gender, the
+ * height and the weight (avatar/mannequinRig.ts, setBodyProfile).
  */
 export async function uploadBodyPhoto(photo: File | undefined): Promise<void> {
   if (USE_MOCK_API) {
@@ -126,39 +119,70 @@ export async function uploadBodyPhoto(photo: File | undefined): Promise<void> {
 }
 
 /**
- * Upload clothing photos. The backend works through them one by one.
- * onReady runs once per item when its garment is ready. Call the returned function to stop listening.
+ * Upload clothing photos to the local server (/api/garment-3d/jobs). It builds one 3D garment (.glb) per photo, in
+ * a version for the male and one for the female mannequin. All builds start at once; the server works through
+ * them one after another. A build needs no sign-in.
+ *
+ * onReady runs once per item: when its 3D garment is ready, or when its build failed. After a failed build the
+ * garment has no meshUrl, and the mannequin wears a simple shape in the average colour of the photo.
+ * Call the returned function to stop listening.
  */
 export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string, garment: ReadyGarment) => void): () => void {
-  if (USE_MOCK_API) {
-    // The first garment is ready after 4s, then one more every 1.1s.
-    const timers = items.map((item, index) =>
-      setTimeout(async () => {
-        onReady(item.id, { src: item.previewUrl, color: await sampleColor(item.previewUrl) });
-      }, 4000 + index * 1100),
-    );
-    return () => timers.forEach(clearTimeout);
-  }
+  let stopped = false;
 
-  const socket = new WebSocket(WS_GARMENTS);
-  socket.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (message.type === 'garment_ready') {
-      onReady(message.clientId, { src: message.cutoutUrl, meshUrl: message.meshUrl, color: message.color });
+  const processOne = async (item: ClothesUpload) => {
+    try {
+      const form = new FormData();
+      form.append('file', item.file);
+      const startRes = await fetch('/api/garment-3d/jobs', { method: 'POST', body: form });
+      if (!startRes.ok) throw new Error(`Garment upload failed (${startRes.status})`);
+      const started = (await startRes.json()) as { jobId: string };
+
+      const pollUrl = `/api/garment-3d/jobs/${encodeURIComponent(started.jobId)}`;
+      while (!stopped) {
+        await wait(1000);
+        if (stopped) return;
+        const pollRes = await fetch(pollUrl);
+        if (!pollRes.ok) throw new Error(`Garment poll failed (${pollRes.status})`);
+        const job = (await pollRes.json()) as {
+          status: 'queued' | 'running' | 'ready' | 'failed';
+          error?: string | null;
+          garment?: { cutoutUrl: string; meshUrl: string; color: string };
+        };
+        if (job.status === 'failed') {
+          throw new Error(job.error ?? '3D garment generation failed');
+        }
+        if (job.status === 'ready' && job.garment) {
+          if (!stopped) {
+            onReady(item.id, {
+              src: job.garment.cutoutUrl,
+              meshUrl: job.garment.meshUrl,
+              color: job.garment.color,
+            });
+          }
+          return;
+        }
+      }
+    } catch (error) {
+      console.error(`3D garment generation failed for "${item.name}", falling back to tailored shell`, error);
+      if (!stopped) {
+        onReady(item.id, { src: item.previewUrl, color: await sampleColor(item.previewUrl) });
+      }
     }
   };
-  const form = new FormData();
-  items.forEach(item => form.append('files', item.file));
-  form.append('clientIds', items.map(item => item.id).join(','));
-  post('/garments/batch', form).catch(error => console.error('Clothes upload failed', error));
-  return () => socket.close();
+
+  for (const item of items) {
+    void processOne(item);
+  }
+  return () => {
+    stopped = true;
+  };
 }
 
-/** Put a garment on the avatar (on = true) or take it off (on = false). */
-export async function equipGarment(garmentId: string, on: boolean): Promise<void> {
-  if (USE_MOCK_API) {
-    await wait(850);
-    return;
-  }
-  await post('/avatar/equip', { garmentId, on });
+/**
+ * Simulated: only waits a moment, so that the mirror shows "Fitting…". No server is asked, so the two values are
+ * not used. The mannequin puts the garment on in the browser (avatar/mannequinRig.ts, setGarments).
+ */
+export async function equipGarment(_garmentId: string, _on: boolean): Promise<void> {
+  await wait(120);
 }

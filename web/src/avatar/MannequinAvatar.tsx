@@ -1,5 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { AvatarRenderContext } from '../components/mirror/MirrorViewport';
+import type { LoadedAvatarHead } from '../services/avatar';
+import type { BodyProfile } from '../services/bodyProfile';
 import { createMannequinRig, type MannequinRig } from './mannequinRig';
 
 interface MannequinAvatarProps extends AvatarRenderContext {
@@ -12,15 +14,31 @@ interface MannequinAvatarProps extends AvatarRenderContext {
   insetBottom: number;
   /** Space in px that the dock covers on the right (side layout). */
   insetRight: number;
+  /** Photorealistic 4K PBR head (.glb) and sampled neck skin tone, or null while using the clay placeholder. */
+  avatarHead: LoadedAvatarHead | null;
+  /** Gender, height and weight used to proportion the mannequin. */
+  bodyProfile: BodyProfile | null;
 }
 
 export type AvatarCaptureHandle = Pick<MannequinRig, 'captureOutfit'>;
 
 /**
- * The placeholder avatar. Replace this component with a .glb viewer when the real avatar exists:
- * it is mounted through MirrorViewport's renderAvatar and receives everything a viewer needs as props.
+ * Full-body 3D mirror viewer: mounts the user's photorealistic v9 head onto the skin-matched mannequin
+ * and drives rotation, zoom, wardrobe garments, and live webcam pose tracking.
  */
-export function MannequinAvatar({ ref, onReadyChange, rotation, zoom, equippedGarments, livePose, insetTop, insetBottom, insetRight }: MannequinAvatarProps) {
+export function MannequinAvatar({
+  ref,
+  onReadyChange,
+  rotation,
+  zoom,
+  equippedGarments,
+  livePose,
+  insetTop,
+  insetBottom,
+  insetRight,
+  avatarHead,
+  bodyProfile,
+}: MannequinAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<MannequinRig | null>(null);
   const [failed, setFailed] = useState(false);
@@ -53,6 +71,8 @@ export function MannequinAvatar({ ref, onReadyChange, rotation, zoom, equippedGa
   useEffect(() => rigRef.current?.setZoom(zoom), [zoom]);
   useEffect(() => rigRef.current?.setGarments(equippedGarments), [equippedGarments]);
   useEffect(() => rigRef.current?.setPose(livePose), [livePose]);
+  useEffect(() => rigRef.current?.setHead(avatarHead), [avatarHead]);
+  useEffect(() => rigRef.current?.setBodyProfile(bodyProfile), [bodyProfile]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', top: 0, left: 0, bottom: 0, right: insetRight }}>

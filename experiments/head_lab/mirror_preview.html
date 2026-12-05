@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Supergeil · Photorealistic Head Lab</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 35%, #f5f7fb 0%, #dce1ec 100%); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+    #canvas-wrap { width: 100%; height: 100%; position: relative; }
+    .hud { position: fixed; top: 18px; left: 20px; display: flex; flex-wrap: wrap; gap: 8px; z-index: 10; align-items: center; }
+    .hud button, .hud select { background: rgba(20, 24, 33, 0.84); color: #fff; border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 8px 15px; font-size: 13px; cursor: pointer; backdrop-filter: blur(10px); }
+    .hud button:hover, .hud select:hover { background: rgba(35, 42, 58, 0.95); }
+    .badge { position: fixed; bottom: 18px; left: 20px; background: rgba(20,24,33,0.75); color: #d8e2f0; padding: 8px 14px; border-radius: 10px; font-size: 12px; backdrop-filter: blur(8px); }
+  </style>
+  <script type="importmap">
+    {"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <div class="hud">
+    <select id="version-select" aria-label="Head version">
+      <option value="/lab_out/person2_head_v9_pbr.glb" selected>Person 2 - v9 Final (Curly Hair 4K PBR)</option>
+      <option value="/lab_out/head_v9_pbr.glb">Alex - v9 Final (Spike-Free Smooth Hair + Crisp Strands)</option>
+      <option value="/lab_out/head_v7_pbr.glb">Alex - v7 (Clean Single Ears, Before Hair Fix)</option>
+      <option value="/lab_out/head_v4_pbr.glb">Alex - v4 (Before Double-Ear Fix)</option>
+      <option value="/lab_out/head_v3_pbr.glb">v3 (6-View 4K PBR)</option>
+      <option value="/lab_out/head_v2_pbr.glb">v2 (4-View 4K PBR)</option>
+      <option value="/lab_out/head_v1_pbr.glb">v1 (Initial 3-View)</option>
+      <option value="/lab_out/raw_hy3d_head.glb">v0 (Raw Sculpted Clay)</option>
+    </select>
+    <button data-view="front">Front</button>
+    <button data-view="left">Left 3/4</button>
+    <button data-view="right">Right 3/4</button>
+    <button data-view="zoom">Eye &amp; Pore Zoom</button>
+    <button data-view="back">Back Hair &amp; Neck</button>
+  </div>
+  <div class="badge" id="status-badge">Loading 4K PBR Head...</div>
+  <div id="canvas-wrap"></div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const wrap = document.getElementById('canvas-wrap');
+    const badge = document.getElementById('status-badge');
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.94;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    wrap.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.36;
+
+    const camera = new THREE.PerspectiveCamera(27, window.innerWidth / window.innerHeight, 0.02, 20);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const hemi = new THREE.HemisphereLight(0xf8f9ff, 0xd8cfc8, 0.55);
+    const key = new THREE.DirectionalLight(0xfff7f0, 0.92);
+    key.position.set(0.65, 0.50, 1.15);
+    const fill = new THREE.DirectionalLight(0xeef4ff, 0.48);
+    fill.position.set(-0.85, 0.18, 0.95);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.42);
+    rim.position.set(-0.25, 0.65, -1.0);
+    scene.add(hemi, key, fill, rim);
+
+    let focus = new THREE.Vector3(0, 0.14, 0);
+    let baseDist = 0.68;
+    let currentRoot = null;
+
+    function applySkinSSS(mesh) {
+      const oldMat = mesh.material;
+      if (!oldMat || !oldMat.map) return;
+      oldMat.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      if (oldMat.normalMap) oldMat.normalMap.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const phys = new THREE.MeshPhysicalMaterial({
+        map: oldMat.map,
+        normalMap: oldMat.normalMap,
+        normalScale: new THREE.Vector2(0.72, 0.72),
+        roughnessMap: oldMat.roughnessMap,
+        aoMap: oldMat.aoMap,
+        aoMapIntensity: 0.32,
+        roughness: 1.0,
+        metalness: 0.0,
+        sheen: 0.14,
+        sheenRoughness: 0.55,
+        sheenColor: new THREE.Color(0xffdfd4),
+        specularIntensity: 0.68,
+        ior: 1.40,
+      });
+      phys.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `vec3 sssTint = vec3(1.0, 0.35, 0.22);
+           float dirLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+           float wrap = clamp(1.0 - dirLuma * 1.4, 0.0, 1.0);
+           outgoingLight += diffuseColor.rgb * sssTint * (0.028 * wrap);
+           #include <opaque_fragment>`
+        );
+      };
+      mesh.material = phys;
+    }
+
+    function loadHead(url) {
+      window.__HEAD_LOADED__ = false;
+      badge.textContent = `Loading ${url.split('/').pop()}...`;
+      new GLTFLoader().load(url, ({ scene: root }) => {
+        if (currentRoot) scene.remove(currentRoot);
+        currentRoot = root;
+        let triCount = 0;
+        root.traverse((n) => {
+          if (n.isMesh) {
+            applySkinSSS(n);
+            triCount += (n.geometry.index ? n.geometry.index.count : n.geometry.attributes.position.count) / 3;
+          }
+        });
+        scene.add(root);
+        const box = new THREE.Box3().setFromObject(root);
+        focus = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        baseDist = Math.max(size.y, size.x) * 2.42;
+        setCameraPreset('front');
+        badge.textContent = `Ready · ${Math.round(triCount).toLocaleString()} tris · 4K PBR + Subsurface Scattering · Drag to orbit`;
+        window.__HEAD_LOADED__ = true;
+      }, undefined, (err) => {
+        console.error(err);
+        badge.textContent = `Error loading ${url}`;
+      });
+    }
+
+    function setCameraPreset(name) {
+      const presets = {
+        front: [0, 0, 1.0, focus.y],
+        left: [29.2, 0, 1.0, focus.y],
+        right: [-30.8, 0, 1.0, focus.y],
+        zoom: [4.0, 1.5, 0.50, focus.y + 0.012],
+        back: [135.0, 4.0, 1.05, focus.y],
+      };
+      const [yawDeg, pitchDeg, mult, targetY] = presets[name] || presets.front;
+      const yaw = THREE.MathUtils.degToRad(yawDeg);
+      const pitch = THREE.MathUtils.degToRad(pitchDeg);
+      const d = baseDist * mult;
+      controls.target.set(focus.x, targetY, focus.z);
+      camera.position.set(
+        focus.x + Math.sin(yaw) * Math.cos(pitch) * d,
+        targetY + Math.sin(pitch) * d,
+        focus.z + Math.cos(yaw) * Math.cos(pitch) * d
+      );
+      controls.update();
+    }
+    window.setCameraPreset = setCameraPreset;
+
+    const selectEl = document.getElementById('version-select');
+    const params = new URLSearchParams(window.location.search);
+    const initialModel = params.get('model') || selectEl.value;
+    selectEl.value = initialModel;
+    selectEl.addEventListener('change', () => loadHead(selectEl.value));
+    document.querySelectorAll('.hud button').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.view));
+    });
+
+    loadHead(initialModel);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+// Single-image-to-3D photorealistic garment generation routes (/api/garment-3d/*).
+//
+//   POST /api/garment-3d/jobs                       <- multipart form with "file" (one clothing photo)
+//                                                   -> 202 { jobId, status }
+//   GET  /api/garment-3d/jobs/:jobId                -> { jobId, status, step, message, garment?: { cutoutUrl, meshUrl, category, color } }
+//   GET  /api/garment-3d/assets/:assetId/cutout.png -> transparent RGBA garment cutout
+//   GET  /api/garment-3d/assets/:assetId/mesh.glb   -> 4K PBR 3D garment .glb (?gender=male|female)
+//
+// These routes need no sign-in, so the demo studio can use them too. The id of a build (a random UUID) is the only
+// key to its files: whoever knows the id can download the cutout and the mesh. The files stay on the disk, in
+// GARMENTS_3D_DIR. They are not in the database and they belong to no user.
+// The build itself runs in the Python worker: ../../head_worker/garment_pipeline.py.
+
+import { randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Express, Response } from 'express';
+import { readMultipartForm, UploadError } from './binaryHttp.ts';
+import { GARMENTS_3D_DIR, HEAD_WORKER_URL } from './config.ts';
+import { PHOTO_TYPES } from './garmentLabels.ts';
+
+const MAX_CLOTHES_UPLOAD_BYTES = 20 * 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const GLB_CONTENT_TYPE = 'model/gltf-binary';
+
+interface WorkerGarmentJob {
+  jobId: string;
+  status: 'queued' | 'running' | 'ready' | 'failed';
+  step: number;
+  message: string;
+  error: string | null;
+  result: {
+    category: 'tops' | 'outerwear' | 'bottoms';
+    color: string;
+    cutoutPath: string;
+    maleGlbPath: string;
+    femaleGlbPath: string;
+    timings: Record<string, number>;
+  } | null;
+}
+
+export interface Garment3dRouteOptions {
+  garmentsDir?: string;
+  workerUrl?: string;
+}
+
+function streamDiskFile(filePath: string, contentType: string, response: Response): void {
+  if (!existsSync(filePath)) {
+    response.status(404).json({ error: 'File not found.' });
+    return;
+  }
+  const stat = statSync(filePath);
+  response.status(200);
+  response.setHeader('Content-Type', contentType);
+  response.setHeader('Content-Length', String(stat.size));
+  response.setHeader('Cache-Control', 'private, max-age=3600');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  createReadStream(filePath).pipe(response);
+}
+
+export function registerGarment3dRoutes(app: Express, options: Garment3dRouteOptions = {}): void {
+  const garmentsDir = options.garmentsDir ?? GARMENTS_3D_DIR;
+  const workerUrl = options.workerUrl ?? HEAD_WORKER_URL;
+
+  app.post('/api/garment-3d/jobs', async (request, response) => {
+    let form: FormData;
+    try {
+      form = await readMultipartForm(request, MAX_CLOTHES_UPLOAD_BYTES);
+    } catch (error) {
+      if (!(error instanceof UploadError)) throw error;
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
+
+    const file = form.get('file');
+    if (!(file instanceof File) || file.size === 0) {
+      response.status(400).json({ error: 'Attach a clothing photo as "file".' });
+      return;
+    }
+    if (file.type && !PHOTO_TYPES.includes(file.type)) {
+      response.status(400).json({ error: `The photo must be one of: ${PHOTO_TYPES.join(', ')}.` });
+      return;
+    }
+
+    const jobId = randomUUID();
+    const workDir = join(garmentsDir, jobId);
+    mkdirSync(workDir, { recursive: true });
+    const ext = file.type === 'image/png' ? '.png' : file.type === 'image/webp' ? '.webp' : '.jpg';
+    const imagePath = join(workDir, `source${ext}`);
+    writeFileSync(imagePath, Buffer.from(await file.arrayBuffer()));
+
+    let workerResponse: globalThis.Response;
+    try {
+      workerResponse = await fetch(`${workerUrl}/jobs/garment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId,
+          workDir,
+          imagePath,
+          filename: file.name || `garment${ext}`,
+        }),
+      });
+    } catch {
+      response.status(503).json({ error: `The local 3D worker does not answer at ${workerUrl}.` });
+      return;
+    }
+
+    if (!workerResponse.ok) {
+      response.status(502).json({ error: 'The local 3D worker rejected the garment job.' });
+      return;
+    }
+
+    const payload = (await workerResponse.json()) as WorkerGarmentJob;
+    response.status(202).json({
+      jobId: payload.jobId,
+      status: payload.status,
+      step: payload.step,
+      message: payload.message,
+    });
+  });
+
+  app.get('/api/garment-3d/jobs/:jobId', async (request, response) => {
+    const jobId = String(request.params.jobId ?? '');
+    if (!UUID_PATTERN.test(jobId)) {
+      response.status(404).json({ error: 'Job not found.' });
+      return;
+    }
+
+    let workerResponse: globalThis.Response;
+    try {
+      workerResponse = await fetch(`${workerUrl}/jobs/${encodeURIComponent(jobId)}`);
+    } catch {
+      response.status(503).json({ error: 'Could not reach the local 3D worker.' });
+      return;
+    }
+
+    if (!workerResponse.ok) {
+      response.status(workerResponse.status).json({ error: 'Job not found.' });
+      return;
+    }
+
+    const job = (await workerResponse.json()) as WorkerGarmentJob;
+    if (job.status === 'ready' && job.result) {
+      response.json({
+        jobId: job.jobId,
+        status: 'ready',
+        step: job.step,
+        message: job.message,
+        garment: {
+          cutoutUrl: `/api/garment-3d/assets/${jobId}/cutout.png`,
+          meshUrl: `/api/garment-3d/assets/${jobId}/mesh.glb`,
+          category: job.result.category,
+          color: job.result.color,
+        },
+        timings: job.result.timings,
+      });
+      return;
+    }
+
+    response.json({
+      jobId: job.jobId,
+      status: job.status,
+      step: job.step,
+      message: job.message,
+      error: job.error,
+    });
+  });
+
+  app.get('/api/garment-3d/assets/:assetId/cutout.png', (request, response) => {
+    const assetId = String(request.params.assetId ?? '');
+    if (!UUID_PATTERN.test(assetId)) {
+      response.status(404).json({ error: 'Cutout not found.' });
+      return;
+    }
+    streamDiskFile(join(garmentsDir, assetId, 'cutout.png'), 'image/png', response);
+  });
+
+  app.get('/api/garment-3d/assets/:assetId/mesh.glb', (request, response) => {
+    const assetId = String(request.params.assetId ?? '');
+    if (!UUID_PATTERN.test(assetId)) {
+      response.status(404).json({ error: 'Mesh not found.' });
+      return;
+    }
+    const gender = request.query.gender === 'female' ? 'female' : 'male';
+    streamDiskFile(join(garmentsDir, assetId, `garment_${gender}.glb`), GLB_CONTENT_TYPE, response);
+  });
+}

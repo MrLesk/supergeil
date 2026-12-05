@@ -1,9 +1,11 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { CATEGORIES } from '../../shared/garmentVocabulary.ts';
 import type { AuthUser, VerifyToken } from './auth.ts';
+import { registerAvatarRoutes, type AvatarRouteOptions } from './avatarRoutes.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
 import { parseSpeechRequest, speakCritiqueAtElevenLabs, type SpeakCritique } from './criticSpeech.ts';
 import { isOutfitJpeg, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
+import { registerGarment3dRoutes, type Garment3dRouteOptions } from './garment3dRoutes.ts';
 import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
 import { parsePreferences } from './preferences.ts';
 import type { UsersDb } from './usersDb.ts';
@@ -17,6 +19,8 @@ interface AppParts {
   startVoiceSession?: StartVoiceSession;
   /** Names a clothing photo at OpenAI. Leave it out to use the real one from garmentLabels.ts. The tests pass a fake. */
   labelGarment?: LabelGarment;
+  avatarOptions?: AvatarRouteOptions;
+  garment3dOptions?: Garment3dRouteOptions;
   /** Generates the six outfit notes. Tests can pass a stand-in. */
   reviewOutfit?: ReviewOutfit;
   speakCritique?: SpeakCritique;
@@ -36,6 +40,7 @@ function bearerToken(request: Request): string | null {
  *   GET /api/preferences   -> { preferences: { mood } }, or { preferences: null } when nothing is saved yet
  *   PUT /api/preferences   <- { mood }   -> { preferences: ... }
  *   /api/garments...   the user's uploaded clothes, see wardrobeRoutes.ts
+ *   /api/avatar...   the user's 3D head, see avatarRoutes.ts
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
  *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
@@ -44,7 +49,7 @@ function bearerToken(request: Request): string | null {
  * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
  */
 export function createApp({
-  verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi,
+  verifyToken, users, avatarOptions, garment3dOptions, startVoiceSession = startVoiceSessionAtOpenAi,
   labelGarment = labelGarmentAtOpenAi, reviewOutfit = reviewOutfitAtOpenAi, speakCritique = speakCritiqueAtElevenLabs,
 }: AppParts) {
   const app = express();
@@ -168,7 +173,9 @@ export function createApp({
     }
   }));
 
+  registerAvatarRoutes(app, users, forSignedInUser, avatarOptions);
   registerWardrobeRoutes(app, users, forSignedInUser);
+  registerGarment3dRoutes(app, garment3dOptions);
 
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found.' });

@@ -51,21 +51,25 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Part | State |
 | --- | --- |
 | Sign-in and sign-out | Real, through Auth0's hosted login page. |
-| Gender, height and weight | Real. Saved per user in the SQLite database of the local server in [`../server/`](../server/README.md). The mannequin does not use them yet. |
+| Gender, height and weight | Real. Saved per user in the SQLite database of the local server in [`../server/`](../server/README.md). The gender picks the male or the female mannequin. Height and weight make it wider or slimmer. The demo studio has no body details and shows the male mannequin. |
 | Backdrop choice | Real. The browser remembers it per user (localStorage). For a signed-in user it is also saved in the SQLite database of the local server, so it is the same on every device. |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
-| Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the head (it turns, nods and tilts), and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a coat bend with the upper body and the legs. |
+| Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the head (it turns, nods and tilts), and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The lower foot stays on the floor. The clothes are bound to the same skeleton, so they move with the body. |
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. A button below the preview takes a photo by hand. |
 | Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. A button below the preview takes the photo by hand. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
 | Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at each photo and gives the garment a name, a description, a category and tags. OpenAI bills every photo. See [Names, tags and the filter](#names-tags-and-the-filter). |
-| Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
-| Avatar | A placeholder clay mannequin, not the user's face and body. |
+| 3D head | Real. The face photos go to the local server and its Python worker ([`../head_worker/`](../head_worker/README.md)). The worker sends them to OpenAI's image model, which redraws them as even studio photos and adds side and back views. A model on this computer (Hunyuan3D) then shapes the head. A build takes about two minutes, and OpenAI bills every build. A signed-in user's head is saved in the account. In the demo studio it lasts until the page reloads. |
+| Body photo | Simulated. The photo is taken, but no code reads it. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
+| 3D clothes from a photo | Real, also in the demo studio. The local server and its Python worker build a 3D garment from each uploaded photo. A photo that is not a clean cutout goes to OpenAI's image model first, so OpenAI bills such a photo. When a build fails, the garment is a simple shape in the average colour of the photo. |
+| Try-on | In the browser. A click puts the 3D garment on the mannequin. The short "Fitting…" wait is simulated (`equipGarment` in `src/services/api.ts`). |
+| Avatar | A realistic mannequin (one male, one female 3D model) with the user's 3D head, when one is built. Without a head of their own, a user sees the mannequin's plain head. |
 | Wardrobe | The demo wardrobe is built in. The clothes a signed-in user uploads are saved with their photos in the SQLite database of the local server: they are there again after a reload and on every device. Uploads in the demo studio are gone after a reload. The outfit the avatar wears is not saved. |
 
-The local server stores the body details, starts voice sessions and names clothing photos. The backend that
-`src/services/api.ts` describes (avatar build, clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
-Check them before you set `USE_MOCK_API` to `false`.
+The local server stores what belongs to a user, starts voice sessions, names clothing photos, and passes the builds
+of the 3D head and the 3D clothes to its Python worker. Only the body photo still has no backend: its call in
+`src/services/api.ts` comes from the design handoff and is an assumption. Check it before you set `USE_MOCK_API`
+to `false`.
 
 ## Voice control
 
@@ -142,7 +146,9 @@ with which model or tool. They come and go by themselves. A click goes through t
 
 | When | Bubbles |
 | --- | --- |
-| Clothes are uploaded | One while the photos are prepared, then "Clothes ready". A signed-in user and a visitor of the demo studio get different texts, because only a signed-in user's photos go to a model. |
+| An avatar head is built | One for each build step: normalizing the photos, shaping the 3D mesh, unwrapping the mesh, painting the texture. The second one shows the three normalized photos. At the end, "Head ready" stands beside the new head. |
+| The setup wizard has saved the body details | "Body sized", beside the avatar. |
+| Clothes are uploaded | One while the 3D garments are built, then "3D clothes ready". A signed-in user and a visitor of the demo studio get different texts, because only a signed-in user's photos are also named by a model. |
 
 The rules are in `src/explainer/useExplainer.ts`:
 
@@ -150,12 +156,11 @@ The rules are in `src/explainer/useExplainer.ts`:
   talk about it.
 - A bubble that comes during that time waits for its turn. So the bubbles can run behind the real steps.
 - A bubble about work that is still running stays until the next bubble comes. A bubble about a result leaves by itself.
+- The end of an avatar build removes the bubbles of the build steps at once. They stand in the middle of the
+  mirror, where the avatar appears again.
 
 All texts are in `src/explainer/explainerBubbles.ts`, and only there. Every text must say what the code really
 does. When you change a model or a technique, change its text in the same commit.
-
-That file also has the texts for the build of the 3D head and for the body. The studio does not show them yet,
-because the code of the head build is not in the repository yet.
 
 To add a bubble, add an entry to `EXPLAINER_BUBBLES` and call `explainer.show(...)` with its name in
 `src/studio/Studio.tsx`, where the work starts or ends. Work that can end without a "result" bubble must call
@@ -170,7 +175,8 @@ avatar's head does not follow the avatar: after the user zooms or pans, its arro
 | --- | --- |
 | `src/studio/` | The product screen. `Studio.tsx` owns the state; the other files are its parts (top bar, dock, sheets, wizard). |
 | `src/components/` | Small reusable pieces from the design system: buttons, sheet, tiles, the mirror stage. |
-| `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. `limbPose.ts` holds the math that bends its arms and legs. `hangingCloth.ts` bends a skirt and a coat, so that they follow the legs. |
+| `src/avatar/` | The avatar in the mirror (three.js). `mannequinRig.ts` loads the mannequin models from `public/mannequins/`, puts the user's 3D head on the neck and dresses the body with 3D clothes. `mannequinNeckMeta.ts` has the measures of the two necks, which the head needs to sit right. `limbPose.ts` holds the math for the poses of arms and legs. `headPortrait.ts` draws the small 3D face in the account button. |
+| `public/mannequins/`, `public/demo-garments/` | The 3D models of the two mannequins and of the demo wardrobe (`.glb` files), and the tile pictures of the demo clothes. They are made by `../scripts/build_realistic_mannequins.py` and `../scripts/build_photoreal_demo_wardrobe.py`. The mannequins come from Blender Studio's Human Base Meshes (CC0 licence). The demo clothes are generated: an OpenAI image model drew the pictures, and Hunyuan3D shaped the models. |
 | `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's pose: angles for the upper body and the head, directions for the arms and legs. `poseLandmarker.ts` loads the MediaPipe pose model, for Live movement and for the guided body photo. |
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
 | `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. The screen is `src/studio/GuidedFaceCapture.tsx`. |
@@ -183,7 +189,7 @@ avatar's head does not follow the avatar: after the user zooms or pans, its arro
 | `src/explainer/` | Explainer bubbles. `explainerBubbles.ts` has every text, `useExplainer.ts` decides which bubble is on screen and for how long, and `ExplainerBubble.tsx` draws it. See [Explainer bubbles](#explainer-bubbles). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
-| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo), `preferences.ts` (what the browser remembers, and the backdrop choice that the local server keeps for a signed-in user), `wardrobe.ts` (the uploaded clothes of a signed-in user, saved on the local server) and `privateFile.ts` (downloads a file that needs the sign-in). `src/studio/useAccountWardrobe.ts` connects `wardrobe.ts` to the studio. |
+| `src/services/` | `api.ts` (the upload that builds 3D clothes, and the two calls that are still simulated), `avatar.ts` (builds and loads the user's 3D head through the local server), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo), `preferences.ts` (what the browser remembers, and the backdrop choice that the local server keeps for a signed-in user), `wardrobe.ts` (the uploaded clothes of a signed-in user, saved on the local server) and `privateFile.ts` (downloads a file that needs the sign-in). `src/studio/useAccountWardrobe.ts` connects `wardrobe.ts` to the studio. |
 | `../shared/` | Code that the website and the local server both import: the fixed lists of garment categories and tags, and of backdrops. |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
@@ -206,6 +212,8 @@ Differences from the design prototype:
 - The wizard has one more step: gender, height and weight (`src/studio/BodyDetailsForm.tsx`). Its last step saves
   them on the local server. The wizard opens for every signed-in user who has no saved body details. A user who
   has them goes straight to the mirror.
+- The account button shows the user's 3D face once a head is built, and the face turns towards the cursor
+  (`src/studio/AccountButton.tsx`). Before that, and in the prototype, it shows a user icon.
 - New uploads scroll the garment rail back to its start. In the prototype they were hidden off-screen.
 - Each garment shows its name under its tile, and a hint with the full name and the description. In the prototype
   the name was only a browser tooltip.
@@ -218,8 +226,8 @@ Differences from the design prototype:
 - A music button sits next to the backdrop dots.
 - A voice control button sits next to the music button, and a caption in the top bar shows what voice control did.
   The prototype has no voice control.
-- Explainer bubbles on the mirror say what the app is doing while clothes are uploaded. The prototype has none.
-  See [Explainer bubbles](#explainer-bubbles).
+- Explainer bubbles on the mirror say what the app is doing while an avatar is built and while clothes are
+  uploaded. The prototype has none. See [Explainer bubbles](#explainer-bubbles).
 - Live movement does not use the backend. The design handoff planned a pose WebSocket (`ws/pose`). The browser
   now tracks the body itself, so `src/services/api.ts` has no pose call.
 - The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The

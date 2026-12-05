@@ -6,6 +6,12 @@ import type { BodyProfile, Gender } from './bodyProfile.ts';
 import type { Preferences } from './preferences.ts';
 import type { Mood } from '../../shared/moods.ts';
 
+/** What the server knows about a saved 3D head, without the file itself. */
+export interface StoredAvatar {
+  neckSkinHex: string;
+  updatedAt: string;
+}
+
 /** A file kept in the database: its bytes and what kind of file it is, for example "image/png". */
 export interface StoredFile {
   bytes: Uint8Array;
@@ -22,7 +28,7 @@ export interface StoredGarment {
 
 /**
  * Everything the server keeps for the signed-in users. All of it is in the one SQLite file, the files included:
- * the clothing photos are stored as bytes in a column, not as files in a folder.
+ * the 3D head and the clothing photos are stored as bytes in a column, not as files in a folder.
  *
  * Every function takes the user id and only touches the rows of that user.
  */
@@ -31,6 +37,13 @@ export interface UsersDb {
   getProfile(userId: string): BodyProfile | null;
   /** Creates the user's row, or updates it when the user already has one. */
   saveProfile(user: AuthUser, profile: BodyProfile): void;
+
+  /** The neck colour and the save time of one user's 3D head, or null when the user has no head. */
+  getAvatar(userId: string): StoredAvatar | null;
+  /** The 3D head file (.glb) of one user, or null. It has about 40 MB, so call this only to send the file. */
+  getAvatarHeadGlb(userId: string): Uint8Array | null;
+  /** Saves the 3D head file and the neck colour of one user. A head the user had before is replaced. */
+  saveAvatar(userId: string, avatar: { headGlb: Uint8Array; neckSkinHex: string }): StoredAvatar;
 
   /** The saved preferences of one user, or null when the user has not saved any. */
   getPreferences(userId: string): Preferences | null;
@@ -63,7 +76,7 @@ export function openUsersDb(file: string): UsersDb {
   const database = new DatabaseSync(file);
 
   // STRICT makes SQLite refuse a value of the wrong type. The times are in UTC.
-  // BLOB is the column type for bytes: here the clothing photos.
+  // BLOB is the column type for bytes: here the 3D head file and the clothing photos.
   database.exec(`
     CREATE TABLE IF NOT EXISTS users (
       auth0_user_id TEXT PRIMARY KEY,
@@ -72,6 +85,13 @@ export function openUsersDb(file: string): UsersDb {
       height_cm INTEGER NOT NULL,
       weight_kg INTEGER NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS avatar_heads (
+      auth0_user_id TEXT PRIMARY KEY,
+      head_glb BLOB NOT NULL,
+      neck_skin_hex TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     ) STRICT;
 
@@ -101,6 +121,18 @@ export function openUsersDb(file: string): UsersDb {
       gender = excluded.gender,
       height_cm = excluded.height_cm,
       weight_kg = excluded.weight_kg,
+      updated_at = datetime('now')
+  `);
+
+  // The head file is large. So the first query leaves it out, and only the second one reads it.
+  const selectAvatar = database.prepare('SELECT neck_skin_hex, updated_at FROM avatar_heads WHERE auth0_user_id = ?');
+  const selectAvatarHeadGlb = database.prepare('SELECT head_glb FROM avatar_heads WHERE auth0_user_id = ?');
+  const upsertAvatar = database.prepare(`
+    INSERT INTO avatar_heads (auth0_user_id, head_glb, neck_skin_hex, updated_at)
+    VALUES (?, ?, ?, datetime('now'))
+    ON CONFLICT (auth0_user_id) DO UPDATE SET
+      head_glb = excluded.head_glb,
+      neck_skin_hex = excluded.neck_skin_hex,
       updated_at = datetime('now')
   `);
 
@@ -137,6 +169,20 @@ export function openUsersDb(file: string): UsersDb {
     },
     saveProfile(user, profile) {
       saveProfile.run(user.userId, user.email, profile.gender, profile.heightCm, profile.weightKg);
+    },
+
+    getAvatar(userId) {
+      const row = selectAvatar.get(userId);
+      if (!row) return null;
+      return { neckSkinHex: String(row.neck_skin_hex), updatedAt: String(row.updated_at) };
+    },
+    getAvatarHeadGlb(userId) {
+      const row = selectAvatarHeadGlb.get(userId);
+      return row ? (row.head_glb as Uint8Array) : null;
+    },
+    saveAvatar(userId, avatar) {
+      upsertAvatar.run(userId, avatar.headGlb, avatar.neckSkinHex);
+      return this.getAvatar(userId)!;
     },
 
     getPreferences(userId) {

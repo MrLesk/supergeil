@@ -13,12 +13,16 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const ICON_SIZE = { xs: 12, sm: 14, md: 16 };
 
-/** Round button that shows only an icon. */
-export function IconButton({ icon, label, variant = 'outline', size = 'md', className = '', ...rest }: IconButtonProps) {
+/**
+ * Round button that shows only an icon.
+ * Children are optional and are placed after the icon. The account button uses them to lay the user's 3D face over the icon.
+ */
+export function IconButton({ icon, label, variant = 'outline', size = 'md', className = '', children, ...rest }: IconButtonProps) {
   const classes = ['sg-iconbtn', 'sg-iconbtn--' + variant, size !== 'md' && 'sg-iconbtn--' + size, className].filter(Boolean).join(' ');
   return (
     <button type="button" className={classes} aria-label={label} title={label} {...rest}>
       <Icon name={icon} size={ICON_SIZE[size]} />
+      {children}
     </button>
   );
 }

@@ -10,9 +10,11 @@ import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { CriticsSheet } from '../critics/CriticsSheet';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
 import { ExplainerBubble } from '../explainer/ExplainerBubble';
+import { bubbleForHeadBuildStep } from '../explainer/explainerBubbles';
 import { useExplainer } from '../explainer/useExplainer';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
+import { buildAvatarHead, loadSavedAvatarHead, type HeadBuildProgress, type LoadedAvatarHead } from '../services/avatar';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
 import { requestGarmentLabels } from '../services/garmentLabels';
 import { loadPreferences, saveAccountMood, savePreferences } from '../services/preferences';
@@ -102,6 +104,38 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     : !avatarReady ? 'The critics need a visible avatar to review your outfit.'
     : null;
   const showMirrorFeedback = !wizardOpen && (signedIn || reviewUnavailable === null);
+  const [avatarHead, setAvatarHead] = useState<LoadedAvatarHead | null>(null);
+  const [bodyProfile, setBodyProfile] = useState<BodyProfile | null>(savedBodyProfile);
+
+  useEffect(() => {
+    setBodyProfile(savedBodyProfile);
+  }, [savedBodyProfile]);
+
+  // A saved 3D head belongs to an account. The demo studio has no account, so it starts with the plain mannequin head.
+  useEffect(() => {
+    if (!signedIn) return;
+    let cancelled = false;
+    let loadedUrl: string | null = null;
+    (async () => {
+      try {
+        const saved = await loadSavedAvatarHead(await getIdToken());
+        if (cancelled) {
+          if (saved) URL.revokeObjectURL(saved.blobUrl);
+          return;
+        }
+        loadedUrl = saved?.blobUrl ?? null;
+        setAvatarHead(prev => {
+          if (prev && prev.blobUrl !== loadedUrl) URL.revokeObjectURL(prev.blobUrl);
+          return saved;
+        });
+      } catch (error) {
+        console.warn('Could not load saved 3D head', error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, userKey, getIdToken]);
 
   const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
   const [livePose, setLivePose] = useState<LivePose | null>(null);
@@ -220,22 +254,46 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   };
 
   // --- Avatar build ---
+  /** Runs about once a second while the head is built: moves the status lines on and shows the bubble of the step. */
+  const showHeadBuildProgress = (progress: HeadBuildProgress) => {
+    setBuildStep(progress.step);
+    const bubble = bubbleForHeadBuildStep(progress.step);
+    // The normalized photos are ready when the "shape" step starts. Only its bubble shows them.
+    if (bubble) explainer.show(bubble, bubble === 'headShape' ? progress.normalizedFaceUrls : []);
+  };
+
   const buildAvatar = async (files: AvatarFiles, preparedSound?: () => void) => {
     if (buildStep !== null) return;
-    const hasPhotos = files.body || Object.values(files.face).some(Boolean);
-    const playReadySound = preparedSound ?? (hasPhotos ? prepareAvatarReadySound() : undefined);
     setSheet(null);
+    const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right);
+    const playReadySound = preparedSound ?? (hasFaceAngles || files.body ? prepareAvatarReadySound() : undefined);
+    let headIsNew = false;
     try {
       setBuildStep(0);
-      await api.uploadFaceAngles(files.face);
-      setBuildStep(1);
-      await api.uploadBodyPhoto(files.body);
-      playReadySound?.();
+      if (hasFaceAngles) {
+        const token = signedIn ? await getIdToken() : null;
+        const nextHead = await buildAvatarHead(files.face, token, showHeadBuildProgress);
+        if (nextHead) {
+          setAvatarHead(prev => {
+            if (prev) URL.revokeObjectURL(prev.blobUrl);
+            return nextHead;
+          });
+          headIsNew = true;
+        }
+      }
+      if (files.body) {
+        await api.uploadBodyPhoto(files.body);
+      }
+      if (headIsNew || files.body) playReadySound?.();
     } catch (error) {
       console.error('Avatar build failed', error);
     } finally {
       setBuildStep(null);
+      // The build is over, however it ended. The bubbles of its steps must go now, also the ones that still wait:
+      // they sit in the middle of the mirror, where the avatar is shown again.
+      explainer.clear();
     }
+    if (headIsNew) explainer.show('headReady');
   };
 
   // --- Live movement ---
@@ -288,9 +346,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     const playReadySound = result.avatarFiles ? prepareAvatarReadySound() : undefined;
     // This throws when the server did not save. The wizard then stays open and shows the error.
     await saveBodyProfile(await getIdToken(), result.bodyProfile);
+    setBodyProfile(result.bodyProfile);
     chooseMood(result.mood);
     setWizardOpen(false);
+    // The avatar is hidden while it is built. So the bubble about the body comes after the build.
     if (result.avatarFiles) await buildAvatar(result.avatarFiles, playReadySound);
+    explainer.show('bodySized');
   };
 
   // Outfit feedback and webcam preview on the left, mirror controls on the right.
@@ -323,12 +384,23 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
         equippedGarments={wornGarments} isFitting={fittingCount > 0} buildStep={buildStep} livePose={livePose}
         renderAvatar={context => (
-          <MannequinAvatar ref={avatarRef} onReadyChange={setAvatarReady} {...context}
-            insetTop={side ? 52 : 64} insetBottom={inset.bottom} insetRight={inset.right} />
+          <MannequinAvatar
+            ref={avatarRef}
+            onReadyChange={setAvatarReady}
+            {...context}
+            insetTop={side ? 52 : 64}
+            insetBottom={inset.bottom}
+            insetRight={inset.right}
+            avatarHead={avatarHead}
+            bodyProfile={bodyProfile}
+          />
         )}
         onDropFiles={addClothes}
       >
-        <TopBar signedIn={signedIn} onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)} />
+        <TopBar
+          signedIn={signedIn} avatarHead={avatarHead}
+          onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)}
+        />
         {voiceCaption ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{voiceCaption}</StatusCaption> : null}
         {side ? floaters : null}
         <div className="kit-bottom" ref={dockRef}>

@@ -58,7 +58,7 @@ export const EXPLAINER_BUBBLES = {
   // The viewer is in avatar/mannequinRig.ts (setHead).
   headReady: {
     title: 'Head ready',
-    text: 'The head is a GLB model, drawn with three.js. The mannequin takes its skin colour from the neck.',
+    text: 'The head is a GLB model with a 4K texture, drawn with three.js. The mannequin takes its skin colour from the face.',
     place: 'avatar',
     kind: 'result',
   },
@@ -66,31 +66,32 @@ export const EXPLAINER_BUBBLES = {
   // --- Body. The sizing is in avatar/mannequinRig.ts (setBodyProfile). No code reads the body photo yet. ---
   bodySized: {
     title: 'Body sized',
-    text: 'The mannequin gets wider or slimmer from your height, weight and gender. The body photo is not used yet.',
+    text: 'Your gender picks the male or the female mannequin. Your height and weight make it wider or slimmer. The body photo is not used yet.',
     place: 'avatar',
     kind: 'result',
   },
 
-  // --- Clothes. Only the naming is real: server/src/garmentLabels.ts. addClothes in studio/Studio.tsx starts it, ---
-  // --- and only for signed-in users. The rest is simulated while USE_MOCK_API in services/api.ts is true ---
-  // --- (batchUploadClothes). Write new texts when the real clothes pipeline exists. ---
+  // --- Clothes. The naming is in server/src/garmentLabels.ts, only for signed-in users. The 3D garment is built ---
+  // --- by head_worker/garment_pipeline.py, which server/src/garment3dRoutes.ts starts for every upload. A photo ---
+  // --- that is not a clean cutout yet goes to the GPT image API first (normalize_clothing_cutout_if_needed). ---
   clothesNaming: {
-    title: 'Naming your clothes',
-    text: 'An OpenAI vision model looks at each photo. It writes the name, a short description, the category and the tags. Voice control finds a garment by these words.',
+    title: 'Building 3D clothes',
+    text: 'Hunyuan3D-2mini Turbo shapes each photo into a 3D mesh on this Mac, while an OpenAI vision model names and tags it for voice control.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // For the demo studio: nobody is signed in there, so no photo goes to a model.
+  // For the demo studio: nobody is signed in there, so no photo is named. The 3D garment is built in the same way.
   clothesSimulated: {
-    title: 'Preparing your clothes',
-    text: 'Simulated in the demo studio. No model reads the photo: the tile only waits a few seconds. After sign-in, an OpenAI vision model names each photo.',
+    title: 'Building 3D clothes',
+    text: 'A photo with a background first goes to the GPT image API, which redraws it as a clean cutout. Hunyuan3D-2mini Turbo then shapes a 3D garment from it, on this Mac. Sign in so an OpenAI vision model also names and tags it.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // The mannequin's clothes are simple shapes: avatar/mannequinRig.ts. Their colour comes from sampleColor in services/api.ts.
+  // The 3D garments are rigged to the mannequin skeleton in avatar/mannequinRig.ts. If a 3D build fails, the garment
+  // is a simple shape instead (batchUploadClothes in services/api.ts). The text does not cover that case.
   clothesReady: {
-    title: 'Clothes ready',
-    text: 'Tap a garment to put it on. The mannequin then wears a simple shape in the average colour of the photo. Fitting the real garment in 3D is not built yet.',
+    title: '3D clothes ready',
+    text: 'Tap a garment to put it on. Each piece is a 4K PBR 3D mesh fitted over the mannequin and rigged to follow its pose.',
     place: 'wardrobe',
     kind: 'result',
   },

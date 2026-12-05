@@ -1,415 +1,1407 @@
-// Placeholder avatar: a clay mannequin drawn with three.js. It exists so that rotate, zoom, try-on and live pose
-// work before the real avatar pipeline does. This file has no React in it; MannequinAvatar.tsx connects it to the app.
-//
-// How the shapes are made: a "lathe" spins a 2D outline around the vertical axis, like clay on a potter's wheel.
-// Each outline below is a list of [radius, height] points in metres. Clothes are slightly wider shells spun from
-// the same outlines, in the fabric colour.
-//
-// Arms and legs can bend. Each one is cut at its middle joint (elbow or knee) into an upper and a lower part, and
-// a ball sits at the joint. See `Limb` below. The math that turns the joints is in limbPose.ts.
-//
-// A skirt and a coat hang from the hips. They bend with the upper body and the thighs: see hangingCloth.ts.
+// Full-body 3D mirror avatar drawn with three.js:
+// - Loads sculpted, rigged Male & Female realistic 3D mannequins (/mannequins/{male,female}_realistic.glb)
+//   with baked anatomical cavity shading, brushed-silver circular pedestal base, and a natural contrapposto stance.
+// - Automatically tints the body to match the user's neck skin colour and welds their 4K PBR v9 3D head (.glb) seamlessly.
+// - Loads 4K PBR 3D garments (.glb), handles multi-layer tucking (tops over bottoms, coats over tops, sleeveless tanks),
+//   and binds clothes to the skeleton so both Contrapposto and Live webcam pose tracking deform clothes smoothly.
 
 import {
-  BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LatheGeometry,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, SphereGeometry, SplineCurve,
-  SRGBColorSpace, Vector2, WebGLRenderer,
+  ACESFilmicToneMapping, Bone, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry,
+  DirectionalLight, DoubleSide, Euler, Float32BufferAttribute, Group, HemisphereLight, Matrix4, Mesh,
+  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry,
+  PMREMGenerator, Quaternion, RepeatWrapping, Scene, Skeleton, SkinnedMesh, SRGBColorSpace, Texture,
+  Uint16BufferAttribute, Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { LoadedAvatarHead } from '../services/avatar';
+import type { BodyProfile, Gender } from '../services/bodyProfile';
 import type { Category, Garment, LivePose } from '../types';
-import { bendHangingCloth, createHangingCloth, type ClothWearer, type HangingCloth } from './hangingCloth';
-import { levelOnPedestal, measureSoles } from './standingFeet';
-import {
-  easePose, footReach, keepArmOutsideTorso, keepFootLevel, pointLimb, seenFrom, toRigPose,
-  type LimbJoints, type LimbName, type TorsoTube,
-} from './limbPose';
+import { easePose, keepArmOutsideTorso, toRigPose, type LimbName, type TorsoTube } from './limbPose';
+import { MANNEQUIN_NECK_META, type NeckSocketMeta } from './mannequinNeckMeta';
+import { levelOnPedestal, measureSoles, type SoleLine } from './standingFeet';
 
-type Outline = [radius: number, height: number][];
-
-const OUTLINES: Record<'torso' | 'coat' | 'skirt' | 'arm' | 'leg', Outline> = {
-  torso: [[0.02, 0.84], [0.15, 0.88], [0.175, 0.95], [0.135, 1.08], [0.165, 1.22], [0.185, 1.36], [0.13, 1.44], [0.06, 1.48], [0.05, 1.5]],
-  coat: [[0.2, 0.6], [0.205, 0.8], [0.2, 0.95], [0.17, 1.08], [0.195, 1.22], [0.215, 1.36], [0.16, 1.44], [0.085, 1.485]],
-  skirt: [[0.21, 0.5], [0.19, 0.8], [0.152, 1.0], [0.145, 1.03]],
-  arm: [[0.004, -0.6], [0.028, -0.585], [0.03, -0.54], [0.04, -0.4], [0.038, -0.29], [0.048, -0.14], [0.052, -0.04], [0.045, 0.02], [0.004, 0.045]],
-  leg: [[0.004, 0.03], [0.034, 0.05], [0.036, 0.1], [0.058, 0.33], [0.05, 0.47], [0.08, 0.72], [0.092, 0.86], [0.07, 0.93], [0.004, 0.96]],
-};
-
-const BODY_HEIGHT_METRES = 1.8;
+const FIGURE_TOTAL_HEIGHT = 1.84;
 const PEDESTAL_HEIGHT = 0.026;
-const HIP_HEIGHT = 0.92;
-const LEG_OFFSET = 0.088;
-
-// Where the joints of the arms and legs are, in metres. The elbow and the knee sit at the narrow point of their outline.
-// The leg outline is measured from the floor. The arm outline is measured from the shoulder, so its heights are negative.
-const KNEE_HEIGHT = 0.47;
-const ANKLE_HEIGHT = 0.05;
-const THIGH_LENGTH = HIP_HEIGHT - KNEE_HEIGHT;
-const SHIN_LENGTH = KNEE_HEIGHT - ANKLE_HEIGHT;
-const SHOULDER_HEIGHT = 1.385;
-/** How far each shoulder is from the middle line of the body. */
-const SHOULDER_OFFSET = 0.205;
-const ELBOW_HEIGHT = -0.29;
-/** The middle of the hand. */
-const HAND_HEIGHT = -0.64;
-const UPPER_ARM_LENGTH = -ELBOW_HEIGHT;
-const FOREARM_LENGTH = ELBOW_HEIGHT - HAND_HEIGHT;
-
-// The arms stay out of an oval tube that stands for the torso: see keepArmOutsideTorso in limbPose.ts.
-// These are half of the width and half of the depth of the torso at its widest point.
-const TORSO_HALF_WIDTH = 0.185;
-const TORSO_HALF_DEPTH = 0.111;
-// The tube is larger than the torso by this much, to leave room for the thickness of the arm and its sleeve.
-// With this value, an arm that hangs down just clears the hips.
-const ARM_CLEARANCE = 0.05;
-const TORSO_TUBE: TorsoTube = { halfWidth: TORSO_HALF_WIDTH + ARM_CLEARANCE, halfDepth: TORSO_HALF_DEPTH + ARM_CLEARANCE };
-const SKIN_COLOR = '#B9ADA0';
+const TARGET_HEAD_HEIGHT = 0.286;
+const TARGET_CROWN_Y = 1.800;
+const DEFAULT_SKIN_COLOR = '#E2D8CE';
 const FALLBACK_FABRIC_COLOR = '#9C958B';
-const FADE_MS = 520;
+const FADE_MS = 400;
 
-/** An arm or a leg. It is cut at its middle joint (elbow or knee) into two parts, and each part has its own group. */
-interface Limb extends LimbJoints {
-  name: LimbName;
-  /** Turns at the top joint: the shoulder or the hip. Holds the upper arm or the thigh. */
-  upper: Group;
-  /** Hangs on `upper` and turns at the middle joint. Holds the forearm and the hand, or the shin. */
-  lower: Group;
-  outline: Outline;
-  /** Height of the top joint in the outline. */
-  topHeight: number;
-  /** Height of the middle joint in the outline. */
-  jointHeight: number;
+const TORSO_HALF_WIDTH = 0.185;
+const TORSO_HALF_DEPTH = 0.126;
+const ARM_CLEARANCE = 0.055;
+const UPPER_ARM_LENGTH = 0.28;
+const FOREARM_LENGTH = 0.27;
+
+interface SpatialSkinDonor {
+  bucketMinY: number;
+  bucketStepY: number;
+  buckets: number[][];
+  positions: Float32Array;
+  skinIndices: Float32Array;
+  skinWeights: Float32Array;
 }
 
-interface Leg extends Limb {
-  /** Hangs on `lower` at the ankle. It stays level with the floor while the shin turns. */
-  foot: Group;
+// Triangle occlusion bits on MannequinBody:
+// bit 1 = torso core (covered by any top, sleeveless tank, or outerwear)
+// bit 2 = arms & outer shoulders (covered by long/short-sleeve tops & outerwear, kept visible for sleeveless tanks!)
+// bit 4 = legs (covered by full-length 3D trousers/jeans)
+interface GenderMannequin {
+  gender: Gender;
+  rootGroup: Group;
+  armatureRoot: Object3D;
+  bodyMesh: SkinnedMesh;
+  defaultHeadMesh: SkinnedMesh | null;
+  skeleton: Skeleton;
+  bones: Record<string, Bone>;
+  restQuats: Record<string, Quaternion>;
+  restWorldQuats: Record<string, Quaternion>;
+  contrappostoQuats: Record<string, Quaternion>;
+  standingSoles: SoleLine;
+  restWorldDirs: Record<string, Vector3>;
+  restMinFootY: number;
+  upperArmLength: number;
+  forearmLength: number;
+  shoulderPos: Record<'leftArm' | 'rightArm', Vector3>;
+  headRestWorldInv: Matrix4;
+  origBodyIndices: Uint32Array;
+  triFlags: Uint8Array;
+  currentBodyMask: number;
+  skinDonor: SpatialSkinDonor;
+  shellGeometries: Record<string, BufferGeometry>;
 }
 
-// The light values were tuned in the design prototype on an older three.js. Newer versions use physical light
-// units, which are darker by a factor of pi. This factor keeps the prototype's look.
-const LIGHT_SCALE = Math.PI;
+interface GarmentMeshRecord {
+  mesh: SkinnedMesh;
+  pristinePos: Float32Array;
+}
 
-/** A garment on the mannequin: its fabric material and the meshes that use it. */
 interface WornGarment {
   id: string;
-  color: string | undefined;
-  material: MeshStandardMaterial;
-  meshes: Mesh[];
+  garment: Garment;
+  has3dGlb: boolean;
+  materials: MeshStandardMaterial[];
+  records: GarmentMeshRecord[];
+  loadToken: number;
+  tuckState: string;
 }
 
-/** A garment that is fading in, or fading out before it is removed. */
 interface Fade {
-  material: MeshStandardMaterial;
+  materials: MeshStandardMaterial[];
   out: boolean;
   startedAt: number;
   onDone?: () => void;
 }
 
 export interface MannequinRig {
-  /** Turn the mannequin. Degrees, any value. */
   setRotation(degrees: number): void;
-  /** Tell the rig how far the mirror is zoomed in, so it can render more pixels. */
   setZoom(zoom: number): void;
-  /** Space in CSS px that the top bar and the dock cover. The mannequin stands between them. */
   setInsets(top: number, bottom: number): void;
-  /** Pose to follow, or null to return to the rest pose. */
   setPose(pose: LivePose | null): void;
-  /** The garments to wear. The rig fades the differences in and out. */
   setGarments(garments: Garment[]): void;
+  setHead(avatarHead: LoadedAvatarHead | null): void;
+  setBodyProfile(profile: BodyProfile | null): void;
   /** Capture the dressed figure, including the current angle and pose, as a JPEG. */
   captureOutfit(signal: AbortSignal): Promise<Blob | null>;
-  /** Stop drawing and free the WebGL resources. Call it when the host element goes away. */
   dispose(): void;
 }
 
-/** The smooth curve through the points of an outline, as a list of many points. */
-function smoothOutline(outline: Outline): Vector2[] {
-  return new SplineCurve(outline.map(([radius, height]) => new Vector2(radius, height))).getPoints(64);
-}
-
-/** How wide an outline is at one height. */
-function radiusAt(outline: Outline, height: number): number {
-  const nearest = smoothOutline(outline).reduce((best, point) => (Math.abs(point.y - height) < Math.abs(best.y - height) ? point : best));
-  return nearest.x;
-}
-
-// A point that lies exactly on a cut must stay in the shape, in spite of rounding errors. This margin (metres) makes sure.
-const CUT_MARGIN = 1e-6;
-
-/** Spin an outline into a 3D shape. `from` and `to` cut it by height. `grow` makes it wider, for clothes. */
-function lathe(outline: Outline, options: { from?: number; to?: number; grow?: number } = {}): LatheGeometry {
-  const { from = -Infinity, to = Infinity, grow = 0 } = options;
-  const points = smoothOutline(outline)
-    .filter(point => point.y >= from - CUT_MARGIN && point.y <= to + CUT_MARGIN)
-    .map(point => new Vector2(Math.max(0.003, point.x + grow), point.y));
-  return new LatheGeometry(points, 44);
-}
-
-/** Fine circular brush marks on the silver pedestal. */
-function createBrushedMetalTexture(): CanvasTexture {
-  const size = 256;
-  const half = size / 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d')!;
-  const image = context.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const radius = Math.hypot(x - half, y - half);
-      const angle = Math.atan2(y - half, x - half);
-      const grain = Math.sin(radius * 1.9) * 5 + Math.cos(radius * 4.3 + angle * 2) * 3;
-      const shade = 0.9 + 0.1 * Math.min(1, radius / (half * 0.62));
-      const silver = Math.round((216 + grain) * shade);
-      const offset = (y * size + x) * 4;
-      image.data[offset] = silver;
-      image.data[offset + 1] = silver + 2;
-      image.data[offset + 2] = silver + 5;
-      image.data[offset + 3] = 255;
-    }
-  }
-  context.putImageData(image, 0, 0);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
-}
-
-/** A soft dark ellipse under the feet, painted on a small canvas. */
 function createFloorShadowTexture(): CanvasTexture {
   const SIZE = 128;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = SIZE;
   const context = canvas.getContext('2d')!;
   const gradient = context.createRadialGradient(SIZE / 2, SIZE / 2, 0, SIZE / 2, SIZE / 2, SIZE / 2);
-  gradient.addColorStop(0, 'rgba(0,0,0,0.55)');
-  gradient.addColorStop(0.45, 'rgba(0,0,0,0.22)');
+  gradient.addColorStop(0, 'rgba(0,0,0,0.58)');
+  gradient.addColorStop(0.50, 'rgba(0,0,0,0.24)');
   gradient.addColorStop(1, 'rgba(0,0,0,0)');
   context.fillStyle = gradient;
   context.fillRect(0, 0, SIZE, SIZE);
   return new CanvasTexture(canvas);
 }
 
-/** Create the mannequin inside `host` and start drawing. Throws when the browser has no WebGL. */
+/** Brushed radial aluminum texture for the circular store-mannequin pedestal base. */
+function createBrushedMetalTexture(): CanvasTexture {
+  const SIZE = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(SIZE, SIZE);
+  const half = SIZE / 2;
+  for (let y = 0; y < SIZE; y += 1) {
+    for (let x = 0; x < SIZE; x += 1) {
+      const dx = x - half;
+      const dy = y - half;
+      const r = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      // Concentric lathe brush lines + subtle anisotropic sheen
+      const ring = Math.sin(r * 1.9) * 5 + Math.cos(r * 4.3 + ang * 2) * 3;
+      const footAO = r < half * 0.62 ? 0.90 + 0.10 * (r / (half * 0.62)) : 1.0;
+      const v = Math.max(175, Math.min(242, Math.round((216 + ring) * footAO)));
+      const idx = (y * SIZE + x) * 4;
+      img.data[idx] = v;
+      img.data[idx + 1] = Math.min(245, v + 2);
+      img.data[idx + 2] = Math.min(250, v + 5);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
+}
+
+function createWovenNormalTexture(): CanvasTexture {
+  const SIZE = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(SIZE, SIZE);
+  for (let y = 0; y < SIZE; y += 1) {
+    for (let x = 0; x < SIZE; x += 1) {
+      const warp = Math.sin(((x + (y % 4)) / 4) * Math.PI * 2);
+      const weft = Math.cos(((y + (x % 4)) / 4) * Math.PI * 2);
+      const idx = (y * SIZE + x) * 4;
+      img.data[idx] = Math.round(128 + warp * 18);
+      img.data[idx + 1] = Math.round(128 + weft * 18);
+      img.data[idx + 2] = 248;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new CanvasTexture(canvas);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.repeat.set(28, 28);
+  return tex;
+}
+
+function normalizeVertexColorsToRgb(geom: BufferGeometry) {
+  const col = geom.getAttribute('color');
+  if (!col) return;
+  if (col.itemSize === 3) return;
+  const rgb = new Float32Array(col.count * 3);
+  for (let i = 0; i < col.count; i += 1) {
+    rgb[i * 3] = col.getX(i);
+    rgb[i * 3 + 1] = col.getY(i);
+    rgb[i * 3 + 2] = col.getZ(i);
+  }
+  geom.setAttribute('color', new Float32BufferAttribute(rgb, 3));
+}
+
+function ensureCylindricalUvs(geom: BufferGeometry) {
+  if (geom.getAttribute('uv')) return;
+  const pos = geom.getAttribute('position');
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i += 1) {
+    uvs[i * 2] = Math.atan2(pos.getX(i), pos.getZ(i)) / (Math.PI * 2) + 0.5;
+    uvs[i * 2 + 1] = pos.getY(i) * 0.8;
+  }
+  geom.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+}
+
+function resolveGarmentGlbUrl(meshUrl: string, gender: Gender): string {
+  if (meshUrl.includes('{gender}')) {
+    return meshUrl.replace('{gender}', gender);
+  }
+  return meshUrl.includes('?') ? `${meshUrl}&gender=${gender}` : `${meshUrl}?gender=${gender}`;
+}
+
+function lookupNeckRadius(meta: NeckSocketMeta, yGl: number, angle: number): number {
+  const hs = meta.profileHeights;
+  const rs = meta.profileRadii;
+  const nAng = rs[0].length;
+  const u = ((angle + Math.PI) / (2 * Math.PI)) * nAng - 0.5;
+  const uFloor = Math.floor(u);
+  const i0 = ((uFloor % nAng) + nAng) % nAng;
+  const i1 = (i0 + 1) % nAng;
+  const fa = u - uFloor;
+
+  const sampleRow = (row: number[]) => row[i0] * (1 - fa) + row[i1] * fa;
+  if (yGl <= hs[0]) return sampleRow(rs[0]);
+  if (yGl >= hs[hs.length - 1]) return sampleRow(rs[rs.length - 1]);
+  for (let k = 0; k < hs.length - 1; k += 1) {
+    if (yGl >= hs[k] && yGl <= hs[k + 1]) {
+      const ty = (yGl - hs[k]) / Math.max(hs[k + 1] - hs[k], 1e-5);
+      return sampleRow(rs[k]) * (1 - ty) + sampleRow(rs[k + 1]) * ty;
+    }
+  }
+  return 0.052;
+}
+
+function sampleFaceSkinColorFromHead(templateRoot: Object3D): string | null {
+  templateRoot.updateMatrixWorld(true);
+  const box = new Box3().setFromObject(templateRoot);
+  const minY = box.min.y;
+  const spanY = Math.max(box.max.y - minY, 0.05);
+  const maxZ = box.max.z;
+  const unit = spanY / TARGET_HEAD_HEIGHT;
+
+  let foundMesh: Mesh | null = null;
+  templateRoot.traverse(node => {
+    if (!foundMesh && (node as Mesh).isMesh && ((node as Mesh).material as MeshStandardMaterial | undefined)?.map?.image) {
+      foundMesh = node as Mesh;
+    }
+  });
+  if (!foundMesh) return null;
+
+  const mesh = foundMesh as Mesh;
+  const map = (mesh.material as MeshStandardMaterial).map!;
+  const imgSrc = map.image as CanvasImageSource | undefined;
+  if (!imgSrc) return null;
+
+  const S = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(imgSrc, 0, 0, S, S);
+  } catch {
+    return null;
+  }
+  const data = ctx.getImageData(0, 0, S, S).data;
+  const pos = mesh.geometry.getAttribute('position');
+  const uv = mesh.geometry.getAttribute('uv');
+  if (!pos || !uv) return null;
+
+  const samples: Array<{ luma: number; r: number; g: number; b: number }> = [];
+  const vTmp = new Vector3();
+  for (let i = 0; i < pos.count; i += 1) {
+    vTmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    const yRel = (vTmp.y - minY) / spanY;
+    const ax = Math.abs(vTmp.x) / unit;
+    const zFront = (maxZ - vTmp.z) / unit;
+
+    const inCheeks = yRel > 0.36 && yRel < 0.52 && ax > 0.022 && ax < 0.056 && zFront < 0.055;
+    const inForehead = yRel > 0.64 && yRel < 0.76 && ax < 0.042 && zFront < 0.048;
+    if (!inCheeks && !inForehead) continue;
+
+    const u = Math.max(0, Math.min(1, uv.getX(i)));
+    const v = Math.max(0, Math.min(1, uv.getY(i)));
+    const px = Math.round(u * (S - 1));
+    const py = map.flipY ? Math.round((1 - v) * (S - 1)) : Math.round(v * (S - 1));
+    const idx = (py * S + px) * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (luma > 45 && luma < 248) {
+      samples.push({ luma, r, g, b });
+    }
+  }
+
+  if (samples.length < 12) return null;
+  samples.sort((a, b) => a.luma - b.luma);
+  const pick = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.82))];
+  // Compensate for baked vertex-AO (~0.94 mean) & slightly desaturate facial redness by 10% for natural body skin tone
+  const mean = (pick.r + pick.g + pick.b) / 3;
+  const r = Math.min(246, Math.round(((pick.r * 0.90 + mean * 0.10) / 0.94)));
+  const g = Math.min(242, Math.round(((pick.g * 0.92 + mean * 0.08) / 0.94)));
+  const b = Math.min(238, Math.round(((pick.b * 0.92 + mean * 0.08) / 0.94)));
+  const hex = (n: number) => Math.max(0, n).toString(16).padStart(2, '0');
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnisotropy: number) {
+  const oldMat = mesh.material as MeshStandardMaterial | undefined;
+  if (!oldMat || !oldMat.map) return;
+
+  oldMat.map.anisotropy = maxAnisotropy;
+  if (oldMat.normalMap) oldMat.normalMap.anisotropy = maxAnisotropy;
+
+  const phys = new MeshPhysicalMaterial({
+    map: oldMat.map,
+    normalMap: oldMat.normalMap ?? null,
+    normalScale: new Vector2(0.72, 0.72),
+    roughnessMap: oldMat.roughnessMap ?? null,
+    aoMap: oldMat.aoMap ?? null,
+    aoMapIntensity: 0.28,
+    roughness: 1.0,
+    metalness: 0.0,
+    sheen: 0.14,
+    sheenRoughness: 0.55,
+    sheenColor: new Color(0xffdfd4),
+    specularIntensity: 0.65,
+    ior: 1.40,
+  });
+
+  phys.onBeforeCompile = shader => {
+    shader.uniforms.uBodySkin = bodySkinUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aNeckRimDist;\nvarying float vNeckRimDist;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeckRimDist = aNeckRimDist;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vNeckRimDist;\nuniform vec3 uBodySkin;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         float neckBlend = 1.0 - smoothstep(0.001, 0.020, vNeckRimDist);
+         diffuseColor.rgb = mix(diffuseColor.rgb, uBodySkin, neckBlend * 0.98);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `vec3 sssTint = vec3(1.0, 0.35, 0.22);
+         float dirLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+         float wrap = clamp(1.0 - dirLuma * 1.4, 0.0, 1.0);
+         outgoingLight += diffuseColor.rgb * sssTint * (0.028 * wrap);
+         #include <opaque_fragment>`,
+      );
+  };
+  mesh.material = phys;
+}
+
+function buildWeldedHeadForGender(
+  templateRoot: Object3D,
+  gender: Gender,
+  bodySkinUniform: { value: Color },
+  maxAnisotropy: number,
+): Group {
+  const meta = MANNEQUIN_NECK_META[gender];
+  const group = new Group();
+
+  templateRoot.updateMatrixWorld(true);
+  const rawBox = new Box3().setFromObject(templateRoot);
+  const rawH = Math.max(rawBox.max.y - rawBox.min.y, 0.05);
+  const scale = TARGET_HEAD_HEIGHT / rawH;
+  const weldBaseY = TARGET_CROWN_Y - TARGET_HEAD_HEIGHT;
+
+  let sumX = 0;
+  let sumZ = 0;
+  let count = 0;
+  const yLo = rawBox.min.y + 0.004 / scale;
+  const yHi = rawBox.min.y + 0.024 / scale;
+  const vTmp = new Vector3();
+
+  templateRoot.traverse(node => {
+    if (!(node as Mesh).isMesh) return;
+    const pos = (node as Mesh).geometry.getAttribute('position');
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i += 1) {
+      vTmp.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld);
+      if (vTmp.y >= yLo && vTmp.y <= yHi && Math.abs(vTmp.x) * scale < 0.068 && vTmp.z * scale > -0.068) {
+        sumX += vTmp.x;
+        sumZ += vTmp.z;
+        count += 1;
+      }
+    }
+  });
+  const neckCx = count > 8 ? sumX / count : (rawBox.min.x + rawBox.max.x) * 0.5;
+  const neckCz = count > 8 ? sumZ / count : (rawBox.min.z + rawBox.max.z) * 0.5;
+
+  const targetCx = meta.neckCenterX;
+  const targetCz = meta.neckCenterZ;
+  const nBins = 36;
+  const binMin = new Float64Array(nBins).fill(weldBaseY + 0.032);
+
+  const clonedMeshes: Mesh[] = [];
+  templateRoot.traverse(node => {
+    if (!(node as Mesh).isMesh) return;
+    const srcMesh = node as Mesh;
+    const geom = srcMesh.geometry.clone();
+    geom.applyMatrix4(srcMesh.matrixWorld);
+    const pos = geom.getAttribute('position');
+    for (let i = 0; i < pos.count; i += 1) {
+      const xw = (pos.getX(i) - neckCx) * scale + targetCx;
+      const yw = (pos.getY(i) - rawBox.min.y) * scale + weldBaseY;
+      const zw = (pos.getZ(i) - neckCz) * scale + targetCz;
+      pos.setXYZ(i, xw, yw, zw);
+
+      if (yw <= weldBaseY + 0.038) {
+        const dx = xw - targetCx;
+        const dz = zw - targetCz;
+        const r = Math.hypot(dx, dz);
+        if (r <= 0.066) {
+          const ang = Math.atan2(dz, dx);
+          const bi = ((Math.floor(((ang + Math.PI) / (2 * Math.PI)) * nBins) % nBins) + nBins) % nBins;
+          if (yw < binMin[bi]) binMin[bi] = yw;
+        }
+      }
+    }
+    const clone = new Mesh(geom, srcMesh.material);
+    clonedMeshes.push(clone);
+    group.add(clone);
+  });
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    const prev = Float64Array.from(binMin);
+    for (let i = 0; i < nBins; i += 1) {
+      binMin[i] = 0.25 * prev[(i - 1 + nBins) % nBins] + 0.5 * prev[i] + 0.25 * prev[(i + 1) % nBins];
+    }
+  }
+
+  const blendBand = 0.022;
+  for (const mesh of clonedMeshes) {
+    const geom = mesh.geometry;
+    const pos = geom.getAttribute('position');
+    const rimDist = new Float32Array(pos.count);
+
+    for (let i = 0; i < pos.count; i += 1) {
+      const xw = pos.getX(i);
+      const yw = pos.getY(i);
+      const zw = pos.getZ(i);
+      const dx = xw - targetCx;
+      const dz = zw - targetCz;
+      const r = Math.hypot(dx, dz);
+      const ang = Math.atan2(dz, dx);
+
+      const u = ((ang + Math.PI) / (2 * Math.PI)) * nBins;
+      const uFloor = Math.floor(u);
+      const b0 = ((uFloor % nBins) + nBins) % nBins;
+      const b1 = (b0 + 1) % nBins;
+      const fb = u - uFloor;
+      const yRim = binMin[b0] * (1 - fb) + binMin[b1] * fb;
+      const dy = Math.max(0, yw - yRim);
+
+      const tr = Math.max(0, Math.min(1, (r - 0.058) / 0.018));
+      const sr = tr * tr * (3 - 2 * tr);
+      rimDist[i] = dy + sr * 0.05;
+
+      if (dy < blendBand && r < 0.076) {
+        const ty = Math.max(0, Math.min(1, dy / blendBand));
+        const sy = ty * ty * (3 - 2 * ty);
+        const keepOrig = 1 - (1 - sy) * (1 - sr);
+        let rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, 1.500), 1.524), ang) * 1.001;
+        // Never flare higher side-neck vertices (yw > 1.522m) outward past their natural jawline radius!
+        if (yw > 1.522 && rBody > r) rBody = r;
+        const tx = targetCx + rBody * Math.cos(ang);
+        const tz = targetCz + rBody * Math.sin(ang);
+        pos.setX(i, tx + (xw - tx) * keepOrig);
+        pos.setZ(i, tz + (zw - tz) * keepOrig);
+      }
+    }
+
+    pos.needsUpdate = true;
+    geom.setAttribute('aNeckRimDist', new BufferAttribute(rimDist, 1));
+    geom.computeVertexNormals();
+    applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy);
+  }
+
+  return group;
+}
+
+function buildSpatialSkinDonor(bodyMesh: SkinnedMesh): SpatialSkinDonor {
+  const geom = bodyMesh.geometry;
+  const pos = geom.getAttribute('position');
+  const si = geom.getAttribute('skinIndex');
+  const sw = geom.getAttribute('skinWeight');
+  const count = pos.count;
+
+  const positions = new Float32Array(count * 3);
+  const skinIndices = new Float32Array(count * 4);
+  const skinWeights = new Float32Array(count * 4);
+
+  const bucketMinY = 0;
+  const bucketStepY = 0.05;
+  const numBuckets = 40;
+  const buckets: number[][] = Array.from({ length: numBuckets }, () => []);
+
+  for (let i = 0; i < count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
+    skinIndices[i * 4] = si.getX(i);
+    skinIndices[i * 4 + 1] = si.getY(i);
+    skinIndices[i * 4 + 2] = si.getZ(i);
+    skinIndices[i * 4 + 3] = si.getW(i);
+    skinWeights[i * 4] = sw.getX(i);
+    skinWeights[i * 4 + 1] = sw.getY(i);
+    skinWeights[i * 4 + 2] = sw.getZ(i);
+    skinWeights[i * 4 + 3] = sw.getW(i);
+
+    const bi = Math.max(0, Math.min(numBuckets - 1, Math.floor((y - bucketMinY) / bucketStepY)));
+    if (i % 3 === 0) buckets[bi].push(i);
+  }
+
+  return { bucketMinY, bucketStepY, buckets, positions, skinIndices, skinWeights };
+}
+
+function bindGarmentGeometryToSkeleton(
+  srcGeom: BufferGeometry,
+  worldMat: Matrix4,
+  donor: SpatialSkinDonor,
+  skeleton: Skeleton,
+  material: MeshStandardMaterial,
+): GarmentMeshRecord {
+  const geom = srcGeom.clone();
+  geom.applyMatrix4(worldMat);
+  // trimesh GLB exports omit vertex normals by default; computing smooth normals prevents NaN black shading with normalMap!
+  geom.computeVertexNormals();
+  const uv0 = geom.getAttribute('uv');
+  if (uv0 && !geom.getAttribute('uv1')) {
+    geom.setAttribute('uv1', uv0);
+  }
+  const pos = geom.getAttribute('position');
+  const vCount = pos.count;
+  const pristinePos = new Float32Array(vCount * 3);
+  const outIdx = new Uint16Array(vCount * 4);
+  const outWgt = new Float32Array(vCount * 4);
+
+  const { bucketMinY, bucketStepY, buckets, positions, skinIndices, skinWeights } = donor;
+  const maxB = buckets.length - 1;
+
+  for (let i = 0; i < vCount; i += 1) {
+    const gx = pos.getX(i);
+    const gy = pos.getY(i);
+    const gz = pos.getZ(i);
+    pristinePos[i * 3] = gx;
+    pristinePos[i * 3 + 1] = gy;
+    pristinePos[i * 3 + 2] = gz;
+
+    const bCenter = Math.max(0, Math.min(maxB, Math.floor((gy - bucketMinY) / bucketStepY)));
+    // Blend 6 nearest body vertices by inverse distance so knee/elbow bends never cause shin or forearm poke-through!
+    const kTop = 6;
+    const nearV = new Int32Array(kTop).fill(-1);
+    const nearD2 = new Float64Array(kTop).fill(Infinity);
+
+    for (let db = -2; db <= 2; db += 1) {
+      const bi = bCenter + db;
+      if (bi < 0 || bi > maxB) continue;
+      const list = buckets[bi];
+      for (let k = 0; k < list.length; k += 1) {
+        const vi = list[k];
+        const dx = gx - positions[vi * 3];
+        const dy = gy - positions[vi * 3 + 1];
+        const dz = gz - positions[vi * 3 + 2];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < nearD2[kTop - 1]) {
+          let posIns = kTop - 1;
+          while (posIns > 0 && d2 < nearD2[posIns - 1]) {
+            nearD2[posIns] = nearD2[posIns - 1];
+            nearV[posIns] = nearV[posIns - 1];
+            posIns -= 1;
+          }
+          nearD2[posIns] = d2;
+          nearV[posIns] = vi;
+        }
+      }
+    }
+
+    const boneAccum = new Map<number, number>();
+    for (let m = 0; m < kTop; m += 1) {
+      const vi = nearV[m];
+      if (vi < 0) continue;
+      const wSpatial = 1 / (nearD2[m] + 0.0008);
+      for (let c = 0; c < 4; c += 1) {
+        const bw = skinWeights[vi * 4 + c];
+        if (bw > 0.001) {
+          const bi = skinIndices[vi * 4 + c];
+          boneAccum.set(bi, (boneAccum.get(bi) ?? 0) + bw * wSpatial);
+        }
+      }
+    }
+
+    const sortedBones = Array.from(boneAccum.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    let wSum = 0;
+    for (const [, w] of sortedBones) wSum += w;
+    wSum = wSum || 1;
+    for (let c = 0; c < 4; c += 1) {
+      if (c < sortedBones.length) {
+        outIdx[i * 4 + c] = sortedBones[c][0];
+        outWgt[i * 4 + c] = sortedBones[c][1] / wSum;
+      } else {
+        outIdx[i * 4 + c] = 0;
+        outWgt[i * 4 + c] = 0;
+      }
+    }
+  }
+
+  geom.setAttribute('skinIndex', new Uint16BufferAttribute(outIdx, 4));
+  geom.setAttribute('skinWeight', new Float32BufferAttribute(outWgt, 4));
+
+  const skinned = new SkinnedMesh(geom, material);
+  skinned.frustumCulled = false;
+  skinned.bind(skeleton, new Matrix4());
+  return { mesh: skinned, pristinePos };
+}
+
+const IDENTITY_QUAT = new Quaternion();
+const TMP_PARENT_QUAT = new Quaternion();
+
+/** Three.js GLTFLoader strips dots from Blender bone names (e.g. `UpperArm.L` -> `UpperArmL`). Normalize all keys. */
+function normalizeBoneKey(name: string): string {
+  return name.replace(/\./g, '');
+}
+
+/** Accumulate a node's orientation in armature space, independent of turntable rotation and non-uniform girth scale. */
+function getArmatureQuaternion(node: Object3D, armatureRoot: Object3D, out: Quaternion): Quaternion {
+  out.identity();
+  let cur: Object3D | null = node;
+  while (cur && cur !== armatureRoot) {
+    out.premultiply(cur.quaternion);
+    cur = cur.parent;
+  }
+  return out;
+}
+
+/**
+ * Set a bone's local quaternion so its armature-space orientation equals `qDeltaArmature * restWorldQuats[boneKey]`.
+ * Works reliably regardless of parent rotations or Blender bone roll.
+ */
+function setBoneArmatureDelta(
+  rig: Pick<GenderMannequin, 'armatureRoot' | 'bones' | 'restWorldQuats'>,
+  boneKey: string,
+  qDeltaArmature: Quaternion,
+) {
+  const bone = rig.bones[boneKey];
+  const restWorldQ = rig.restWorldQuats[boneKey];
+  if (!bone || !restWorldQ || !bone.parent) return;
+  getArmatureQuaternion(bone.parent, rig.armatureRoot, TMP_PARENT_QUAT);
+  bone.quaternion.copy(TMP_PARENT_QUAT).invert().multiply(qDeltaArmature).multiply(restWorldQ);
+}
+
+/**
+ * Compute natural contrapposto store-mannequin bone rotations (subtle weight shift onto right leg,
+ * relaxed left knee with level feet, counter-balanced pelvis/spine S-curve, and relaxed asymmetric arms).
+ */
+function buildContrappostoQuats(
+  gender: Gender,
+  armatureRoot: Object3D,
+  bones: Record<string, Bone>,
+  restQuats: Record<string, Quaternion>,
+  restWorldQuats: Record<string, Quaternion>,
+): Record<string, Quaternion> {
+  const rig = { armatureRoot, bones, restWorldQuats };
+  for (const [k, q] of Object.entries(restQuats)) bones[k]?.quaternion.copy(q);
+
+  const deg = (d: number) => (d * Math.PI) / 180;
+  const setDelta = (boneKey: string, rx: number, ry: number, rz: number) => {
+    const qDelta = new Quaternion().setFromEuler(new Euler(deg(rx), deg(ry), deg(rz), 'XYZ'));
+    setBoneArmatureDelta(rig, boneKey, qDelta);
+  };
+
+  const fem = gender === 'female';
+  // Subtle contrapposto pelvis shift & spinal counter-poise (keeps shoulders & welded 3D head level!)
+  setDelta('Hips', 0, fem ? 4.5 : 3.2, fem ? -2.8 : -2.0);
+  setDelta('Spine', 0, fem ? 2.2 : 1.6, fem ? -1.3 : -0.9);
+  setBoneArmatureDelta(rig, 'Chest', IDENTITY_QUAT);
+
+  // Supporting right leg + relaxed contrapposto left knee, gently adducted inward so feet stand centered on the silver pedestal!
+  setDelta('UpperLegR', 1.0, 0, fem ? 2.2 : 2.6);
+  setDelta('LowerLegR', 1.5, 0, fem ? 2.2 : 2.6);
+  setBoneArmatureDelta(rig, 'FootR', IDENTITY_QUAT);
+
+  setDelta('UpperLegL', fem ? -10.5 : -8.5, fem ? 3.0 : 3.5, fem ? -2.0 : -2.4);
+  setDelta('LowerLegL', fem ? 5.5 : 4.5, fem ? 3.0 : 3.5, fem ? -2.0 : -2.4);
+  setBoneArmatureDelta(rig, 'FootL', IDENTITY_QUAT);
+
+  // Natural asymmetric arm & elbow drape (brings arms slightly closer to silhouette like boutique mannequins)
+  setDelta('UpperArmR', -2.0, 0, fem ? 3.0 : 2.2);
+  setDelta('LowerArmR', -8.5, 0, fem ? 4.0 : 3.2);
+  setDelta('UpperArmL', -3.5, 0, fem ? -2.2 : -1.6);
+  setDelta('LowerArmL', -12.0, 0, fem ? -3.2 : -2.6);
+
+  const out: Record<string, Quaternion> = {};
+  for (const [k, b] of Object.entries(bones)) out[k] = b.quaternion.clone();
+  for (const [k, q] of Object.entries(restQuats)) bones[k]?.quaternion.copy(q);
+  return out;
+}
+
+function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: MeshPhysicalMaterial): GenderMannequin {
+  gltfScene.updateMatrixWorld(true);
+  const bones: Record<string, Bone> = {};
+  const restQuats: Record<string, Quaternion> = {};
+  const restWorldQuats: Record<string, Quaternion> = {};
+  const restWorldPos: Record<string, Vector3> = {};
+  const restWorldDirs: Record<string, Vector3> = {};
+
+  let bodyMesh: SkinnedMesh | null = null;
+  let defaultHeadMesh: SkinnedMesh | null = null;
+  const shellGeometries: Record<string, BufferGeometry> = {};
+
+  gltfScene.traverse(node => {
+    if ((node as Bone).isBone) {
+      const b = node as Bone;
+      const key = normalizeBoneKey(b.name);
+      bones[key] = b;
+      restQuats[key] = b.quaternion.clone();
+      restWorldQuats[key] = b.getWorldQuaternion(new Quaternion());
+      restWorldPos[key] = b.getWorldPosition(new Vector3());
+    }
+    if ((node as SkinnedMesh).isSkinnedMesh) {
+      const sm = node as SkinnedMesh;
+      sm.frustumCulled = false;
+      if (sm.name.startsWith('MannequinBody')) {
+        normalizeVertexColorsToRgb(sm.geometry);
+        bodyMesh = sm;
+        sm.material = skinMat;
+      } else if (sm.name.startsWith('DefaultHead')) {
+        normalizeVertexColorsToRgb(sm.geometry);
+        defaultHeadMesh = sm;
+        sm.material = skinMat;
+      } else if (sm.name.startsWith('Garment_')) {
+        ensureCylindricalUvs(sm.geometry);
+        shellGeometries[sm.name] = sm.geometry;
+        sm.visible = false;
+      }
+    }
+  });
+
+  if (!bodyMesh) throw new Error(`MannequinBody missing in ${gender}_realistic.glb`);
+  const bm = bodyMesh as SkinnedMesh;
+
+  const childMap: Array<[string, string]> = [
+    ['UpperArmL', 'LowerArmL'],
+    ['LowerArmL', 'HandL'],
+    ['UpperArmR', 'LowerArmR'],
+    ['LowerArmR', 'HandR'],
+    ['UpperLegL', 'LowerLegL'],
+    ['LowerLegL', 'FootL'],
+    ['UpperLegR', 'LowerLegR'],
+    ['LowerLegR', 'FootR'],
+  ];
+  for (const [bName, cName] of childMap) {
+    const pHead = restWorldPos[bName];
+    const pChild = restWorldPos[cName];
+    if (pHead && pChild) {
+      restWorldDirs[bName] = pChild.clone().sub(pHead).normalize();
+    }
+  }
+
+  const upperArmLength = restWorldPos.UpperArmL && restWorldPos.LowerArmL
+    ? restWorldPos.UpperArmL.distanceTo(restWorldPos.LowerArmL)
+    : UPPER_ARM_LENGTH;
+  const forearmLength = restWorldPos.LowerArmL && restWorldPos.HandL
+    ? restWorldPos.LowerArmL.distanceTo(restWorldPos.HandL)
+    : FOREARM_LENGTH;
+  const shoulderPos: Record<'leftArm' | 'rightArm', Vector3> = {
+    // Keep z = 0 so keepArmOutsideTorso routes arms that cross the midline in front of the torso.
+    leftArm: new Vector3(restWorldPos.UpperArmL?.x ?? 0.175, restWorldPos.UpperArmL?.y ?? 1.46, 0),
+    rightArm: new Vector3(restWorldPos.UpperArmR?.x ?? -0.175, restWorldPos.UpperArmR?.y ?? 1.46, 0),
+  };
+  const restMinFootY = restWorldPos.FootL && restWorldPos.FootR
+    ? Math.min(restWorldPos.FootL.y, restWorldPos.FootR.y)
+    : 0.105;
+
+  const headRestWorldInv = new Matrix4();
+  if (bones.Head) {
+    bones.Head.updateWorldMatrix(true, false);
+    headRestWorldInv.copy(bones.Head.matrixWorld).invert();
+  }
+
+  const contrappostoQuats = buildContrappostoQuats(gender, gltfScene, bones, restQuats, restWorldQuats);
+  for (const [name, rotation] of Object.entries(contrappostoQuats)) bones[name].quaternion.copy(rotation);
+  gltfScene.updateMatrixWorld(true);
+  const standingSoles = measureSoles([bm]);
+
+  const geom = bm.geometry;
+  const pos = geom.getAttribute('position');
+  const idxAttr = geom.getIndex();
+  const origBodyIndices = idxAttr
+    ? Uint32Array.from(idxAttr.array as ArrayLike<number>)
+    : Uint32Array.from({ length: pos.count }, (_, i) => i);
+  const nTris = Math.floor(origBodyIndices.length / 3);
+  const triFlags = new Uint8Array(nTris);
+
+  for (let t = 0; t < nTris; t += 1) {
+    const i0 = origBodyIndices[t * 3];
+    const i1 = origBodyIndices[t * 3 + 1];
+    const i2 = origBodyIndices[t * 3 + 2];
+    const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+    const cy = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+    const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+
+    const inNeckClavicle = cy >= 1.440 && (cx / 0.076) ** 2 + ((cz - 0.020) / 0.062) ** 2 < 1.0;
+    const inHipsOrLegs = cy <= 0.895 && Math.abs(cx) < 0.195;
+    const inHands = cy <= 0.880 && Math.abs(cx) >= 0.195;
+
+    let flags = 0;
+    if (!(inNeckClavicle || inHipsOrLegs || inHands)) {
+      if (Math.abs(cx) < 0.145 && cy < 1.445) {
+        flags |= 1; // Central chest/abdomen (covered even by sleeveless tank tops)
+      } else {
+        flags |= 2; // Outer deltoids & arms (covered by sleeved tops/outerwear, kept visible for sleeveless tanks!)
+      }
+    }
+    if (cy > 0.115 && cy <= 0.945 && Math.abs(cx) < 0.205) {
+      flags |= 4; // Legs under full-length 3D trousers/jeans
+    }
+    triFlags[t] = flags;
+  }
+
+  const rootGroup = new Group();
+  rootGroup.add(gltfScene);
+
+  return {
+    gender,
+    rootGroup,
+    armatureRoot: gltfScene,
+    bodyMesh: bm,
+    defaultHeadMesh,
+    skeleton: bm.skeleton,
+    bones,
+    restQuats,
+    restWorldQuats,
+    contrappostoQuats,
+    standingSoles,
+    restWorldDirs,
+    restMinFootY,
+    upperArmLength,
+    forearmLength,
+    shoulderPos,
+    headRestWorldInv,
+    origBodyIndices,
+    triFlags,
+    currentBodyMask: -1,
+    skinDonor: buildSpatialSkinDonor(bm),
+    shellGeometries,
+  };
+}
+
+function updateBodyTriangleVisibility(gm: GenderMannequin, mask: number) {
+  if (gm.currentBodyMask === mask) return;
+  gm.currentBodyMask = mask;
+  const { origBodyIndices, triFlags, bodyMesh } = gm;
+  if (mask === 0) {
+    bodyMesh.geometry.setIndex(new Uint32BufferAttribute(origBodyIndices, 1));
+    return;
+  }
+  const nTris = triFlags.length;
+  let keepCount = 0;
+  for (let t = 0; t < nTris; t += 1) {
+    if ((triFlags[t] & mask) === 0) keepCount += 1;
+  }
+  const filtered = new Uint32Array(keepCount * 3);
+  let ptr = 0;
+  for (let t = 0; t < nTris; t += 1) {
+    if ((triFlags[t] & mask) === 0) {
+      filtered[ptr] = origBodyIndices[t * 3];
+      filtered[ptr + 1] = origBodyIndices[t * 3 + 1];
+      filtered[ptr + 2] = origBodyIndices[t * 3 + 2];
+      ptr += 3;
+    }
+  }
+  bodyMesh.geometry.setIndex(new Uint32BufferAttribute(filtered, 1));
+}
+
+/**
+ * Dynamically drape outer garment layers ON TOP OF inner garment layers (e.g. sweater hem over trouser waistband,
+ * coat/blazer over sweater/shirt) without ever shrinking clothes inward into the intact mannequin body!
+ */
+function applyLayerDrapeToGarment(entry: WornGarment, mode: 'none' | 'over_bottoms' | 'over_top') {
+  if (entry.tuckState === mode || !entry.records.length) return;
+  entry.tuckState = mode;
+  for (const rec of entry.records) {
+    const pos = rec.mesh.geometry.getAttribute('position');
+    const src = rec.pristinePos;
+    const n = pos.count;
+    if (mode === 'none') {
+      for (let i = 0; i < n; i += 1) {
+        pos.setXYZ(i, src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
+      }
+    } else if (mode === 'over_bottoms') {
+      // Gently flare central lower hem of top (|x| < 0.22m, y < 1.02m) outward by +14% so it sits cleanly on top of trouser waistbands!
+      for (let i = 0; i < n; i += 1) {
+        const x = src[i * 3];
+        const y = src[i * 3 + 1];
+        const z = src[i * 3 + 2];
+        const ty = Math.max(0, Math.min(1, (1.03 - y) / 0.14));
+        const tx = Math.max(0, Math.min(1, (0.23 - Math.abs(x)) / 0.05));
+        const flare = 1 + 0.14 * ty * tx;
+        pos.setXYZ(i, x * flare, y, z * flare);
+      }
+    } else if (mode === 'over_top') {
+      // Gently expand coat/blazer torso & sleeves outward by +9% so it layers cleanly on top of inner shirts/sweaters!
+      for (let i = 0; i < n; i += 1) {
+        const x = src[i * 3];
+        const y = src[i * 3 + 1];
+        const z = src[i * 3 + 2];
+        if (Math.abs(x) > 0.185) {
+          const armCx = Math.sign(x) * 0.255;
+          pos.setXYZ(i, armCx + (x - armCx) * 1.18, y, z * 1.16);
+        } else {
+          pos.setXYZ(i, x * 1.09, y, z * 1.12);
+        }
+      }
+    }
+    pos.needsUpdate = true;
+  }
+}
+
 export function createMannequinRig(host: HTMLElement): MannequinRig {
   const renderer = new WebGLRenderer({ antialias: true, alpha: true });
   renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.98;
+  renderer.outputColorSpace = SRGBColorSpace;
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+
   const canvas = renderer.domElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%';
   host.appendChild(canvas);
 
   const scene = new Scene();
+  const pmrem = new PMREMGenerator(renderer);
+  const envTexture: Texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  scene.environment = envTexture;
+  scene.environmentIntensity = 0.38;
+
   const camera = new PerspectiveCamera(24, 1, 1, 30);
 
-  scene.add(new HemisphereLight(0xfff3e4, 0x2a241f, 0.55 * LIGHT_SCALE));
+  scene.add(new HemisphereLight(0xf8f6ff, 0x3b332d, 0.92));
   const addLight = (color: number, intensity: number, x: number, y: number, z: number) => {
-    const light = new DirectionalLight(color, intensity * LIGHT_SCALE);
+    const light = new DirectionalLight(color, intensity);
     light.position.set(x, y, z);
     scene.add(light);
   };
-  addLight(0xffecd8, 0.85, 1.6, 3.2, 3);
-  addLight(0xfff6ea, 0.5, -2.2, 2.4, -2.6);
-  addLight(0xffe8d0, 0.18, -2.6, 1.2, 2);
+  addLight(0xfff8f1, 1.65, 1.55, 3.0, 3.1);
+  addLight(0xeef4ff, 0.82, -2.1, 2.2, 2.2);
+  addLight(0xffffff, 0.65, -1.6, 2.5, -2.6);
 
-  const addMesh = (geometry: BufferGeometry, material: MeshStandardMaterial | MeshBasicMaterial, parent: Object3D, place?: (mesh: Mesh) => void) => {
-    const mesh = new Mesh(geometry, material);
-    place?.(mesh);
-    parent.add(mesh);
-    return mesh;
-  };
+  const bodySkinUniform = { value: new Color(DEFAULT_SKIN_COLOR) };
+  const skinMat = new MeshPhysicalMaterial({
+    color: new Color(DEFAULT_SKIN_COLOR),
+    vertexColors: true,
+    roughness: 0.62,
+    metalness: 0,
+    sheen: 0.15,
+    sheenRoughness: 0.58,
+    sheenColor: new Color(0xffdfd4),
+    specularIntensity: 0.48,
+    ior: 1.40,
+    side: DoubleSide,
+  });
 
-  // --- Body ---
-  // `root` turns the whole figure. `body` comes down when the knees bend. `upperBody` bends at the hips.
-  // `torso` moves back down by the hip height, so everything inside it can use heights measured from the floor.
-  const skin = new MeshStandardMaterial({ color: new Color(SKIN_COLOR), roughness: 0.72, metalness: 0, side: DoubleSide });
+  const wovenNormalTex = createWovenNormalTexture();
+  const brushedMetalTex = createBrushedMetalTexture();
+  const floorShadowTex = createFloorShadowTexture();
+
+  const floorShadow = new Mesh(
+    new PlaneGeometry(1.35, 0.95),
+    new MeshBasicMaterial({ map: floorShadowTex, transparent: true, depthWrite: false }),
+  );
+  floorShadow.rotation.x = -Math.PI / 2;
+  floorShadow.position.y = -PEDESTAL_HEIGHT + 0.001;
+  scene.add(floorShadow);
+
   const root = new Group();
   scene.add(root);
-  const brushedMetalTex = createBrushedMetalTexture();
+
+  // Sleek brushed-silver circular retail mannequin pedestal disk under the feet
   const pedestalMat = new MeshStandardMaterial({
-    map: brushedMetalTex, color: 0xe8ecf2, metalness: 0.4, roughness: 0.3,
+    map: brushedMetalTex,
+    color: new Color(0xe8ecf2),
+    metalness: 0.68,
+    roughness: 0.30,
   });
   const pedestalMesh = new Mesh(new CylinderGeometry(0.408, 0.420, PEDESTAL_HEIGHT, 72), pedestalMat);
   pedestalMesh.position.y = -PEDESTAL_HEIGHT * 0.5;
   root.add(pedestalMesh);
-  const figure = new Group();
-  root.add(figure);
-  const body = new Group();
-  figure.add(body);
-  const upperBody = new Group();
-  upperBody.position.y = HIP_HEIGHT;
-  body.add(upperBody);
-  const torso = new Group();
-  torso.position.y = -HIP_HEIGHT;
-  upperBody.add(torso);
 
-  addMesh(lathe(OUTLINES.torso), skin, torso, mesh => { mesh.scale.z = 0.6; });
-  // Neck
-  addMesh(new CylinderGeometry(0.045, 0.052, 0.12, 24), skin, torso, mesh => { mesh.position.y = 1.53; });
-  const head = new Group();
-  head.position.y = 1.58;
-  // The head turns around the upright neck first, then it nods, then it tilts. In three.js that is the order Y, X, Z.
-  head.rotation.order = 'YXZ';
-  torso.add(head);
-  addMesh(new SphereGeometry(0.105, 40, 28), skin, head, mesh => { mesh.position.y = 0.1; mesh.scale.set(0.9, 1.16, 1); });
+  const girthGroup = new Group();
+  root.add(girthGroup);
 
-  /**
-   * Add one layer to a limb: its skin, a sleeve or a trouser leg. The layer covers the limb from the height `from`
-   * (in the limb's outline) up to its top end. `grow` makes the layer wider, for clothes. Returns the new meshes.
-   */
-  function coverLimb(limb: Limb, material: MeshStandardMaterial, from = -Infinity, grow = 0): Mesh[] {
-    const { outline, topHeight, jointHeight } = limb;
-    // The outline is cut at the middle joint, and each piece goes into the group that turns it.
-    // Inside a group, its joint is at height zero. So each piece moves down by the outline height of that joint.
-    const meshes = [addMesh(lathe(outline, { from: Math.max(from, jointHeight), grow }), material, limb.upper, mesh => { mesh.position.y = -topHeight; })];
-    if (from < jointHeight) {
-      meshes.push(
-        addMesh(lathe(outline, { from, to: jointHeight, grow }), material, limb.lower, mesh => { mesh.position.y = -jointHeight; }),
-        // A ball at the joint closes the gap that opens between the two pieces when the joint bends.
-        addMesh(new SphereGeometry(radiusAt(outline, jointHeight) + grow, 24, 16), material, limb.lower),
-      );
-    }
-    return meshes;
-  }
+  const headCounterScaleGroup = new Group();
+  girthGroup.add(headCounterScaleGroup);
 
-  /**
-   * Build an arm or a leg with its skin. It hangs on `mount`, which must never be stretched (see LimbJoints in limbPose.ts).
-   * `side` is +1 for the figure's left side and -1 for its right side. `sideOffset` and `y` say where the top joint sits in `mount`.
-   */
-  const createLimb = (
-    name: LimbName, side: 1 | -1, mount: Object3D, outline: Outline, topHeight: number, jointHeight: number, sideOffset: number, y: number,
-  ): Limb => {
-    const upper = new Group();
-    upper.position.set(side * sideOffset, y, 0);
-    mount.add(upper);
-    const lower = new Group();
-    lower.position.y = jointHeight - topHeight;
-    upper.add(lower);
-    const limb: Limb = { name, upper, lower, outline, topHeight, jointHeight };
-    coverLimb(limb, skin);
-    return limb;
-  };
-  const createArm = (name: LimbName, side: 1 | -1): Limb => {
-    // The arms hang on `upperBody`, so they lean and turn with it. Heights in `upperBody` are measured from the hips.
-    const arm = createLimb(name, side, upperBody, OUTLINES.arm, 0, ELBOW_HEIGHT, SHOULDER_OFFSET, SHOULDER_HEIGHT - HIP_HEIGHT);
-    // Hand
-    addMesh(new SphereGeometry(0.04, 20, 16), skin, arm.lower, mesh => { mesh.position.y = HAND_HEIGHT - ELBOW_HEIGHT; mesh.scale.set(0.55, 1.5, 0.9); });
-    return arm;
-  };
-  const createLeg = (name: LimbName, side: 1 | -1): Leg => {
-    const leg = createLimb(name, side, body, OUTLINES.leg, HIP_HEIGHT, KNEE_HEIGHT, LEG_OFFSET, HIP_HEIGHT);
-    const foot = new Group();
-    foot.position.y = ANKLE_HEIGHT - KNEE_HEIGHT;
-    leg.lower.add(foot);
-    addMesh(new SphereGeometry(0.05, 20, 16), skin, foot, mesh => { mesh.position.set(0, 0.03 - ANKLE_HEIGHT, 0.055); mesh.scale.set(0.85, 0.55, 2.1); });
-    return { ...leg, foot };
-  };
-  const arms = [createArm('leftArm', 1), createArm('rightArm', -1)];
-  const leftLeg = createLeg('leftLeg', 1);
-  const rightLeg = createLeg('rightLeg', -1);
-  const legs = [leftLeg, rightLeg];
-  levelOnPedestal(figure, measureSoles([leftLeg.foot, rightLeg.foot]));
+  const headPoseGroup = new Group();
+  headPoseGroup.matrixAutoUpdate = false;
+  headCounterScaleGroup.add(headPoseGroup);
 
-  // A skirt and a coat hang from the hips and bend with the figure: see hangingCloth.ts.
-  // They hang directly on `body`, which never turns.
-  const clothWearer: ClothWearer = { body, upperBody, leftThigh: leftLeg.upper, rightThigh: rightLeg.upper, thighLength: THIGH_LENGTH };
+  const garmentGroup = new Group();
+  girthGroup.add(garmentGroup);
 
-  addMesh(
-    new PlaneGeometry(1.5, 0.95),
-    new MeshBasicMaterial({ map: createFloorShadowTexture(), transparent: true, depthWrite: false }),
-    scene,
-    mesh => { mesh.rotation.x = -Math.PI / 2; mesh.position.y = -PEDESTAL_HEIGHT + 0.001; },
-  );
+  const gltfLoader = new GLTFLoader();
+  const genderRigs: Partial<Record<Gender, GenderMannequin>> = {};
+  let activeGender: Gender = 'male';
+  let bodyGirth = 1.0;
 
-  // --- Clothes ---
-  /** Build the shell meshes for one garment. They start invisible and fade in. */
-  function wear(garment: Garment): WornGarment {
-    const material = new MeshStandardMaterial({
-      color: new Color(garment.color ?? FALLBACK_FABRIC_COLOR), roughness: 0.94, metalness: 0, side: DoubleSide, transparent: true, opacity: 0,
-    });
-    const meshes: Mesh[] = [];
-    const put = (geometry: BufferGeometry, parent: Object3D, place?: (mesh: Mesh) => void) => meshes.push(addMesh(geometry, material, parent, place));
-    /** Add a shape that hangs from the hips and bends with the figure. `depth` makes it flatter from front to back. */
-    const hang = (shape: BufferGeometry, hanger: Object3D, depth: number) => {
-      const cloth = createHangingCloth(shape, material);
-      cloth.mesh.scale.z = depth;
-      hanger.add(cloth.mesh);
-      // The figure can be in any pose when it puts on a garment.
-      bendHangingCloth(cloth, clothWearer);
-      meshes.push(cloth.mesh);
-      hangingCloths.push(cloth);
-    };
+  let templateHeadRoot: Object3D | null = null;
+  let mountedHeadGroup: Group | null = null;
+  let headLoadToken = 0;
+  let garmentLoadCounter = 0;
 
-    if (garment.category === 'bottoms') {
-      // Waistband, then a skirt or two trouser legs.
-      put(lathe(OUTLINES.torso, { from: 0.84, to: 1.02, grow: 0.011 }), torso, mesh => { mesh.scale.z = 0.6; });
-      if (garment.cut === 'skirt') {
-        hang(lathe(OUTLINES.skirt), body, 0.74);
-      } else {
-        const legFrom = garment.cut === 'short' ? 0.52 : 0.09;
-        for (const leg of legs) meshes.push(...coverLimb(leg, material, legFrom, 0.014));
-      }
-    } else if (garment.category === 'outerwear') {
-      hang(lathe(OUTLINES.coat, { from: garment.length === 'short' ? 0.86 : 0.6 }), body, 0.66);
-      for (const arm of arms) meshes.push(...coverLimb(arm, material, -0.57, 0.026));
-    } else {
-      put(lathe(OUTLINES.torso, { from: 0.93, to: 1.47, grow: 0.016 }), torso, mesh => { mesh.scale.z = 0.6; });
-      if (garment.sleeve !== 'none') {
-        const sleeveFrom = garment.sleeve === 'short' ? -0.2 : -0.56;
-        for (const arm of arms) meshes.push(...coverLimb(arm, material, sleeveFrom, 0.013));
-      }
-    }
-    return { id: garment.id, color: garment.color, material, meshes };
-  }
-
-  // --- State that changes while the rig runs ---
   let rotation = 0;
   let rotationTarget = 0;
   let zoom = 1;
   let insetTop = 64;
   let insetBottom = 196;
-  // `pose` is where the figure is now. It moves toward `poseTarget` a little on every screen refresh.
+  let hasLivePose = false;
+  let liveBlend = 0; // 0 = contrapposto stance, 1 = live webcam pose
   let poseTarget = toRigPose(null);
   const pose = toRigPose(null);
+
   let fades: Fade[] = [];
-  /** Every skirt and coat on the figure, also one that is still fading out. applyPose bends them. */
-  let hangingCloths: HangingCloth[] = [];
+  let wantedGarments: Garment[] = [];
   const worn: Partial<Record<Category, WornGarment>> = {};
-  // Drawing a frame costs battery, so the loop only draws when something changed.
+
+  let disposed = false;
   let needsRender = true;
   let frameRequest = 0;
   let zoomTimer = 0;
 
-  function setGarments(garments: Garment[]) {
-    const wanted: Partial<Record<Category, Garment>> = {};
-    for (const garment of garments) wanted[garment.category] = garment;
+  function disposeMountedHead() {
+    if (!mountedHeadGroup) return;
+    mountedHeadGroup.traverse(node => {
+      if ((node as Mesh).isMesh) {
+        const m = node as Mesh;
+        m.geometry.dispose();
+        (m.material as MeshPhysicalMaterial | undefined)?.dispose();
+      }
+    });
+    mountedHeadGroup.removeFromParent();
+    mountedHeadGroup = null;
+  }
 
-    // Fade out and then remove what is no longer worn, or has changed.
-    for (const category of Object.keys(worn) as Category[]) {
-      const current = worn[category]!;
-      const next = wanted[category];
-      if (next && next.id === current.id && next.color === current.color) continue;
-      fades = fades.filter(fade => fade.material !== current.material);
-      current.material.transparent = true;
-      current.material.needsUpdate = true;
-      fades.push({
-        material: current.material, out: true, startedAt: performance.now(),
-        onDone: () => {
-          for (const mesh of current.meshes) { mesh.removeFromParent(); mesh.geometry.dispose(); }
-          hangingCloths = hangingCloths.filter(cloth => !current.meshes.includes(cloth.mesh));
-          current.material.dispose();
-        },
-      });
-      delete worn[category];
+  function disposeTemplateHead() {
+    if (!templateHeadRoot) return;
+    templateHeadRoot.traverse(node => {
+      if ((node as Mesh).isMesh) {
+        const m = node as Mesh;
+        m.geometry.dispose();
+        const mat = m.material as MeshStandardMaterial | undefined;
+        if (mat) {
+          mat.map?.dispose();
+          mat.normalMap?.dispose();
+          mat.roughnessMap?.dispose();
+          mat.aoMap?.dispose();
+          mat.dispose();
+        }
+      }
+    });
+    templateHeadRoot = null;
+  }
+
+  function refreshOcclusionAndLayering() {
+    for (const g of ['male', 'female'] as Gender[]) {
+      const gm = genderRigs[g];
+      if (!gm) continue;
+      gm.rootGroup.visible = g === activeGender;
+      if (gm.defaultHeadMesh) {
+        gm.defaultHeadMesh.visible = g === activeGender && !templateHeadRoot;
+      }
     }
 
-    // Fade in what is new.
-    for (const category of Object.keys(wanted) as Category[]) {
-      if (worn[category]) continue;
-      const added = wear(wanted[category]!);
-      worn[category] = added;
-      fades.push({ material: added.material, out: false, startedAt: performance.now() });
+    const activeRig = genderRigs[activeGender];
+    if (activeRig) {
+      // Keep the realistic mannequin 100% intact underneath so clothes sit physically ON TOP OF the body with zero missing holes!
+      updateBodyTriangleVisibility(activeRig, 0);
     }
+
+    if (worn.tops?.has3dGlb) {
+      applyLayerDrapeToGarment(worn.tops, worn.bottoms ? 'over_bottoms' : 'none');
+    }
+    if (worn.outerwear?.has3dGlb) {
+      applyLayerDrapeToGarment(worn.outerwear, worn.tops || worn.bottoms ? 'over_top' : 'none');
+    }
+  }
+
+  function remountHeadForActiveGender() {
+    disposeMountedHead();
+    if (templateHeadRoot && genderRigs[activeGender]) {
+      mountedHeadGroup = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy);
+      headPoseGroup.add(mountedHeadGroup);
+    }
+    refreshOcclusionAndLayering();
     needsRender = true;
   }
 
-  /** Place the camera so the figure stands between the top bar and the dock. */
+  function chooseShellName(garment: Garment): string {
+    if (garment.category === 'bottoms') {
+      return garment.cut === 'short' || garment.cut === 'skirt' ? 'Garment_Bottom_Short' : 'Garment_Bottom_Trouser';
+    }
+    if (garment.category === 'outerwear') return 'Garment_Outerwear';
+    return garment.sleeve === 'short' || garment.sleeve === 'none' ? 'Garment_Top_Short' : 'Garment_Top_Long';
+  }
+
+  function disposeWornEntry(entry: WornGarment) {
+    entry.loadToken = -1;
+    for (const rec of entry.records) {
+      rec.mesh.geometry.dispose();
+      rec.mesh.removeFromParent();
+    }
+    for (const mat of entry.materials) {
+      mat.map?.dispose();
+      if (mat.normalMap && mat.normalMap !== wovenNormalTex) mat.normalMap.dispose();
+      mat.roughnessMap?.dispose();
+      mat.aoMap?.dispose();
+      mat.dispose();
+    }
+  }
+
+  function wearGarmentOnActiveRig(garment: Garment): WornGarment {
+    const activeRig = genderRigs[activeGender];
+    garmentLoadCounter += 1;
+    const token = garmentLoadCounter;
+    const entry: WornGarment = {
+      id: garment.id,
+      garment,
+      has3dGlb: Boolean(garment.meshUrl),
+      materials: [],
+      records: [],
+      loadToken: token,
+      tuckState: 'none',
+    };
+
+    if (!activeRig) return entry;
+
+    if (garment.meshUrl) {
+      const resolvedUrl = resolveGarmentGlbUrl(garment.meshUrl, activeGender);
+      gltfLoader.load(
+        resolvedUrl,
+        gltf => {
+          if (disposed || entry.loadToken !== token || genderRigs[activeGender] !== activeRig) return;
+          gltf.scene.updateMatrixWorld(true);
+          const createdMaterials: MeshStandardMaterial[] = [];
+
+          gltf.scene.traverse(node => {
+            if (!(node as Mesh).isMesh) return;
+            const srcMesh = node as Mesh;
+            const srcMat = srcMesh.material as MeshStandardMaterial;
+            if (srcMat.map) {
+              srcMat.map.colorSpace = SRGBColorSpace;
+              srcMat.map.anisotropy = maxAnisotropy;
+            }
+            if (srcMat.normalMap) srcMat.normalMap.anisotropy = maxAnisotropy;
+
+            const layerIndex = garment.category === 'outerwear' ? 3 : garment.category === 'tops' ? 2 : 1;
+            const pbrMat = new MeshPhysicalMaterial({
+              map: srcMat.map ?? null,
+              color: srcMat.map ? new Color(0xffffff) : new Color(garment.color ?? FALLBACK_FABRIC_COLOR),
+              normalMap: srcMat.normalMap ?? null,
+              normalScale: new Vector2(0.85, 0.85),
+              roughnessMap: srcMat.roughnessMap ?? null,
+              aoMap: srcMat.aoMap ?? null,
+              aoMapIntensity: 0.45,
+              roughness: 0.92,
+              metalness: 0.0,
+              sheen: 0.12,
+              sheenRoughness: 0.78,
+              sheenColor: new Color(0xffffff),
+              side: DoubleSide,
+              polygonOffset: true,
+              polygonOffsetFactor: -layerIndex,
+              polygonOffsetUnits: -layerIndex * 2,
+              transparent: true,
+              opacity: 0,
+            });
+
+            const rec = bindGarmentGeometryToSkeleton(
+              srcMesh.geometry,
+              srcMesh.matrixWorld,
+              activeRig.skinDonor,
+              activeRig.skeleton,
+              pbrMat,
+            );
+            rec.mesh.renderOrder = garment.category === 'outerwear' ? 3 : garment.category === 'tops' ? 2 : 1;
+            garmentGroup.add(rec.mesh);
+            entry.records.push(rec);
+            createdMaterials.push(pbrMat);
+
+            srcMesh.geometry.dispose();
+            srcMat.dispose();
+          });
+
+          entry.materials.push(...createdMaterials);
+          refreshOcclusionAndLayering();
+          fades.push({ materials: createdMaterials, out: false, startedAt: performance.now() });
+          needsRender = true;
+        },
+        undefined,
+        error => {
+          console.warn(`Could not load 3D garment GLB (${resolvedUrl}), falling back to tailored shell`, error);
+          if (disposed || entry.loadToken !== token) return;
+          entry.has3dGlb = false;
+          mountTailoredShell(entry, activeRig);
+          refreshOcclusionAndLayering();
+        },
+      );
+      return entry;
+    }
+
+    mountTailoredShell(entry, activeRig);
+    return entry;
+  }
+
+  function mountTailoredShell(entry: WornGarment, activeRig: GenderMannequin) {
+    const shellName = chooseShellName(entry.garment);
+    const baseGeom = activeRig.shellGeometries[shellName];
+    if (!baseGeom) return;
+
+    const mat = new MeshPhysicalMaterial({
+      color: new Color(entry.garment.color ?? FALLBACK_FABRIC_COLOR),
+      normalMap: wovenNormalTex,
+      normalScale: new Vector2(0.28, 0.28),
+      roughness: 0.86,
+      metalness: 0.0,
+      sheen: 0.18,
+      sheenRoughness: 0.72,
+      sheenColor: new Color(0xf5f2ee),
+      side: DoubleSide,
+      transparent: true,
+      opacity: 0,
+    });
+
+    const clonedGeom = baseGeom.clone();
+    clonedGeom.computeVertexNormals();
+    const pos = clonedGeom.getAttribute('position');
+    const nrm = clonedGeom.getAttribute('normal');
+    const pristinePos = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i += 1) {
+      const px = pos.getX(i) + nrm.getX(i) * 0.015;
+      const py = pos.getY(i) + nrm.getY(i) * 0.015;
+      const pz = pos.getZ(i) + nrm.getZ(i) * 0.015;
+      pos.setXYZ(i, px, py, pz);
+      pristinePos[i * 3] = px;
+      pristinePos[i * 3 + 1] = py;
+      pristinePos[i * 3 + 2] = pz;
+    }
+    pos.needsUpdate = true;
+
+    const skinned = new SkinnedMesh(clonedGeom, mat);
+    skinned.frustumCulled = false;
+    skinned.bind(activeRig.skeleton, new Matrix4());
+    garmentGroup.add(skinned);
+
+    entry.records.push({ mesh: skinned, pristinePos });
+    entry.materials.push(mat);
+    fades.push({ materials: [mat], out: false, startedAt: performance.now() });
+    needsRender = true;
+  }
+
+  function rebuildAllGarmentsImmediately() {
+    fades = [];
+    for (const cat of Object.keys(worn) as Category[]) {
+      disposeWornEntry(worn[cat]!);
+      delete worn[cat];
+    }
+    for (const g of wantedGarments) {
+      worn[g.category] = wearGarmentOnActiveRig(g);
+    }
+    refreshOcclusionAndLayering();
+    needsRender = true;
+  }
+
+  for (const g of ['male', 'female'] as Gender[]) {
+    gltfLoader.load(
+      `/mannequins/${g}_realistic.glb`,
+      gltf => {
+        if (disposed) return;
+        const gm = parseGenderMannequinGlb(g, gltf.scene, skinMat);
+        gm.rootGroup.visible = g === activeGender;
+        girthGroup.add(gm.rootGroup);
+        genderRigs[g] = gm;
+        if (g === activeGender) {
+          remountHeadForActiveGender();
+          rebuildAllGarmentsImmediately();
+          applyPose();
+        }
+        needsRender = true;
+      },
+      undefined,
+      err => console.error(`Failed to load ${g} realistic mannequin`, err),
+    );
+  }
+
+  function setHead(avatarHead: LoadedAvatarHead | null) {
+    headLoadToken += 1;
+    const token = headLoadToken;
+
+    if (!avatarHead) {
+      disposeMountedHead();
+      disposeTemplateHead();
+      skinMat.color.set(DEFAULT_SKIN_COLOR);
+      bodySkinUniform.value.set(DEFAULT_SKIN_COLOR);
+      refreshOcclusionAndLayering();
+      needsRender = true;
+      return;
+    }
+
+    // Automatically tint the realistic mannequin body to match the user's sampled neck skin tone!
+    skinMat.color.set(avatarHead.neckSkinHex);
+    bodySkinUniform.value.set(avatarHead.neckSkinHex);
+    needsRender = true;
+
+    gltfLoader.load(
+      avatarHead.blobUrl,
+      gltf => {
+        if (disposed || token !== headLoadToken) return;
+        disposeTemplateHead();
+        templateHeadRoot = gltf.scene;
+        // Sample true illuminated cheek & forehead skin directly from the 4K head texture so beard/jaw shadow never darkens the body!
+        const faceSkinHex = sampleFaceSkinColorFromHead(templateHeadRoot) ?? avatarHead.neckSkinHex;
+        skinMat.color.set(faceSkinHex);
+        bodySkinUniform.value.set(faceSkinHex);
+        remountHeadForActiveGender();
+        applyPose();
+      },
+      undefined,
+      error => {
+        console.error('Could not load 3D head GLB', error);
+      },
+    );
+  }
+
+  function setBodyProfile(profile: BodyProfile | null) {
+    const nextGender: Gender = profile?.gender ?? 'male';
+    let nextGirth = 1.0;
+    if (profile) {
+      const heightM = profile.heightCm / 100;
+      const bmi = profile.weightKg / (heightM * heightM);
+      nextGirth = Math.max(0.86, Math.min(1.26, 1 + (bmi - 22) * 0.019));
+    }
+
+    const genderChanged = nextGender !== activeGender;
+    activeGender = nextGender;
+    bodyGirth = nextGirth;
+
+    girthGroup.scale.set(bodyGirth, 1, bodyGirth);
+    headCounterScaleGroup.scale.set(1 / bodyGirth, 1, 1 / bodyGirth);
+
+    if (genderChanged) {
+      remountHeadForActiveGender();
+      rebuildAllGarmentsImmediately();
+    } else {
+      refreshOcclusionAndLayering();
+    }
+    applyPose();
+    needsRender = true;
+  }
+
+  function setGarments(garments: Garment[]) {
+    wantedGarments = garments;
+    const wanted: Partial<Record<Category, Garment>> = {};
+    for (const garment of garments) wanted[garment.category] = garment;
+
+    for (const category of Object.keys(worn) as Category[]) {
+      const current = worn[category]!;
+      const next = wanted[category];
+      if (next && next.id === current.id && next.color === current.garment.color && next.meshUrl === current.garment.meshUrl) continue;
+
+      if (current.materials.length === 0) {
+        disposeWornEntry(current);
+      } else {
+        fades = fades.filter(fade => fade.materials !== current.materials);
+        for (const mat of current.materials) {
+          mat.transparent = true;
+          mat.needsUpdate = true;
+        }
+        fades.push({
+          materials: current.materials,
+          out: true,
+          startedAt: performance.now(),
+          onDone: () => disposeWornEntry(current),
+        });
+      }
+      delete worn[category];
+    }
+
+    for (const category of Object.keys(wanted) as Category[]) {
+      if (worn[category]) continue;
+      worn[category] = wearGarmentOnActiveRig(wanted[category]!);
+    }
+
+    refreshOcclusionAndLayering();
+    needsRender = true;
+  }
+
   function frameFigure() {
     const width = host.clientWidth;
     const height = host.clientHeight;
@@ -418,69 +1410,208 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     renderer.setSize(width, height, false);
 
     const freeHeightPx = Math.max(120, height - insetTop - insetBottom);
-    const figureHeightPx = Math.min(freeHeightPx * 0.94, width * 2.6);
-    const metresPerPx = BODY_HEIGHT_METRES / figureHeightPx;
+    const figureHeightPx = Math.min(freeHeightPx * 0.93, width * 2.55);
+    const metresPerPx = FIGURE_TOTAL_HEIGHT / figureHeightPx;
     const viewHeightMetres = height * metresPerPx;
     const distance = viewHeightMetres / (2 * Math.tan((camera.fov * Math.PI) / 360));
-    const cameraHeight = viewHeightMetres / 2 - (insetBottom + freeHeightPx * 0.03) * metresPerPx - PEDESTAL_HEIGHT;
+    const cameraHeight = viewHeightMetres / 2 - (insetBottom + freeHeightPx * 0.035) * metresPerPx - PEDESTAL_HEIGHT;
     camera.position.set(0, cameraHeight, distance);
     camera.lookAt(0, cameraHeight, 0);
-    camera.near = Math.max(0.5, distance - 3);
+    camera.near = Math.max(0.4, distance - 3);
     camera.far = distance + 6;
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     needsRender = true;
   }
+
   const resizeObserver = new ResizeObserver(frameFigure);
   resizeObserver.observe(host);
   frameFigure();
 
-  /** Move the joints of the figure to where `pose` is now. */
-  function applyPose() {
-    upperBody.rotation.z = pose.lean;
-    upperBody.rotation.y = pose.twist;
-    // In three.js a positive turn around x moves the face down. A positive nod moves it up, so the sign changes.
-    head.rotation.set(-pose.headNod, pose.headTurn, pose.headTilt);
+  const qUpperHalf = new Quaternion();
+  const qUpperFull = new Quaternion();
+  const qUpperFullInv = new Quaternion();
+  const qNeckLocal = new Quaternion();
+  const qHeadLocal = new Quaternion();
+  const qNeckFigure = new Quaternion();
+  const qHeadFigure = new Quaternion();
+  const qDeltaUpper = new Quaternion();
+  const qDeltaJoint = new Quaternion();
+  const qDeltaLower = new Quaternion();
+  const qLiveTmp = new Quaternion();
+  const eTmp = new Euler();
+  const vCurLowerDir = new Vector3();
+  const vFootL = new Vector3();
+  const vFootR = new Vector3();
+  const armatureInv = new Matrix4();
 
-    // The directions of a pose are relative to the standing figure.
-    // Each limb needs them in the space of the group that it hangs on.
-    for (const arm of arms) {
-      const directions = seenFrom(upperBody, pose.limbs[arm.name], figure);
-      keepArmOutsideTorso(directions, arm.upper.position, UPPER_ARM_LENGTH, FOREARM_LENGTH, TORSO_TUBE);
-      pointLimb(arm, directions);
-    }
-    for (const leg of legs) {
-      pointLimb(leg, seenFrom(body, pose.limbs[leg.name], figure));
-      keepFootLevel(leg.foot, leg);
-    }
-    // A bent or spread leg does not reach as far down. The body comes down, so that the lower foot stays on the floor.
-    const reach = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH);
-    body.position.y = reach - (THIGH_LENGTH + SHIN_LENGTH);
-    // The skirt and the coat follow the new places of the upper body and the thighs.
-    for (const cloth of hangingCloths) bendHangingCloth(cloth, clothWearer);
+  function aimLimbChainInArmatureSpace(
+    gm: GenderMannequin,
+    upperKey: string,
+    lowerKey: string,
+    targetUpper: Vector3,
+    targetLower: Vector3,
+  ) {
+    const restUpperDir = gm.restWorldDirs[upperKey];
+    const restLowerDir = gm.restWorldDirs[lowerKey];
+    if (!restUpperDir || !restLowerDir) return;
+
+    // 1. Swing the upper limb from its rest direction to targetUpper.
+    qDeltaUpper.setFromUnitVectors(restUpperDir, targetUpper);
+    setBoneArmatureDelta(gm, upperKey, qDeltaUpper);
+
+    // 2. Carry the lower limb with the upper limb, then bend cleanly at the elbow or knee to targetLower.
+    // Chaining prevents axial skin twist when arms lift overhead or knees bend deeply.
+    vCurLowerDir.copy(restLowerDir).applyQuaternion(qDeltaUpper).normalize();
+    qDeltaJoint.setFromUnitVectors(vCurLowerDir, targetLower);
+    qDeltaLower.copy(qDeltaJoint).multiply(qDeltaUpper);
+    setBoneArmatureDelta(gm, lowerKey, qDeltaLower);
   }
-  applyPose();
 
-  /** Runs once per screen refresh: ease rotation, pose and fades toward their targets, then draw if needed. */
+  function applyPose() {
+    const gm = genderRigs[activeGender];
+    if (!gm) return;
+
+    if (liveBlend <= 0.001) {
+      // Pure natural contrapposto store-mannequin stance
+      for (const [bName, cQuat] of Object.entries(gm.contrappostoQuats)) {
+        gm.bones[bName]?.quaternion.copy(cQuat);
+      }
+    } else {
+      // Compute live webcam target bone quaternions, then slerp smoothly from contrapposto by liveBlend!
+      for (const [bName, rQuat] of Object.entries(gm.restQuats)) {
+        gm.bones[bName]?.quaternion.copy(rQuat);
+      }
+
+      // Torso lean (around Z) and twist (around Y), split smoothly across Spine and Chest in armature space.
+      eTmp.set(0, pose.twist * 0.5, pose.lean * 0.5, 'XYZ');
+      qUpperHalf.setFromEuler(eTmp);
+      setBoneArmatureDelta(gm, 'Spine', qUpperHalf);
+
+      eTmp.set(0, pose.twist, pose.lean, 'XYZ');
+      qUpperFull.setFromEuler(eTmp);
+      setBoneArmatureDelta(gm, 'Chest', qUpperFull);
+
+      // Head turns around Y, nods around X (sign flipped so positive nod lifts the face up), then tilts around Z.
+      // Share 35% into Neck so the sculpted neck bends smoothly and stays aligned with the welded 4K head rim.
+      eTmp.set(-pose.headNod * 0.35, pose.headTurn * 0.35, pose.headTilt * 0.35, 'YXZ');
+      qNeckLocal.setFromEuler(eTmp);
+      qNeckFigure.copy(qUpperFull).multiply(qNeckLocal);
+      setBoneArmatureDelta(gm, 'Neck', qNeckFigure);
+
+      eTmp.set(-pose.headNod, pose.headTurn, pose.headTilt, 'YXZ');
+      qHeadLocal.setFromEuler(eTmp);
+      qHeadFigure.copy(qUpperFull).multiply(qHeadLocal);
+      setBoneArmatureDelta(gm, 'Head', qHeadFigure);
+
+      // Arms, elbows, and hands: keep elbows and hands outside the tilted/twisted torso tube.
+      const torsoTube: TorsoTube = {
+        halfWidth: (gm.gender === 'female' ? 0.158 : TORSO_HALF_WIDTH) * bodyGirth + ARM_CLEARANCE,
+        halfDepth: TORSO_HALF_DEPTH * bodyGirth + ARM_CLEARANCE,
+      };
+      qUpperFullInv.copy(qUpperFull).invert();
+      const armMap: Array<['leftArm' | 'rightArm', string, string]> = [
+        ['leftArm', 'UpperArmL', 'LowerArmL'],
+        ['rightArm', 'UpperArmR', 'LowerArmR'],
+      ];
+      for (const [limbKey, uKey, lKey] of armMap) {
+        const dirs = {
+          upper: pose.limbs[limbKey].upper.clone().applyQuaternion(qUpperFullInv).normalize(),
+          lower: pose.limbs[limbKey].lower.clone().applyQuaternion(qUpperFullInv).normalize(),
+        };
+        keepArmOutsideTorso(dirs, gm.shoulderPos[limbKey], gm.upperArmLength, gm.forearmLength, torsoTube);
+        dirs.upper.applyQuaternion(qUpperFull).normalize();
+        dirs.lower.applyQuaternion(qUpperFull).normalize();
+        aimLimbChainInArmatureSpace(gm, uKey, lKey, dirs.upper, dirs.lower);
+      }
+
+      // Legs, knees, and level feet.
+      const legMap: Array<[LimbName, string, string, string]> = [
+        ['leftLeg', 'UpperLegL', 'LowerLegL', 'FootL'],
+        ['rightLeg', 'UpperLegR', 'LowerLegR', 'FootR'],
+      ];
+      for (const [limbKey, uKey, lKey, fKey] of legMap) {
+        aimLimbChainInArmatureSpace(gm, uKey, lKey, pose.limbs[limbKey].upper, pose.limbs[limbKey].lower);
+        setBoneArmatureDelta(gm, fKey, IDENTITY_QUAT);
+      }
+
+      if (liveBlend < 0.999) {
+        for (const [bName, cQuat] of Object.entries(gm.contrappostoQuats)) {
+          const bone = gm.bones[bName];
+          if (!bone) continue;
+          qLiveTmp.copy(bone.quaternion);
+          bone.quaternion.copy(cQuat).slerp(qLiveTmp, liveBlend);
+        }
+      }
+    }
+
+    gm.armatureRoot.updateMatrixWorld(true);
+    armatureInv.copy(gm.armatureRoot.matrixWorld).invert();
+
+    // Both soles support the display stance. During tracking, follow the lower foot so the other can lift.
+    levelOnPedestal(girthGroup, gm.standingSoles, 1 - liveBlend);
+    const footL = gm.bones.FootL;
+    const footR = gm.bones.FootR;
+    if (liveBlend > 0 && footL && footR) {
+      vFootL.setFromMatrixPosition(footL.matrixWorld).applyMatrix4(armatureInv);
+      vFootR.setFromMatrixPosition(footR.matrixWorld).applyMatrix4(armatureInv);
+      const posedMinFootY = Math.min(vFootL.y, vFootR.y);
+      girthGroup.position.y += liveBlend * Math.max(-0.55, Math.min(0.06, gm.restMinFootY - posedMinFootY));
+    }
+
+    if (gm.bones.Head) {
+      headPoseGroup.matrix.copy(armatureInv).multiply(gm.bones.Head.matrixWorld).multiply(gm.headRestWorldInv);
+      headPoseGroup.matrixWorldNeedsUpdate = true;
+    } else {
+      headPoseGroup.matrix.identity();
+      headPoseGroup.matrixWorldNeedsUpdate = true;
+    }
+
+    girthGroup.updateMatrixWorld(true);
+  }
+
   function tick(now: number) {
     let changed = needsRender;
     needsRender = false;
 
     const rotationLeft = rotationTarget - rotation;
-    if (Math.abs(rotationLeft) > 0.0004) { rotation += rotationLeft * 0.22; changed = true; }
+    if (Math.abs(rotationLeft) > 0.0004) {
+      rotation += rotationLeft * 0.22;
+      changed = true;
+    }
     root.rotation.y = rotation;
 
-    if (easePose(pose, poseTarget)) { applyPose(); changed = true; }
+    const targetBlend = hasLivePose ? 1 : 0;
+    const blendDiff = targetBlend - liveBlend;
+    let poseMoved = easePose(pose, poseTarget);
+    if (Math.abs(blendDiff) > 0.001) {
+      liveBlend += blendDiff * 0.14;
+      poseMoved = true;
+    } else if (liveBlend !== targetBlend) {
+      liveBlend = targetBlend;
+      poseMoved = true;
+    }
+
+    if (poseMoved) {
+      applyPose();
+      changed = true;
+    }
 
     if (fades.length) {
       changed = true;
       fades = fades.filter(fade => {
         const progress = Math.max(0, Math.min(1, (now - fade.startedAt) / FADE_MS));
-        fade.material.opacity = fade.out ? 1 - progress : progress;
+        const op = fade.out ? 1 - progress : progress;
+        for (const mat of fade.materials) mat.opacity = op;
         if (progress < 1) return true;
-        if (fade.out) fade.onDone?.();
-        // A garment that is fully visible is drawn as solid, which sorts correctly against the body.
-        else { fade.material.transparent = false; fade.material.needsUpdate = true; }
+        if (fade.out) {
+          fade.onDone?.();
+        } else {
+          for (const mat of fade.materials) {
+            mat.transparent = false;
+            mat.needsUpdate = true;
+          }
+        }
         return false;
       });
     }
@@ -491,8 +1622,13 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   frameRequest = requestAnimationFrame(tick);
 
   async function captureOutfit(signal: AbortSignal) {
-    // Let the new clothes become opaque and the previous ones leave the scene.
-    while (fades.length && !signal.aborted) {
+    // Let any in-flight 3D garment GLBs finish loading and fading in, and let previous ones leave the scene.
+    const waitDeadline = performance.now() + 3000;
+    while (
+      !signal.aborted &&
+      performance.now() < waitDeadline &&
+      (fades.length > 0 || Object.values(worn).some(w => w && w.has3dGlb && w.records.length === 0 && w.loadToken > 0))
+    ) {
       await new Promise<number>(resolve => requestAnimationFrame(resolve));
     }
     const width = host.clientWidth;
@@ -524,24 +1660,51 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   }
 
   return {
-    setRotation(degrees) { rotationTarget = (degrees * Math.PI) / 180; },
+    setRotation(degrees) {
+      rotationTarget = (degrees * Math.PI) / 180;
+    },
     setZoom(nextZoom) {
       zoom = nextZoom;
-      // Zoom changes many times per second during a pinch. Wait until it settles before resizing the canvas.
       clearTimeout(zoomTimer);
       zoomTimer = window.setTimeout(frameFigure, 180);
     },
-    setInsets(top, bottom) { insetTop = top; insetBottom = bottom; frameFigure(); },
-    setPose(nextPose) { poseTarget = toRigPose(nextPose); },
+    setInsets(top, bottom) {
+      insetTop = top;
+      insetBottom = bottom;
+      frameFigure();
+    },
+    setPose(nextPose) {
+      hasLivePose = nextPose !== null;
+      poseTarget = toRigPose(nextPose);
+      needsRender = true;
+    },
     setGarments,
+    setHead,
+    setBodyProfile,
     captureOutfit,
     dispose() {
-      cancelAnimationFrame(frameRequest);
-      clearTimeout(zoomTimer);
-      resizeObserver.disconnect();
+      disposed = true;
+      headLoadToken += 1;
+      disposeMountedHead();
+      disposeTemplateHead();
+      for (const cat of Object.keys(worn) as Category[]) {
+        disposeWornEntry(worn[cat]!);
+      }
+      for (const gm of Object.values(genderRigs)) {
+        gm?.rootGroup.traverse(node => {
+          if ((node as Mesh).isMesh) (node as Mesh).geometry.dispose();
+        });
+      }
       pedestalMesh.geometry.dispose();
       pedestalMat.dispose();
       brushedMetalTex.dispose();
+      skinMat.dispose();
+      wovenNormalTex.dispose();
+      floorShadowTex.dispose();
+      envTexture.dispose();
+      cancelAnimationFrame(frameRequest);
+      clearTimeout(zoomTimer);
+      resizeObserver.disconnect();
       renderer.dispose();
       canvas.remove();
     },
