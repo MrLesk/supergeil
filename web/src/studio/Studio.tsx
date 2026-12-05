@@ -25,6 +25,7 @@ import { AddClothesSheet } from './AddClothesSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
+import { QrCodeSheet } from './QrCodeSheet';
 import { RemoveGarmentSheet } from './RemoveGarmentSheet';
 import { TagFilterSheet } from './TagFilterSheet';
 import { TopBar } from './TopBar';
@@ -80,7 +81,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
-  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
+  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics' | 'qr'>(null);
   // The garment whose × the user pressed, while the popup asks whether to remove it. Null when that popup is closed.
   const [garmentToRemove, setGarmentToRemove] = useState<Garment | null>(null);
   const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
@@ -454,6 +455,11 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           />
           <ExplainerBubble shown={explainer.shown} place="wardrobe" />
         </div>
+        {/* The small QR code button in the lower right corner of the page. product.css places it (.kit-qr-open). */}
+        <IconButton
+          icon="qr-code" label="Show QR code" variant="chrome" size="sm" className="kit-qr-open"
+          aria-haspopup="dialog" onClick={() => setSheet('qr')}
+        />
         <ExplainerBubble shown={explainer.shown} place="build" />
         <ExplainerBubble shown={explainer.shown} place="avatar" />
         {sheet === 'account' && signedIn ? (
@@ -471,6 +477,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           <CriticsSheet outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
             unavailableReason={reviewUnavailable} getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
         ) : null}
+        {sheet === 'qr' ? <QrCodeSheet onClose={() => setSheet(null)} /> : null}
         {garmentToRemove ? (
           <RemoveGarmentSheet
             garment={garmentToRemove}

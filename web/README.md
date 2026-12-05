@@ -253,3 +253,7 @@ Differences from the design prototype:
 - The three face slots are shown as left, front, right, with the front photo in the middle. The prototype shows
   the front first. The webcam still takes the front photo first.
 - The top-left corner shows the Supergeil logo. The prototype shows the `studio.` wordmark there.
+- A small QR code button sits in the lower right corner of the mirror. It opens a popup with a big QR code of the
+  website's public address, so somebody can open the website on their own phone (`src/studio/QrCodeSheet.tsx`).
+  The `qrcode.react` library draws the code from `PUBLIC_SITE_URL` in `src/config.ts`. To change the address,
+  change it there. No picture has to be made again. The prototype has no QR code.

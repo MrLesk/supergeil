@@ -1026,3 +1026,49 @@
   pointer-events: none;
   animation: sg-pop var(--dur-base) var(--ease-pop);
 }
+
+/* --- QR code: the small button in the corner of the mirror, and its popup --- */
+
+/* The QR code button (Studio.tsx) stands in the lower right corner of the page. On a wide screen that corner is
+   empty. On a narrow screen the dock reaches the corner, and the button then stands at the right end of the
+   "Live movement" row below the dock. The box of the dock also covers that row and would take the clicks,
+   so z-index lifts the button above it. The popups and the setup wizard have a higher z-index and still cover it. */
+.kit-qr-open {
+  position: absolute;
+  right: var(--mirror-gutter);
+  bottom: var(--mirror-gutter);
+  z-index: 1;
+}
+
+/* In the "side" layout the dock is a column on the right edge and fills that corner. There the button stands to
+   the left of the column, as the last of the mirror controls. The second rule ends the row of those controls
+   one button earlier, to make room for it. */
+[data-layout="side"] .kit-qr-open {
+  right: var(--kit-side, 118px);
+}
+
+[data-layout="side"] .kit-floaters--free {
+  right: calc(var(--kit-side, 118px) + var(--size-control-sm) + var(--space-2));
+}
+
+/* The QR code popup (QrCodeSheet.tsx): the code, and the address below it. */
+.kit-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* The code is as wide as the popup. 45vh makes it smaller in a low window, so the "Done" button below it stays
+   on screen when the window is about 600px high or more. In a lower window the popup scrolls.
+   The library writes a fixed size into the picture. The width and height here replace it. */
+.kit-qr__code {
+  width: min(100%, 45vh);
+  height: auto;
+  border-radius: var(--radius-md);
+}
+
+.kit-qr__address {
+  margin: 0;
+  font: var(--type-subtitle);
+}
