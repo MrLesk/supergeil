@@ -84,7 +84,8 @@ The website saves a garment when a signed-in user has uploaded its photo and the
 (`src/wardrobeRoutes.ts`). A saved garment has three parts:
 
 - The id. The website makes it. It may only have letters, digits, `-` and `_`.
-- The photo: JPEG, PNG or WebP, up to 10 MB. The server stores the bytes in the database.
+- The photo: JPEG, PNG or WebP, up to 10 MB. The server stores the bytes in the database. The website sends the
+  picture on the garment's tile: the normalized clothing from the 3D build, not the raw photo the user uploaded.
 - The details: what the website needs to show the garment again, such as its name, category, tags and colour.
   The server does not read these fields. It checks that they are a JSON object of a sane size, stores them, and
   gives them back unchanged. So a new field on the website needs no change on the server. The website checks the
@@ -167,6 +168,10 @@ number of quiet seconds before standby.
 When a signed-in user uploads a clothing photo, the website asks this server for the garment's labels: a name, a
 short description, the category and the tags. The wardrobe shows the name under the garment. The wardrobe filter
 uses the tags. Voice control finds a garment by all of them.
+
+The website does not send the raw photo. It waits for the 3D build of the garment and sends the normalized
+clothing: the clean cutout that the build made (`cutout.png`, see `src/garment3dRoutes.ts`). Only when the build
+failed is there no such picture, and the website sends the raw photo. This section calls the picture "the photo".
 
 1. The browser makes the photo smaller and sends it as the body of the request.
 2. The server sends the photo to an OpenAI model that can look at images (`src/garmentLabels.ts`). The request also

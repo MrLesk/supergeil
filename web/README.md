@@ -58,13 +58,13 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. A button below the preview takes a photo by hand. |
 | Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. A button below the preview takes the photo by hand. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
-| Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at each photo and gives the garment a name, a description, a category and tags. OpenAI bills every photo. See [Names, tags and the filter](#names-tags-and-the-filter). |
+| Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at the normalized picture of each garment (the clean cutout from the 3D build, not the raw photo) and gives the garment a name, a description, a category and tags. OpenAI bills every picture. See [Names, tags and the filter](#names-tags-and-the-filter). |
 | 3D head | Real. The face photos go to the local server and its Python worker ([`../head_worker/`](../head_worker/README.md)). The worker sends them to OpenAI's image model, which redraws them as even studio photos and adds side and back views. A model on this computer (Hunyuan3D) then shapes the head. A build takes about two minutes, and OpenAI bills every build. A signed-in user's head is saved in the account. In the demo studio it lasts until the page reloads. |
 | Body photo | Simulated. The photo is taken, but no code reads it. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
-| 3D clothes from a photo | Real, also in the demo studio. The local server and its Python worker build a 3D garment from each uploaded photo. A photo that is not a clean cutout goes to OpenAI's image model first, so OpenAI bills such a photo. When a build fails, the garment is a simple shape in the average colour of the photo. |
+| 3D clothes from a photo | Real, also in the demo studio. The local server and its Python worker build a 3D garment from each uploaded photo. A photo that is not a clean cutout goes to OpenAI's image model first, so OpenAI bills such a photo. When a build fails, the garment is a simple shape in the average colour of the photo, and its tile keeps the raw photo. While a garment is built, its tile shows a progress ring. The ring is an estimate from the time the build has run, because the server does not report how far a build is (`src/components/wardrobe/BuildProgressRing.tsx`). |
 | Try-on | In the browser. A click puts the 3D garment on the mannequin. The short "Fitting…" wait is simulated (`equipGarment` in `src/services/api.ts`). |
 | Avatar | A realistic mannequin (one male, one female 3D model) with the user's 3D head, when one is built. Without a head of their own, a user sees the mannequin's plain head. |
-| Wardrobe | The demo wardrobe is built in. The clothes a signed-in user uploads are saved with their photos in the SQLite database of the local server: they are there again after a reload and on every device. Uploads in the demo studio are gone after a reload. The outfit the avatar wears is not saved. |
+| Wardrobe | The demo wardrobe is built in. The clothes a signed-in user uploads are saved in the SQLite database of the local server, each with the picture on its tile (the normalized clothing, not the raw photo): they are there again after a reload and on every device. Uploads in the demo studio are gone after a reload. The outfit the avatar wears is not saved. |
 
 The local server stores what belongs to a user, starts voice sessions, names clothing photos, and passes the builds
 of the 3D head and the 3D clothes to its Python worker. Only the body photo still has no backend: its call in
@@ -118,9 +118,12 @@ The website and the local server both import this file, so the list exists only 
 Where the words come from:
 
 - The demo wardrobe has them in `src/data/demoWardrobe.ts`.
-- For a signed-in user, each uploaded photo goes to the local server, and an OpenAI model looks at it
-  (`src/services/garmentLabels.ts`, and [`../server/README.md`](../server/README.md#garment-labels)). This takes
-  about 4 seconds and costs less than 0.05 cents per photo. A garment turns ready only after its naming has ended.
+- For a signed-in user, the normalized picture of each upload goes to the local server, and an OpenAI model looks
+  at it (`src/services/garmentLabels.ts`, and [`../server/README.md`](../server/README.md#garment-labels)). The
+  normalized picture is the clean cutout that the 3D build makes from the photo, so the naming starts when the
+  build has ended. The raw photo is not used: it can show a room or a person, and the model would describe those
+  too. The naming takes about 4 seconds and costs less than 0.05 cents per picture. A garment turns ready only
+  after its naming has ended.
 - In the demo studio, and when the naming fails, an upload keeps its file name and has no tags.
 
 Where the words are used:
@@ -189,7 +192,7 @@ avatar's head does not follow the avatar: after the user zooms or pans, its arro
 | `src/explainer/` | Explainer bubbles. `explainerBubbles.ts` has every text, `useExplainer.ts` decides which bubble is on screen and for how long, and `ExplainerBubble.tsx` draws it. See [Explainer bubbles](#explainer-bubbles). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
-| `src/services/` | `api.ts` (the upload that builds 3D clothes, and the two calls that are still simulated), `avatar.ts` (builds and loads the user's 3D head through the local server), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo), `preferences.ts` (what the browser remembers, and the backdrop choice that the local server keeps for a signed-in user), `wardrobe.ts` (the uploaded clothes of a signed-in user, saved on the local server) and `privateFile.ts` (downloads a file that needs the sign-in). `src/studio/useAccountWardrobe.ts` connects `wardrobe.ts` to the studio. |
+| `src/services/` | `api.ts` (the upload that builds 3D clothes, and the two calls that are still simulated), `avatar.ts` (builds and loads the user's 3D head through the local server), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a garment from its normalized picture), `preferences.ts` (what the browser remembers, and the backdrop choice that the local server keeps for a signed-in user), `wardrobe.ts` (the uploaded clothes of a signed-in user, saved on the local server) and `privateFile.ts` (downloads a file as data, with the sign-in when the file needs it). `src/studio/useAccountWardrobe.ts` connects `wardrobe.ts` to the studio. |
 | `../shared/` | Code that the website and the local server both import: the fixed lists of garment categories and tags, and of backdrops. |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
@@ -218,6 +221,10 @@ Differences from the design prototype:
 - Each garment shows its name under its tile, and a hint with the full name and the description. In the prototype
   the name was only a browser tooltip.
 - The dock has a "Filter" button that opens a sheet with tags. The prototype only has the category tabs.
+- A garment tile shows a progress ring in its middle while the garment is built. The prototype shows a small
+  spinner in the corner of the tile.
+- The × on a garment tile opens a popup that asks before the garment is removed
+  (`src/studio/RemoveGarmentSheet.tsx`). In the prototype the garment is removed at once.
 - The "Add clothes" button is an icon without a label: a shirt with a small plus. The prototype shows a plus with
   the label "Add clothes" under it. On a phone the label took the room of a garment.
 - The avatar turns at most 45 degrees to each side, because its back has no high-quality model. In the prototype

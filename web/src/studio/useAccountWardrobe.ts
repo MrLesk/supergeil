@@ -22,8 +22,8 @@ interface AccountWardrobeOptions {
  * and the difference shows after the next reload.
  */
 export function useAccountWardrobe({ signedIn, getIdToken, garments, setGarments }: AccountWardrobeOptions) {
-  // The photo files of new uploads that are not saved yet, by garment id.
-  const unsavedPhotos = useRef(new Map<string, File>());
+  // The ids of the new uploads that are not saved yet.
+  const unsavedUploads = useRef(new Set<string>());
   // The newest server call for each garment id. See inOrder.
   const lastCall = useRef(new Map<string, Promise<void>>());
 
@@ -61,20 +61,20 @@ export function useAccountWardrobe({ signedIn, getIdToken, garments, setGarments
     };
   }, [signedIn, getIdToken, setGarments]);
 
-  // Save each new upload once it is ready. Its name, category and tags are final from then on (addClothes in Studio.tsx).
+  // Save each new upload once it is ready. From then on its picture is the normalized clothing, and its name,
+  // category and tags are final (addClothes in Studio.tsx).
   useEffect(() => {
     for (const garment of garments) {
-      const photo = unsavedPhotos.current.get(garment.id);
-      if (!photo || garment.status !== 'ready') continue;
-      unsavedPhotos.current.delete(garment.id);
-      inOrder(garment.id, `Could not save "${garment.name}" in the account`, idToken => saveGarment(idToken, garment, photo));
+      if (!unsavedUploads.current.has(garment.id) || garment.status !== 'ready') continue;
+      unsavedUploads.current.delete(garment.id);
+      inOrder(garment.id, `Could not save "${garment.name}" in the account`, idToken => saveGarment(idToken, garment));
     }
   }, [garments, inOrder]);
 
   return {
-    /** Call for each new upload, with its photo. The garment is saved in the account when it turns ready. */
-    saveWhenReady(garmentId: string, photo: File) {
-      if (signedIn) unsavedPhotos.current.set(garmentId, photo);
+    /** Call for each new upload. The garment is saved in the account when it turns ready. */
+    saveWhenReady(garmentId: string) {
+      if (signedIn) unsavedUploads.current.add(garmentId);
     },
     /** Call when the user removes a garment from the wardrobe. */
     removeFromAccount(garment: Garment) {

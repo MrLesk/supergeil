@@ -16,7 +16,7 @@ import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
 import { buildAvatarHead, loadSavedAvatarHead, type HeadBuildProgress, type LoadedAvatarHead } from '../services/avatar';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
-import { requestGarmentLabels } from '../services/garmentLabels';
+import { requestGarmentLabels, type GarmentLabels } from '../services/garmentLabels';
 import { loadPreferences, saveAccountMood, savePreferences } from '../services/preferences';
 import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Mood, Outfit } from '../types';
 import { useVoiceControl } from '../voice/useVoiceControl';
@@ -25,6 +25,7 @@ import { AddClothesSheet } from './AddClothesSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
+import { RemoveGarmentSheet } from './RemoveGarmentSheet';
 import { TagFilterSheet } from './TagFilterSheet';
 import { TopBar } from './TopBar';
 import { useAccountWardrobe } from './useAccountWardrobe';
@@ -80,6 +81,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics'>(null);
+  // The garment whose × the user pressed, while the popup asks whether to remove it. Null when that popup is closed.
+  const [garmentToRemove, setGarmentToRemove] = useState<Garment | null>(null);
   const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
   const prepareAvatarReadySound = useAvatarReadySound();
@@ -195,6 +198,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     changeOutfit({ [garment.category]: isOn ? null : garment.id });
   };
 
+  /** Removes a garment for good. Call it only after the user has said yes in the popup (RemoveGarmentSheet.tsx). */
   const removeGarment = (garment: Garment) => {
     setGarments(list => list.filter(item => item.id !== garment.id));
     setOutfit(current => (current[garment.category] === garment.id ? { ...current, [garment.category]: null } : current));
@@ -208,15 +212,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   // --- Clothes upload ---
   /**
-   * Asks the server to name one uploaded photo, and puts the name, description, category and tags on its garment.
-   * This never throws: when the naming fails, the garment keeps its file name and can still be worn.
+   * Asks the server for the name, description, category and tags of one new garment, made from its picture.
+   * This never throws. It returns null when the naming fails: the garment then keeps its file name and can still be worn.
    */
-  const nameUpload = async (upload: api.ClothesUpload) => {
+  const labelsOrNull = async (pictureUrl: string): Promise<GarmentLabels | null> => {
     try {
-      const labels = await requestGarmentLabels(await getIdToken(), upload.file);
-      setGarments(list => list.map(item => (item.id === upload.id ? { ...item, ...labels } : item)));
+      return await requestGarmentLabels(await getIdToken(), pictureUrl);
     } catch (error) {
-      console.warn(`Could not name the photo "${upload.name}"`, error);
+      console.warn('Could not name a new garment', error);
+      return null;
     }
   };
 
@@ -235,20 +239,27 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       id: upload.id, name: upload.name, category: api.guessCategory(upload.name), src: upload.previewUrl, status: 'processing',
     }));
     setGarments(list => [...processing, ...list]);
-    uploads.forEach(upload => accountWardrobe.saveWhenReady(upload.id, upload.file));
+    uploads.forEach(upload => accountWardrobe.saveWhenReady(upload.id));
     // Both parts of the filter are switched off, so the new tiles show. A new tile has no tags yet, and a tag filter would hide it.
     setFilter('all');
     setTagFilter([]);
-    // The server names photos only for signed-in users. In the demo studio a garment keeps its file name.
-    const naming = new Map(uploads.map(upload => [upload.id, signedIn ? nameUpload(upload) : Promise.resolve()]));
     explainer.show(signedIn ? 'clothesNaming' : 'clothesSimulated');
     let stillProcessing = uploads.length;
-    const stop = api.batchUploadClothes(uploads, async (id, ready) => {
-      // A garment turns ready only after its naming has ended. So its category is final before it can be worn.
-      await naming.get(id);
-      setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, status: 'ready' } : item)));
-      stillProcessing -= 1;
-      if (stillProcessing === 0) explainer.show('clothesReady');
+    const stop = api.batchUploadClothes(uploads, {
+      // From this moment the progress ring on the tile fills (components/wardrobe/BuildProgressRing.tsx).
+      onBuildStarted: id => {
+        setGarments(list => list.map(item => (item.id === id ? { ...item, buildStartedAt: Date.now() } : item)));
+      },
+      onReady: async (id, ready) => {
+        // The naming comes after the build, because it needs the picture in `ready.src`: the normalized clothing.
+        // The raw photo is not used for it. Only after a failed build `ready.src` is the raw photo, as there is no other picture.
+        // The server names pictures only for signed-in users. In the demo studio a garment keeps its file name.
+        const labels = signedIn ? await labelsOrNull(ready.src) : null;
+        // The garment turns ready here, after its naming has ended. So its category is final before it can be worn.
+        setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, ...labels, status: 'ready' } : item)));
+        stillProcessing -= 1;
+        if (stillProcessing === 0) explainer.show('clothesReady');
+      },
     });
     uploadStoppers.current.push(stop);
   };
@@ -408,7 +419,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           <WardrobeDock
             layout={layout} garments={garments} outfit={outfit} filter={filter} onFilter={setFilter}
             tagFilter={tagFilter} onOpenTagFilter={() => setSheet('filter')}
-            onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} onOpenAddSheet={() => setSheet('clothes')} live={liveCamera !== null} onToggleLive={toggleLive}
+            onToggle={toggleGarment} onRemove={setGarmentToRemove} onAddFiles={addClothes} onOpenAddSheet={() => setSheet('clothes')} live={liveCamera !== null} onToggleLive={toggleLive}
           />
           <ExplainerBubble shown={explainer.shown} place="wardrobe" />
         </div>
@@ -423,6 +434,13 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {sheet === 'critics' ? (
           <CriticsSheet outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
             unavailableReason={reviewUnavailable} getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
+        ) : null}
+        {garmentToRemove ? (
+          <RemoveGarmentSheet
+            garment={garmentToRemove}
+            onRemove={() => { removeGarment(garmentToRemove); setGarmentToRemove(null); }}
+            onClose={() => setGarmentToRemove(null)}
+          />
         ) : null}
       </MirrorViewport>
       {wizardOpen ? (

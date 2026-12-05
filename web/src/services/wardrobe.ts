@@ -3,13 +3,15 @@
 //
 // The demo studio has no account. Its uploads live in the page and are gone after a reload.
 //
-// What is kept is the photo the user uploaded, and the "details" below. The real clothes pipeline does not exist yet
-// (services/api.ts), so there is no cutout image and no 3D mesh to keep.
+// What is kept is the picture on the garment's tile, and the "details" below. The picture is the normalized clothing:
+// the clean cutout that the 3D build made from the user's photo (services/api.ts). The raw photo is not kept here.
+// The server calls this picture the "photo". The 3D garment is not in the database either: the details hold its
+// address (meshUrl), and the file stays in the server's folder for 3D builds.
 
 import { CATEGORIES } from '../../../shared/garmentVocabulary';
 import type { Garment } from '../types';
 import { keepKnownTags } from './garmentLabels';
-import { fetchAsBlobUrl } from './privateFile';
+import { fetchAsBlob, fetchAsBlobUrl } from './privateFile';
 
 /**
  * The fields of a garment that the server keeps as its "details". The server stores them as they are and never reads them.
@@ -86,11 +88,16 @@ export async function loadSavedGarments(idToken: string): Promise<Garment[]> {
 }
 
 /**
- * Saves one garment and its photo in the signed-in user's account. A saved garment with the same id is replaced.
- * The server takes JPEG, PNG and WebP photos of up to 10 MB (server/src/wardrobeRoutes.ts).
- * Throws when the server did not save the garment.
+ * Saves one garment in the signed-in user's account, with the picture on its tile (garment.src).
+ * A saved garment with the same id is replaced.
+ * The server takes JPEG, PNG and WebP pictures of up to 10 MB (server/src/wardrobeRoutes.ts).
+ * Throws when the garment has no picture, when the picture cannot be downloaded, or when the server did not save
+ * the garment.
  */
-export async function saveGarment(idToken: string, garment: Garment, photo: File): Promise<void> {
+export async function saveGarment(idToken: string, garment: Garment): Promise<void> {
+  if (!garment.src) throw new Error('The garment has no picture to save.');
+  // The picture of a new upload needs no sign-in: it is a file of the 3D build, or a blob: URL of this page.
+  const picture = await fetchAsBlob(garment.src, null);
   const details: SavedDetails = {
     name: garment.name,
     description: garment.description,
@@ -101,7 +108,7 @@ export async function saveGarment(idToken: string, garment: Garment, photo: File
   };
   const form = new FormData();
   form.append('details', JSON.stringify(details));
-  form.append('photo', photo);
+  form.append('photo', picture);
   // No Content-Type header here: the browser writes it, with the line that separates the two parts of the form.
   const response = await fetch(garmentUrl(garment.id), { method: 'PUT', headers: signInHeader(idToken), body: form });
   if (!response.ok) throw new Error(await whyRefused(response));

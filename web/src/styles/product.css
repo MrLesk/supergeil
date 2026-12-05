@@ -845,6 +845,36 @@
   box-shadow: 0 0 0 2px var(--chrome);
 }
 
+/* The progress ring on a garment tile while its 3D garment is built (components/wardrobe/BuildProgressRing.tsx).
+   It sits in the middle of the tile, over the dimmed photo. The tile is light, so the ring is dark: inside a tile
+   --text-primary is black. */
+.kit-build-ring {
+  position: absolute;
+  inset: 0;
+  width: 30px;
+  height: 30px;
+  margin: auto;
+  /* The line of an SVG circle starts on the right. The turn makes the ring fill from the top, clockwise. */
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.kit-build-ring__track,
+.kit-build-ring__fill {
+  fill: none;
+  stroke-width: 3.5;
+}
+
+.kit-build-ring__track {
+  stroke: var(--tint-3);
+}
+
+.kit-build-ring__fill {
+  stroke: var(--text-primary);
+  /* BuildProgressRing.tsx sets a new value once a second. One second of even movement turns the steps into a glide. */
+  transition: stroke-dashoffset 1s linear;
+}
+
 /* One garment in the rail: the tile and the garment's name below it. */
 .kit-garment {
   flex: none;

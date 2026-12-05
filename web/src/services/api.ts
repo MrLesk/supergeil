@@ -33,10 +33,27 @@ export interface ClothesUpload {
  * The garment's name, description, category and tags are not in here. They come from garmentLabels.ts.
  */
 export interface ReadyGarment {
-  /** Cutout image for the tile. */
+  /**
+   * The picture for the tile: the normalized clothing, a clean cutout that the server made from the photo.
+   * After a failed build there is no such picture, and this is the raw photo (ClothesUpload.previewUrl).
+   */
   src: string;
   color: string;
   meshUrl?: string;
+}
+
+/** What batchUploadClothes tells its caller about each uploaded photo. `id` is the id of the ClothesUpload. */
+export interface ClothesUploadEvents {
+  /**
+   * Runs once per item, when the server starts to build its 3D garment. Before that, the item waits behind the
+   * builds of the items before it. Does not run for an item whose build fails before it starts.
+   */
+  onBuildStarted: (id: string) => void;
+  /**
+   * Runs once per item: when its 3D garment is ready, or when its build failed. After a failed build the garment
+   * has no meshUrl, and the mannequin wears a simple shape in the average colour of the photo.
+   */
+  onReady: (id: string, garment: ReadyGarment) => void;
 }
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -123,11 +140,10 @@ export async function uploadBodyPhoto(photo: File | undefined): Promise<void> {
  * a version for the male and one for the female mannequin. All builds start at once; the server works through
  * them one after another. A build needs no sign-in.
  *
- * onReady runs once per item: when its 3D garment is ready, or when its build failed. After a failed build the
- * garment has no meshUrl, and the mannequin wears a simple shape in the average colour of the photo.
- * Call the returned function to stop listening.
+ * The server does not say how far a build is. It only says that the build waits, runs, is ready or has failed.
+ * ClothesUploadEvents lists what the caller hears about. Call the returned function to stop listening.
  */
-export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string, garment: ReadyGarment) => void): () => void {
+export function batchUploadClothes(items: ClothesUpload[], { onBuildStarted, onReady }: ClothesUploadEvents): () => void {
   let stopped = false;
 
   const processOne = async (item: ClothesUpload) => {
@@ -139,6 +155,7 @@ export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string,
       const started = (await startRes.json()) as { jobId: string };
 
       const pollUrl = `/api/garment-3d/jobs/${encodeURIComponent(started.jobId)}`;
+      let buildStarted = false;
       while (!stopped) {
         await wait(1000);
         if (stopped) return;
@@ -151,6 +168,11 @@ export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string,
         };
         if (job.status === 'failed') {
           throw new Error(job.error ?? '3D garment generation failed');
+        }
+        // The status is 'queued' while the item waits behind other builds, and 'running' from the start of its own build.
+        if (job.status === 'running' && !buildStarted && !stopped) {
+          buildStarted = true;
+          onBuildStarted(item.id);
         }
         if (job.status === 'ready' && job.garment) {
           if (!stopped) {
