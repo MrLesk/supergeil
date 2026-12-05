@@ -5,13 +5,10 @@ It is built from the design system in [`../design/`](../design/readme.md).
 
 ## Run it
 
-Start the local server and the website, each in its own terminal:
+The usual way is one command in the repo root. It starts the local server and the website together:
+see [Run the demo](../README.md#run-the-demo).
 
-```bash
-cd server
-npm install
-npm start
-```
+To start only the website:
 
 ```bash
 cd web

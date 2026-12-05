@@ -2,6 +2,30 @@
 
 Supergeil is a smart mirror project for trying on clothes virtually. Users create a 3D avatar of themselves, then upload clothing photos to see how each item looks on their avatar.
 
+## Run the demo
+
+The demo has two parts: the local server in [`server/`](server/README.md) and the website in [`web/`](web/README.md). Install the packages of both parts once:
+
+```bash
+npm install --prefix server
+```
+
+```bash
+npm install --prefix web
+```
+
+Then start both parts with one command in the repo root:
+
+```bash
+npm run dev
+```
+
+`bun run dev` does the same. Every line of the output starts with the name of its part, `[server]` or `[web]`. Open the address that the website prints: <http://localhost:5173>. Press Ctrl+C to stop both parts.
+
+If one part stops by itself, the command stops the other part too and fails. The last lines of that part say why. The usual reason is a port that is already in use: another copy of the server or of the website is still running, for example in another terminal. Stop that copy first. The error names the port, and `lsof -i :5173` shows the program that holds port 5173.
+
+The command runs [`scripts/dev.mjs`](scripts/dev.mjs). That script only runs each part's own start command. To start one part alone, and for the values that the parts read from the `.env` file, see the README of the part.
+
 ## Planned features
 
 ### Minimum viable product (MVP)
