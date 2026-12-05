@@ -1,0 +1,53 @@
+{
+  "street": [
+    {
+      "title": "Pavement Pocket",
+      "src": "/soundtracks/street/pavement-pocket.mp3",
+      "durationSeconds": 40.0
+    },
+    {
+      "title": "Tramline Shuffle",
+      "src": "/soundtracks/street/tramline-shuffle.mp3",
+      "durationSeconds": 34.286
+    },
+    {
+      "title": "Courtyard Funk",
+      "src": "/soundtracks/street/courtyard-funk.mp3",
+      "durationSeconds": 36.923
+    }
+  ],
+  "gala": [
+    {
+      "title": "Satin Afterglow",
+      "src": "/soundtracks/gala/satin-afterglow.mp3",
+      "durationSeconds": 45.714
+    },
+    {
+      "title": "Gallery Strings",
+      "src": "/soundtracks/gala/gallery-strings.mp3",
+      "durationSeconds": 40.0
+    },
+    {
+      "title": "Velvet Waltz",
+      "src": "/soundtracks/gala/velvet-waltz.mp3",
+      "durationSeconds": 32.0
+    }
+  ],
+  "club": [
+    {
+      "title": "Concrete Pulse",
+      "src": "/soundtracks/club/concrete-pulse.mp3",
+      "durationSeconds": 30.0
+    },
+    {
+      "title": "Dub Chamber",
+      "src": "/soundtracks/club/dub-chamber.mp3",
+      "durationSeconds": 31.475
+    },
+    {
+      "title": "Steel Grid",
+      "src": "/soundtracks/club/steel-grid.mp3",
+      "durationSeconds": 29.091
+    }
+  ]
+}
