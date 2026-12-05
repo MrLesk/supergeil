@@ -18,13 +18,13 @@ import type { LoadedAvatarHead } from '../services/avatar';
 import type { BodyProfile, Gender } from '../services/bodyProfile';
 import type { Category, Garment, LivePose } from '../types';
 import { easePose, keepArmOutsideTorso, toRigPose, type LimbName, type TorsoTube } from './limbPose';
-import { MANNEQUIN_NECK_META, type NeckSocketMeta } from './mannequinNeckMeta';
+import { MANNEQUIN_NECK_META } from './mannequinNeckMeta';
 import { levelOnPedestal, measureSoles, type SoleLine } from './standingFeet';
 
 const FIGURE_TOTAL_HEIGHT = 1.84;
 const PEDESTAL_HEIGHT = 0.026;
 const TARGET_HEAD_HEIGHT = 0.288;
-const TARGET_CROWN_Y = 1.816;
+const TARGET_CROWN_Y = 1.820;
 const DEFAULT_SKIN_COLOR = '#E2D8CE';
 const FALLBACK_FABRIC_COLOR = '#9C958B';
 const FADE_MS = 400;
@@ -39,6 +39,17 @@ interface SpatialSkinDonor {
   bucketMinY: number;
   bucketStepY: number;
   buckets: number[][];
+  bucketsTorsoPure: number[][];
+  bucketsArmLPure: number[][];
+  bucketsArmRPure: number[][];
+  bucketsLegLPure: number[][];
+  bucketsLegRPure: number[][];
+  bodySliceMinY: number;
+  bodySliceStepY: number;
+  torsoMaxXPos: Float32Array;
+  torsoMaxXNeg: Float32Array;
+  armMinXPos: Float32Array;
+  armMinXNeg: Float32Array;
   positions: Float32Array;
   normals: Float32Array;
   skinIndices: Float32Array;
@@ -68,6 +79,7 @@ interface GenderMannequin {
   shoulderPos: Record<'leftArm' | 'rightArm', Vector3>;
   headRestPos: Vector3;
   headRestWorldInv: Matrix4;
+  origBodyPos: Float32Array;
   origBodyIndices: Uint32Array;
   triFlags: Uint8Array;
   currentBodyMask: number;
@@ -211,35 +223,42 @@ function resolveGarmentGlbUrl(meshUrl: string, gender: Gender): string {
   return meshUrl.includes('?') ? `${meshUrl}&gender=${gender}` : `${meshUrl}?gender=${gender}`;
 }
 
-function lookupNeckRadius(meta: NeckSocketMeta, yGl: number, angle: number): number {
-  const hs = meta.profileHeights;
-  const rs = meta.profileRadii;
-  const nAng = rs[0].length;
+function lookupPolarProfile(profile: number[], angle: number): number {
+  const nAng = profile.length;
   const u = ((angle + Math.PI) / (2 * Math.PI)) * nAng - 0.5;
   const uFloor = Math.floor(u);
   const i0 = ((uFloor % nAng) + nAng) % nAng;
   const i1 = (i0 + 1) % nAng;
   const fa = u - uFloor;
-
-  const sampleRow = (row: number[]) => row[i0] * (1 - fa) + row[i1] * fa;
-  if (yGl <= hs[0]) return sampleRow(rs[0]);
-  if (yGl >= hs[hs.length - 1]) return sampleRow(rs[rs.length - 1]);
-  for (let k = 0; k < hs.length - 1; k += 1) {
-    if (yGl >= hs[k] && yGl <= hs[k + 1]) {
-      const ty = (yGl - hs[k]) / Math.max(hs[k + 1] - hs[k], 1e-5);
-      return sampleRow(rs[k]) * (1 - ty) + sampleRow(rs[k + 1]) * ty;
-    }
-  }
-  return 0.052;
+  return profile[i0] * (1 - fa) + profile[i1] * fa;
 }
 
-function sampleFaceSkinColorFromHead(templateRoot: Object3D): string | null {
+function smoothCircularProfile(values: number[], passes: number): number[] {
+  let cur = values.slice();
+  const n = cur.length;
+  for (let p = 0; p < passes; p += 1) {
+    const next = new Array<number>(n);
+    for (let i = 0; i < n; i += 1) {
+      next[i] = 0.25 * cur[(i - 1 + n) % n] + 0.5 * cur[i] + 0.25 * cur[(i + 1) % n];
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+interface HeadSkinSample {
+  skinHex: string;
+  hasBeard: boolean;
+}
+
+function sampleSkinProfileFromHead(templateRoot: Object3D): HeadSkinSample | null {
   templateRoot.updateMatrixWorld(true);
   const box = new Box3().setFromObject(templateRoot);
   const minY = box.min.y;
   const spanY = Math.max(box.max.y - minY, 0.05);
   const maxZ = box.max.z;
   const unit = spanY / TARGET_HEAD_HEIGHT;
+  const boxMidX = (box.min.x + box.max.x) * 0.5;
 
   let foundMesh: Mesh | null = null;
   templateRoot.traverse(node => {
@@ -270,17 +289,45 @@ function sampleFaceSkinColorFromHead(templateRoot: Object3D): string | null {
   const uv = mesh.geometry.getAttribute('uv');
   if (!pos || !uv) return null;
 
-  const samples: Array<{ luma: number; r: number; g: number; b: number }> = [];
+  // Estimate unbiased neck center from the bottom slice so we can isolate the bare neck cylinder
+  const neckXs: number[] = [];
+  const neckZs: number[] = [];
   const vTmp = new Vector3();
+  const yLo = minY + 0.002 * spanY;
+  const yHi = minY + 0.032 * spanY;
+  for (let i = 0; i < pos.count; i += 1) {
+    vTmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    if (vTmp.y >= yLo && vTmp.y <= yHi && Math.abs(vTmp.x - boxMidX) < 0.25 * spanY) {
+      neckXs.push(vTmp.x);
+      neckZs.push(vTmp.z);
+    }
+  }
+  let neckCx = boxMidX;
+  let neckCz = (box.min.z + box.max.z) * 0.5;
+  if (neckXs.length > 16) {
+    neckXs.sort((a, b) => a - b);
+    neckZs.sort((a, b) => a - b);
+    const i05 = Math.floor(neckXs.length * 0.05);
+    const i95 = Math.min(neckXs.length - 1, Math.floor(neckXs.length * 0.95));
+    neckCx = (neckXs[i05] + neckXs[i95]) * 0.5;
+    neckCz = (neckZs[i05] + neckZs[i95]) * 0.5;
+  }
+
+  const faceSamples: Array<{ luma: number; r: number; g: number; b: number }> = [];
+  const rawNeckSamples: Array<{ luma: number; r: number; g: number; b: number; isFrontJaw: boolean }> = [];
+
   for (let i = 0; i < pos.count; i += 1) {
     vTmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
     const yRel = (vTmp.y - minY) / spanY;
-    const ax = Math.abs(vTmp.x) / unit;
+    const ax = Math.abs(vTmp.x - neckCx) / unit;
     const zFront = (maxZ - vTmp.z) / unit;
+    const rNeck = Math.hypot((vTmp.x - neckCx) / unit, (vTmp.z - neckCz) / unit);
 
     const inCheeks = yRel > 0.36 && yRel < 0.52 && ax > 0.022 && ax < 0.056 && zFront < 0.055;
     const inForehead = yRel > 0.64 && yRel < 0.76 && ax < 0.042 && zFront < 0.048;
-    if (!inCheeks && !inForehead) continue;
+    const inBareNeck = yRel > 0.02 && yRel < 0.22 && rNeck < 0.078;
+    const inFrontJaw = yRel > 0.04 && yRel < 0.17 && ax < 0.048 && (vTmp.z - neckCz) / unit > 0.015;
+    if (!inCheeks && !inForehead && !inBareNeck && !inFrontJaw) continue;
 
     const u = Math.max(0, Math.min(1, uv.getX(i)));
     const v = Math.max(0, Math.min(1, uv.getY(i)));
@@ -291,31 +338,84 @@ function sampleFaceSkinColorFromHead(templateRoot: Object3D): string | null {
     const g = data[idx + 1];
     const b = data[idx + 2];
     const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (luma > 45 && luma < 248) {
-      samples.push({ luma, r, g, b });
+
+    if ((inCheeks || inForehead) && luma > 45 && luma < 248) {
+      faceSamples.push({ luma, r, g, b });
+    }
+    if (inBareNeck || inFrontJaw) {
+      rawNeckSamples.push({ luma, r, g, b, isFrontJaw: inFrontJaw });
     }
   }
 
-  if (samples.length < 12) return null;
-  samples.sort((a, b) => a.luma - b.luma);
-  // Average the 54th..64th percentile of cheek/forehead skin so the body matches the lit face brightness
-  // without bleaching out warm undertones or looking darker than the forehead and cheeks.
-  const lo = Math.floor(samples.length * 0.54);
-  const hi = Math.max(lo + 1, Math.floor(samples.length * 0.64));
-  let sr = 0;
-  let sg = 0;
-  let sb = 0;
-  for (let i = lo; i < hi; i += 1) {
-    sr += samples[i].r;
-    sg += samples[i].g;
-    sb += samples[i].b;
+  if (faceSamples.length < 12) return null;
+  faceSamples.sort((a, b) => a.luma - b.luma);
+  const fLo = Math.floor(faceSamples.length * 0.50);
+  const fHi = Math.max(fLo + 1, Math.floor(faceSamples.length * 0.62));
+  let fr = 0;
+  let fg = 0;
+  let fb = 0;
+  for (let i = fLo; i < fHi; i += 1) {
+    fr += faceSamples[i].r;
+    fg += faceSamples[i].g;
+    fb += faceSamples[i].b;
   }
-  const n = hi - lo;
-  const r = Math.min(244, Math.round((sr / n) * 1.00));
-  const g = Math.min(240, Math.round((sg / n) * 1.02));
-  const b = Math.min(236, Math.round((sb / n) * 1.04));
+  const fn = fHi - fLo;
+  fr /= fn;
+  fg /= fn;
+  fb /= fn;
+  const faceLuma = 0.299 * fr + 0.587 * fg + 0.114 * fb;
+
+  // Filter bare neck skin pixels strictly: reject dark beard hair, stubble, deep chin shadows, and dark hanging hair.
+  const cleanNeck: Array<{ luma: number; r: number; g: number; b: number }> = [];
+  let frontJawTotal = 0;
+  let frontJawDark = 0;
+  for (let i = 0; i < rawNeckSamples.length; i += 1) {
+    const s = rawNeckSamples[i];
+    if (s.isFrontJaw) {
+      frontJawTotal += 1;
+      if (s.luma < faceLuma * 0.52) frontJawDark += 1;
+    }
+    if (s.luma > faceLuma * 0.72 && s.luma < 245 && s.r > s.g * 1.03 && s.g >= s.b * 0.96) {
+      const dist = Math.hypot(s.r - fr, s.g - fg, s.b - fb);
+      if (dist < 65) {
+        cleanNeck.push({ luma: s.luma, r: s.r, g: s.g, b: s.b });
+      }
+    }
+  }
+
+  const hasBeard = frontJawTotal >= 20 && frontJawDark / frontJawTotal >= 0.22;
+
+  let outR = fr;
+  let outG = fg;
+  let outB = fb;
+  if (cleanNeck.length >= 20) {
+    cleanNeck.sort((a, b) => a.luma - b.luma);
+    // Use upper-middle lit bare neck skin (56th to 74th percentile) so hair shadows on the side of the neck
+    // do not darken the body while keeping the user's authentic warm bare neck tone.
+    const nLo = Math.floor(cleanNeck.length * 0.56);
+    const nHi = Math.max(nLo + 1, Math.floor(cleanNeck.length * 0.74));
+    let nr = 0;
+    let ng = 0;
+    let nb = 0;
+    for (let i = nLo; i < nHi; i += 1) {
+      nr += cleanNeck[i].r;
+      ng += cleanNeck[i].g;
+      nb += cleanNeck[i].b;
+    }
+    const nn = nHi - nLo;
+    nr /= nn;
+    ng /= nn;
+    nb /= nn;
+    outR = nr * 0.72 + fr * 0.28;
+    outG = ng * 0.72 + fg * 0.28;
+    outB = nb * 0.72 + fb * 0.28;
+  }
+
+  const r = Math.min(244, Math.round(outR));
+  const g = Math.min(240, Math.round(outG));
+  const b = Math.min(236, Math.round(outB));
   const hex = (v: number) => Math.max(0, v).toString(16).padStart(2, '0');
-  return `#${hex(r)}${hex(g)}${hex(b)}`;
+  return { skinHex: `#${hex(r)}${hex(g)}${hex(b)}`, hasBeard };
 }
 
 function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnisotropy: number) {
@@ -325,6 +425,7 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
   oldMat.map.anisotropy = maxAnisotropy;
   if (oldMat.normalMap) oldMat.normalMap.anisotropy = maxAnisotropy;
 
+  // Match envMapIntensity (0.78) and specularIntensity (0.45) to skinMat so the neck join never glows lighter!
   const phys = new MeshPhysicalMaterial({
     map: oldMat.map,
     normalMap: oldMat.normalMap ?? null,
@@ -337,7 +438,8 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
     sheen: 0.06,
     sheenRoughness: 0.58,
     sheenColor: new Color(0xffdfd4),
-    specularIntensity: 0.52,
+    specularIntensity: 0.45,
+    envMapIntensity: 0.78,
     ior: 1.40,
   });
 
@@ -351,13 +453,27 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-         float neckBlend = 1.0 - smoothstep(0.001, 0.022, vNeckRimDist);
-         diffuseColor.rgb = mix(diffuseColor.rgb, uBodySkin, neckBlend * 0.99);`,
+         float texLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         float bodyLuma = max(dot(uBodySkin, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+         // Keep dark beard bristles crisp while blending bare neck skin smoothly over 3.2 cm into uBodySkin.
+         float skinMask = smoothstep(bodyLuma * 0.30, bodyLuma * 0.66, texLuma);
+         float rawNeckBlend = 1.0 - smoothstep(0.001, 0.032, vNeckRimDist);
+         float rimForce = 1.0 - smoothstep(0.000, 0.0045, vNeckRimDist);
+         float neckBlend = max(rimForce, rawNeckBlend * skinMask);
+         diffuseColor.rgb = mix(diffuseColor.rgb, uBodySkin, neckBlend * 0.98);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         roughnessFactor = mix(roughnessFactor, 0.64, 1.0 - smoothstep(0.001, 0.022, vNeckRimDist));`,
+         roughnessFactor = mix(roughnessFactor, 0.64, 1.0 - smoothstep(0.001, 0.028, vNeckRimDist));`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         #ifdef USE_AOMAP
+           float rimAoFade = 1.0 - smoothstep(0.001, 0.026, vNeckRimDist);
+           reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, reflectedLight.indirectDiffuse / max(ambientOcclusion, 0.25), rimAoFade);
+         #endif`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -370,8 +486,8 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
         `vec3 sssTint = vec3(1.0, 0.35, 0.22);
          float dirLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
          float wrap = clamp(1.0 - dirLuma * 1.4, 0.0, 1.0);
-         float sssMask = smoothstep(0.001, 0.022, vNeckRimDist);
-         outgoingLight += diffuseColor.rgb * sssTint * (0.024 * wrap * sssMask);
+         float sssMask = smoothstep(0.001, 0.028, vNeckRimDist);
+         outgoingLight += diffuseColor.rgb * sssTint * (0.020 * wrap * sssMask);
          #include <opaque_fragment>`,
       );
   };
@@ -415,13 +531,102 @@ function stripBottomCapTriangles(geom: BufferGeometry, maxCapY: number) {
   geom.setIndex(new Uint32BufferAttribute(kept, 1));
 }
 
+interface BuiltWeldedHead {
+  group: Group;
+  neckProfile: number[];
+}
+
+function adaptMannequinNeckToProfile(gm: GenderMannequin, userProfile: number[] | null, bodyGirth: number) {
+  const geom = gm.bodyMesh.geometry;
+  const pos = geom.getAttribute('position');
+  const orig = gm.origBodyPos;
+  const count = pos.count;
+
+  if (!userProfile) {
+    for (let i = 0; i < count; i += 1) {
+      pos.setXYZ(i, orig[i * 3], orig[i * 3 + 1], orig[i * 3 + 2]);
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    return;
+  }
+
+  const meta = MANNEQUIN_NECK_META[gm.gender];
+  const tcx = meta.neckCenterX;
+  const tcz = meta.neckCenterZ;
+  const yJoin = meta.neckWeldY;
+  const rOuter = gm.gender === 'male' ? 0.095 : 0.084;
+  const invGirth = 1 / Math.max(bodyGirth, 0.5);
+
+  for (let i = 0; i < count; i += 1) {
+    const x = orig[i * 3];
+    const y = orig[i * 3 + 1];
+    const z = orig[i * 3 + 2];
+    if (y < 1.472) {
+      pos.setXYZ(i, x, y, z);
+      continue;
+    }
+    const dx = x - tcx;
+    const dz = z - tcz;
+    const r = Math.hypot(dx, dz);
+    if (r < 1e-4 || r > rOuter + 0.024) {
+      pos.setXYZ(i, x, y, z);
+      continue;
+    }
+    const radRaw = Math.max(0, Math.min(1, (rOuter + 0.02 - r) / 0.024));
+    const radW = radRaw * radRaw * (3 - 2 * radRaw);
+    if (radW < 1e-4) {
+      pos.setXYZ(i, x, y, z);
+      continue;
+    }
+    const ang = Math.atan2(dz, dx);
+    // Target radius in bodyMesh local space (girthGroup multiplies X and Z by bodyGirth)
+    const rTarget = lookupPolarProfile(userProfile, ang) * invGirth;
+    let rNew = r;
+    if (y <= yJoin + 0.002) {
+      const ty = Math.max(0, Math.min(1, (y - 1.472) / (yJoin + 0.002 - 1.472)));
+      const sy = ty * ty * (3 - 2 * ty);
+      rNew = r * (1 - sy * radW) + rTarget * (sy * radW);
+    } else {
+      rNew = Math.min(r, rTarget * 0.96);
+    }
+    pos.setXYZ(i, tcx + rNew * Math.cos(ang), y, tcz + rNew * Math.sin(ang));
+  }
+
+  pos.needsUpdate = true;
+  geom.computeVertexNormals();
+  // Smooth mannequin neck normals right along yJoin to match the head's outward cylinder normals
+  const nrm = geom.getAttribute('normal');
+  if (nrm) {
+    for (let i = 0; i < count; i += 1) {
+      const y = pos.getY(i);
+      const ady = Math.abs(y - yJoin);
+      if (ady < 0.009) {
+        const dx = pos.getX(i) - tcx;
+        const dz = pos.getZ(i) - tcz;
+        const r = Math.hypot(dx, dz);
+        if (r > 1e-4 && r < rOuter) {
+          const tn = 1 - ady / 0.009;
+          const wn = tn * tn * (3 - 2 * tn) * 0.85;
+          const nx = nrm.getX(i) * (1 - wn) + (dx / r) * wn;
+          const ny = nrm.getY(i) * (1 - wn) + 0.04 * wn;
+          const nz = nrm.getZ(i) * (1 - wn) + (dz / r) * wn;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          nrm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
+        }
+      }
+    }
+    nrm.needsUpdate = true;
+  }
+}
+
 function buildWeldedHeadForGender(
   templateRoot: Object3D,
   gender: Gender,
   bodySkinUniform: { value: Color },
   maxAnisotropy: number,
   bodyGirth: number,
-): Group {
+): BuiltWeldedHead {
   const meta = MANNEQUIN_NECK_META[gender];
   const group = new Group();
 
@@ -431,7 +636,7 @@ function buildWeldedHeadForGender(
   const scale = TARGET_HEAD_HEIGHT / rawH;
   const weldBaseY = TARGET_CROWN_Y - TARGET_HEAD_HEIGHT;
 
-  // Use 5th-to-95th percentile midpoint on the bottom neck slice so dense facial/beard triangles never bias neckCz!
+  // Use 5th-to-95th percentile midpoint on the bottom neck slice so dense facial/beard triangles never bias neckCz
   const boxMidX = (rawBox.min.x + rawBox.max.x) * 0.5;
   const yLo = rawBox.min.y + 0.002 * rawH;
   const yHi = rawBox.min.y + 0.030 * rawH;
@@ -463,11 +668,15 @@ function buildWeldedHeadForGender(
     neckCz = (sampleZs[i05] + sampleZs[i95]) * 0.5;
   }
 
-  const targetCx = meta.neckCenterX;
-  const targetCz = meta.neckCenterZ;
+  const worldCx = meta.neckCenterX * bodyGirth;
+  const worldCz = meta.neckCenterZ * bodyGirth;
   const yJoin = meta.neckWeldY;
 
   const clonedMeshes: Mesh[] = [];
+  const nAng = 36;
+  const userBins: number[][] = Array.from({ length: nAng }, () => []);
+  const rCap = gender === 'female' ? 0.068 : 0.076;
+
   templateRoot.traverse(node => {
     if (!(node as Mesh).isMesh) return;
     const srcMesh = node as Mesh;
@@ -475,24 +684,46 @@ function buildWeldedHeadForGender(
     geom.applyMatrix4(srcMesh.matrixWorld);
     const pos = geom.getAttribute('position');
     for (let i = 0; i < pos.count; i += 1) {
-      const xw = (pos.getX(i) - neckCx) * scale + targetCx;
+      const xw = (pos.getX(i) - neckCx) * scale + worldCx;
       const yw = (pos.getY(i) - rawBox.min.y) * scale + weldBaseY;
-      // Nudge head +5mm forward above yJoin so the chin overhangs the throat naturally while yJoin stays flush!
-      const fwdT = Math.max(0, Math.min(1, (yw - yJoin) / 0.018));
-      const fwdShift = 0.005 * fwdT * fwdT * (3 - 2 * fwdT);
-      const zw = (pos.getZ(i) - neckCz) * scale + targetCz + fwdShift;
+      const zw = (pos.getZ(i) - neckCz) * scale + worldCz;
       pos.setXYZ(i, xw, yw, zw);
+
+      if (yw >= yJoin + 0.001 && yw <= yJoin + 0.016) {
+        const dx = xw - worldCx;
+        const dz = zw - worldCz;
+        const r = Math.hypot(dx, dz);
+        if (r > 0.035 && r < rCap) {
+          const ang = Math.atan2(dz, dx);
+          const bi = Math.floor((((ang + Math.PI) / (2 * Math.PI)) * nAng) % nAng);
+          userBins[(bi + nAng) % nAng].push(r);
+        }
+      }
     }
-    // Remove downward-facing marching-cubes bottom cap faces before computing vertex normals so no dark crease forms!
     stripBottomCapTriangles(geom, weldBaseY + 0.0035);
     const clone = new Mesh(geom, srcMesh.material);
     clonedMeshes.push(clone);
     group.add(clone);
   });
 
-  const blendBand = 0.020;
-  const hMin = meta.profileHeights[0];
-  const hMax = meta.profileHeights[meta.profileHeights.length - 1];
+  // Compute smoothed 36-angle natural neck profile for this user, clamped gently around mannequin anatomy
+  const metaTopRow = meta.profileRadii[meta.profileRadii.length - 1];
+  const rawProfile: number[] = new Array<number>(nAng);
+  for (let bi = 0; bi < nAng; bi += 1) {
+    const ang = -Math.PI + (bi + 0.5) * ((2 * Math.PI) / nAng);
+    const rMeta = lookupPolarProfile(metaTopRow, ang) * bodyGirth;
+    const bin = userBins[bi];
+    if (bin.length >= 3) {
+      bin.sort((a, b) => a - b);
+      const med = bin[Math.floor(bin.length * 0.5)];
+      rawProfile[bi] = Math.max(rMeta * 0.78, Math.min(rMeta * 1.18, med));
+    } else {
+      rawProfile[bi] = rMeta;
+    }
+  }
+  const neckProfile = smoothCircularProfile(rawProfile, 4);
+
+  const blendBand = 0.016;
   for (const mesh of clonedMeshes) {
     const geom = mesh.geometry;
     const pos = geom.getAttribute('position');
@@ -502,39 +733,36 @@ function buildWeldedHeadForGender(
       let xw = pos.getX(i);
       let yw = pos.getY(i);
       let zw = pos.getZ(i);
-      const dx = xw - targetCx;
-      const dz = zw - targetCz;
+      const dx = xw - worldCx;
+      const dz = zw - worldCz;
       const r = Math.hypot(dx, dz);
       const ang = Math.atan2(dz, dx);
 
-      // Keep wide hanging hair strands outside the neck cylinder untouched in both geometry and color!
-      const rEdge = lookupNeckRadius(meta, Math.min(hMax, yJoin + 0.002), ang);
-      const rHairStart = rEdge + (gender === 'female' ? 0.004 : 0.008);
+      // Keep wide hanging hair strands outside the neck cylinder untouched in both geometry and color
+      const rEdge = lookupPolarProfile(neckProfile, ang);
+      const rHairStart = rEdge + (gender === 'female' ? 0.005 : 0.008);
       const tr = Math.max(0, Math.min(1, (r - rHairStart) / 0.012));
       const sr = tr * tr * (3 - 2 * tr);
 
       const dyJoin = yw - yJoin;
       if (dyJoin < blendBand && sr < 0.999) {
         if (dyJoin < 0) {
-          // Grazing tangent overlap below yJoin: glide smoothly along exact post-decimation body neck surface!
           const tSub = Math.max(0, Math.min(1, -dyJoin / Math.max(yJoin - weldBaseY, 0.004)));
-          const yComp = yJoin - 0.006 * tSub;
+          const yComp = yJoin - 0.005 * tSub;
           yw = yComp * (1 - sr) + yw * sr;
-          const tuck = 1.001 - 0.013 * tSub;
-          const rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, hMin), hMax), ang) * tuck * bodyGirth;
-          const tx = targetCx * bodyGirth + rBody * Math.cos(ang);
-          const tz = targetCz * bodyGirth + rBody * Math.sin(ang);
+          const rBody = rEdge * (1.0005 - 0.012 * tSub);
+          const tx = worldCx + rBody * Math.cos(ang);
+          const tz = worldCz + rBody * Math.sin(ang);
           xw = tx + (xw - tx) * sr;
           zw = tz + (zw - tz) * sr;
         } else {
-          // Above yJoin: smoothly transition from exact body neck cross-section to the user's scanned neck & jaw!
+          // Micro-seal onto the already-adapted user neck profile so the chin and beard are never pinched
           const ty = Math.max(0, Math.min(1, dyJoin / blendBand));
           const sy = ty * ty * (3 - 2 * ty);
           const keepOrig = 1 - (1 - sy) * (1 - sr);
-          let rBody = lookupNeckRadius(meta, Math.min(Math.max(yw, hMin), hMax), ang) * 1.001 * bodyGirth;
-          if (dyJoin > 0.008 && rBody > r) rBody = r;
-          const tx = targetCx * bodyGirth + rBody * Math.cos(ang);
-          const tz = targetCz * bodyGirth + rBody * Math.sin(ang);
+          const rBody = rEdge * 1.0005;
+          const tx = worldCx + rBody * Math.cos(ang);
+          const tz = worldCz + rBody * Math.sin(ang);
           xw = tx + (xw - tx) * keepOrig;
           zw = tz + (zw - tz) * keepOrig;
         }
@@ -547,24 +775,21 @@ function buildWeldedHeadForGender(
     pos.needsUpdate = true;
     geom.setAttribute('aNeckRimDist', new BufferAttribute(rimDist, 1));
     geom.computeVertexNormals();
-    // Smooth vertex normals right along the yJoin collar band toward pure outward cylinder normals so no lighting ridge appears!
     const nrm = geom.getAttribute('normal');
     if (nrm) {
       for (let i = 0; i < pos.count; i += 1) {
         const yw = pos.getY(i);
         const ady = Math.abs(yw - yJoin);
-        if (ady < 0.008) {
-          const dx = pos.getX(i) - targetCx * bodyGirth;
-          const dz = pos.getZ(i) - targetCz * bodyGirth;
+        if (ady < 0.009) {
+          const dx = pos.getX(i) - worldCx;
+          const dz = pos.getZ(i) - worldCz;
           const r = Math.hypot(dx, dz);
-          if (r > 1e-4 && r < 0.076 * bodyGirth) {
-            const tn = 1 - ady / 0.008;
+          if (r > 1e-4 && r < 0.082 * bodyGirth) {
+            const tn = 1 - ady / 0.009;
             const wn = tn * tn * (3 - 2 * tn) * 0.85;
-            const cyNx = dx / r;
-            const cyNz = dz / r;
-            const nx = nrm.getX(i) * (1 - wn) + cyNx * wn;
+            const nx = nrm.getX(i) * (1 - wn) + (dx / r) * wn;
             const ny = nrm.getY(i) * (1 - wn) + 0.04 * wn;
-            const nz = nrm.getZ(i) * (1 - wn) + cyNz * wn;
+            const nz = nrm.getZ(i) * (1 - wn) + (dz / r) * wn;
             const nLen = Math.hypot(nx, ny, nz) || 1;
             nrm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
           }
@@ -575,7 +800,20 @@ function buildWeldedHeadForGender(
     applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy);
   }
 
-  return group;
+  return { group, neckProfile };
+}
+
+const BODY_SLICE_MIN_Y = 0.84;
+const BODY_SLICE_STEP_Y = 0.02;
+const BODY_SLICE_COUNT = 25; // covers y = 0.84m .. 1.32m
+
+function interpBodySlice(y: number, values: Float32Array): number {
+  const f = (y - BODY_SLICE_MIN_Y) / BODY_SLICE_STEP_Y;
+  if (f <= 0) return values[0];
+  if (f >= values.length - 1) return values[values.length - 1];
+  const k = Math.floor(f);
+  const t = f - k;
+  return values[k] * (1 - t) + values[k + 1] * t;
 }
 
 function buildSpatialSkinDonor(bodyMesh: SkinnedMesh): SpatialSkinDonor {
@@ -592,10 +830,34 @@ function buildSpatialSkinDonor(bodyMesh: SkinnedMesh): SpatialSkinDonor {
   const skinIndices = new Float32Array(count * 4);
   const skinWeights = new Float32Array(count * 4);
 
+  const armLBones = new Set<number>();
+  const armRBones = new Set<number>();
+  const legLBones = new Set<number>();
+  const legRBones = new Set<number>();
+  const bones = bodyMesh.skeleton?.bones ?? [];
+  for (let b = 0; b < bones.length; b += 1) {
+    const key = normalizeBoneKey(bones[b].name);
+    if (key === 'UpperArmL' || key === 'LowerArmL' || key === 'HandL') armLBones.add(b);
+    else if (key === 'UpperArmR' || key === 'LowerArmR' || key === 'HandR') armRBones.add(b);
+    else if (key === 'UpperLegL' || key === 'LowerLegL' || key === 'FootL') legLBones.add(b);
+    else if (key === 'UpperLegR' || key === 'LowerLegR' || key === 'FootR') legRBones.add(b);
+  }
+
   const bucketMinY = 0;
   const bucketStepY = 0.05;
   const numBuckets = 40;
-  const buckets: number[][] = Array.from({ length: numBuckets }, () => []);
+  const makeBuckets = (): number[][] => Array.from({ length: numBuckets }, () => []);
+  const buckets = makeBuckets();
+  const bucketsTorsoPure = makeBuckets();
+  const bucketsArmLPure = makeBuckets();
+  const bucketsArmRPure = makeBuckets();
+  const bucketsLegLPure = makeBuckets();
+  const bucketsLegRPure = makeBuckets();
+
+  const torsoMaxXPos = new Float32Array(BODY_SLICE_COUNT).fill(0);
+  const torsoMaxXNeg = new Float32Array(BODY_SLICE_COUNT).fill(0);
+  const armMinXPos = new Float32Array(BODY_SLICE_COUNT).fill(9);
+  const armMinXNeg = new Float32Array(BODY_SLICE_COUNT).fill(9);
 
   for (let i = 0; i < count; i += 1) {
     const x = pos.getX(i);
@@ -607,20 +869,466 @@ function buildSpatialSkinDonor(bodyMesh: SkinnedMesh): SpatialSkinDonor {
     normals[i * 3] = nrm.getX(i);
     normals[i * 3 + 1] = nrm.getY(i);
     normals[i * 3 + 2] = nrm.getZ(i);
-    skinIndices[i * 4] = si.getX(i);
-    skinIndices[i * 4 + 1] = si.getY(i);
-    skinIndices[i * 4 + 2] = si.getZ(i);
-    skinIndices[i * 4 + 3] = si.getW(i);
-    skinWeights[i * 4] = sw.getX(i);
-    skinWeights[i * 4 + 1] = sw.getY(i);
-    skinWeights[i * 4 + 2] = sw.getZ(i);
-    skinWeights[i * 4 + 3] = sw.getW(i);
+
+    const i0 = si.getX(i);
+    const i1 = si.getY(i);
+    const i2 = si.getZ(i);
+    const i3 = si.getW(i);
+    const w0 = sw.getX(i);
+    const w1 = sw.getY(i);
+    const w2 = sw.getZ(i);
+    const w3 = sw.getW(i);
+    skinIndices[i * 4] = i0;
+    skinIndices[i * 4 + 1] = i1;
+    skinIndices[i * 4 + 2] = i2;
+    skinIndices[i * 4 + 3] = i3;
+    skinWeights[i * 4] = w0;
+    skinWeights[i * 4 + 1] = w1;
+    skinWeights[i * 4 + 2] = w2;
+    skinWeights[i * 4 + 3] = w3;
 
     const bi = Math.max(0, Math.min(numBuckets - 1, Math.floor((y - bucketMinY) / bucketStepY)));
     buckets[bi].push(i);
+
+    let wAL = 0;
+    let wAR = 0;
+    let wLL = 0;
+    let wLR = 0;
+    const idxArr = [i0, i1, i2, i3];
+    const wgtArr = [w0, w1, w2, w3];
+    for (let c = 0; c < 4; c += 1) {
+      const bw = wgtArr[c];
+      if (bw <= 0.001) continue;
+      const bIdx = idxArr[c];
+      if (armLBones.has(bIdx)) wAL += bw;
+      else if (armRBones.has(bIdx)) wAR += bw;
+      else if (legLBones.has(bIdx)) wLL += bw;
+      else if (legRBones.has(bIdx)) wLR += bw;
+    }
+
+    const isPureArmL = wAL > 0.85;
+    const isPureArmR = wAR > 0.85;
+    if (isPureArmL) bucketsArmLPure[bi].push(i);
+    else if (isPureArmR) bucketsArmRPure[bi].push(i);
+    else if (wAL + wAR < 0.05) bucketsTorsoPure[bi].push(i);
+
+    if (wLL > 0.85) bucketsLegLPure[bi].push(i);
+    else if (wLR > 0.85) bucketsLegRPure[bi].push(i);
+
+    if (y >= BODY_SLICE_MIN_Y - 0.025 && y <= BODY_SLICE_MIN_Y + (BODY_SLICE_COUNT - 1) * BODY_SLICE_STEP_Y + 0.025) {
+      const isNonArm = wAL < 0.5 && wAR < 0.5;
+      for (let s = 0; s < BODY_SLICE_COUNT; s += 1) {
+        const ys = BODY_SLICE_MIN_Y + s * BODY_SLICE_STEP_Y;
+        if (Math.abs(y - ys) >= 0.025) continue;
+        if (isNonArm) {
+          if (x > 0.08 && x > torsoMaxXPos[s]) torsoMaxXPos[s] = x;
+          if (-x > 0.08 && -x > torsoMaxXNeg[s]) torsoMaxXNeg[s] = -x;
+        }
+        if (isPureArmL && x > 0.05 && x < armMinXPos[s]) armMinXPos[s] = x;
+        if (isPureArmR && -x > 0.05 && -x < armMinXNeg[s]) armMinXNeg[s] = -x;
+      }
+    }
   }
 
-  return { bucketMinY, bucketStepY, buckets, positions, normals, skinIndices, skinWeights };
+  for (let s = 0; s < BODY_SLICE_COUNT; s += 1) {
+    if (torsoMaxXPos[s] <= 0) torsoMaxXPos[s] = 0.155;
+    if (torsoMaxXNeg[s] <= 0) torsoMaxXNeg[s] = 0.155;
+    if (armMinXPos[s] > 5) armMinXPos[s] = torsoMaxXPos[s] + 0.05;
+    if (armMinXNeg[s] > 5) armMinXNeg[s] = torsoMaxXNeg[s] + 0.05;
+  }
+
+  return {
+    bucketMinY,
+    bucketStepY,
+    buckets,
+    bucketsTorsoPure,
+    bucketsArmLPure,
+    bucketsArmRPure,
+    bucketsLegLPure,
+    bucketsLegRPure,
+    bodySliceMinY: BODY_SLICE_MIN_Y,
+    bodySliceStepY: BODY_SLICE_STEP_Y,
+    torsoMaxXPos,
+    torsoMaxXNeg,
+    armMinXPos,
+    armMinXNeg,
+    positions,
+    normals,
+    skinIndices,
+    skinWeights,
+  };
+}
+
+const SLEEVE_CUT_TOP_Y = 1.245;
+const SLEEVE_ISO_END_Y = 1.18;
+
+/**
+ * Separates any fused inner-sleeve-to-torso cloth bridge below the natural armpit gusset,
+ * stitches a watertight rounded seam ribbon along each cut lip so raised arms never expose holes,
+ * and returns a per-vertex limb region array (0 = torso, +1 = left arm, -1 = right arm).
+ */
+function separateFusedSleeveBridges(geom: BufferGeometry, donor: SpatialSkinDonor): Int8Array | null {
+  const posAttr = geom.getAttribute('position');
+  const origCount = posAttr.count;
+
+  // Skip sleeveless tops/tanks (no fabric extending into the arm corridor)
+  let maxArmX = 0;
+  for (let i = 0; i < origCount; i += 1) {
+    const gy = posAttr.getY(i);
+    if (gy >= 0.9 && gy <= 1.3) {
+      const ax = Math.abs(posAttr.getX(i));
+      if (ax > maxArmX) maxArmX = ax;
+    }
+  }
+  if (maxArmX < 0.22) return null;
+
+  // Build per-side split curves sitting inside the garment's front-back Z-thickness valley
+  // strictly between the mannequin torso surface and mannequin inner arm surface.
+  const buildSplitCurve = (sgn: 1 | -1): Float32Array => {
+    const torsoMax = sgn > 0 ? donor.torsoMaxXPos : donor.torsoMaxXNeg;
+    const armMin = sgn > 0 ? donor.armMinXPos : donor.armMinXNeg;
+    const raw = new Float32Array(BODY_SLICE_COUNT);
+
+    // Pre-bin garment vertices into the 25 Y slices for fast O(N) valley scanning
+    const sliceXs: number[][] = Array.from({ length: BODY_SLICE_COUNT }, () => []);
+    const sliceZs: number[][] = Array.from({ length: BODY_SLICE_COUNT }, () => []);
+    for (let i = 0; i < origCount; i += 1) {
+      const gy = posAttr.getY(i);
+      const sx = sgn * posAttr.getX(i);
+      if (sx < 0.12 || gy < BODY_SLICE_MIN_Y - 0.022 || gy > BODY_SLICE_MIN_Y + (BODY_SLICE_COUNT - 1) * BODY_SLICE_STEP_Y + 0.022) {
+        continue;
+      }
+      const gz = posAttr.getZ(i);
+      const sCenter = Math.round((gy - BODY_SLICE_MIN_Y) / BODY_SLICE_STEP_Y);
+      for (let ds = -1; ds <= 1; ds += 1) {
+        const s = sCenter + ds;
+        if (s < 0 || s >= BODY_SLICE_COUNT) continue;
+        if (Math.abs(gy - (BODY_SLICE_MIN_Y + s * BODY_SLICE_STEP_Y)) < 0.022) {
+          sliceXs[s].push(sx);
+          sliceZs[s].push(gz);
+        }
+      }
+    }
+
+    for (let s = 0; s < BODY_SLICE_COUNT; s += 1) {
+      const lo = torsoMax[s] + 0.012;
+      const hi = Math.max(lo + 0.004, armMin[s] - 0.01);
+      const defaultX = 0.5 * (lo + hi);
+      const xs = sliceXs[s];
+      const zs = sliceZs[s];
+      if (xs.length >= 20 && hi > lo + 0.004) {
+        let bestX = defaultX;
+        let bestScore = Infinity;
+        const steps = Math.max(2, Math.floor((hi - lo) / 0.005));
+        for (let st = 0; st <= steps; st += 1) {
+          const xc = lo + (hi - lo) * (st / steps);
+          let zMin = Infinity;
+          let zMax = -Infinity;
+          let hits = 0;
+          for (let k = 0; k < xs.length; k += 1) {
+            if (Math.abs(xs[k] - xc) < 0.006) {
+              const zv = zs[k];
+              if (zv < zMin) zMin = zv;
+              if (zv > zMax) zMax = zv;
+              hits += 1;
+            }
+          }
+          const thick = hits >= 2 ? zMax - zMin : 0;
+          const score = thick + 0.25 * Math.abs(xc - defaultX);
+          if (score < bestScore) {
+            bestScore = score;
+            bestX = xc;
+          }
+        }
+        raw[s] = bestX;
+      } else {
+        raw[s] = defaultX;
+      }
+    }
+
+    const smooth = new Float32Array(BODY_SLICE_COUNT);
+    for (let s = 0; s < BODY_SLICE_COUNT; s += 1) {
+      const a = raw[Math.max(0, s - 1)];
+      const b = raw[s];
+      const c = raw[Math.min(BODY_SLICE_COUNT - 1, s + 1)];
+      smooth[s] = Math.max(torsoMax[s] + 0.01, Math.min((a + b + c) / 3, armMin[s] - 0.008));
+    }
+    return smooth;
+  };
+
+  const splitPos = buildSplitCurve(1);
+  const splitNeg = buildSplitCurve(-1);
+
+  const region = new Int8Array(origCount);
+  for (let i = 0; i < origCount; i += 1) {
+    const gx = posAttr.getX(i);
+    const gy = posAttr.getY(i);
+    if (gx > interpBodySlice(gy, splitPos)) region[i] = 1;
+    else if (gx < -interpBodySlice(gy, splitNeg)) region[i] = -1;
+  }
+
+  const indexAttr = geom.getIndex();
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(origCount / 3);
+  if (triCount === 0) return region;
+
+  const keptTris: number[] = [];
+  // Four cut lip vertex sets: [sidePos_arm, sidePos_torso, sideNeg_arm, sideNeg_torso]
+  const lipSets: [Set<number>, Set<number>, Set<number>, Set<number>] = [
+    new Set(), new Set(), new Set(), new Set(),
+  ];
+  let droppedCount = 0;
+
+  for (let t = 0; t < triCount; t += 1) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    const r0 = region[i0];
+    const r1 = region[i1];
+    const r2 = region[i2];
+    if (r0 !== r1 || r1 !== r2) {
+      const cy = (posAttr.getY(i0) + posAttr.getY(i1) + posAttr.getY(i2)) / 3;
+      if (cy < SLEEVE_CUT_TOP_Y) {
+        droppedCount += 1;
+        const sideIsPos = r0 === 1 || r1 === 1 || r2 === 1;
+        const baseSlot = sideIsPos ? 0 : 2;
+        const triVerts = [i0, i1, i2];
+        const triRegs = [r0, r1, r2];
+        for (let k = 0; k < 3; k += 1) {
+          lipSets[baseSlot + (triRegs[k] !== 0 ? 0 : 1)].add(triVerts[k]);
+        }
+        continue;
+      }
+    }
+    keptTris.push(i0, i1, i2);
+  }
+
+  if (droppedCount === 0) return region;
+
+  // Track which original vertices remain attached to at least one kept face
+  const usedInKept = new Uint8Array(origCount);
+  for (let k = 0; k < keptTris.length; k += 1) {
+    usedInKept[keptTris[k]] = 1;
+  }
+
+  const uvAttr = geom.getAttribute('uv');
+  const colAttr = geom.getAttribute('color');
+  let hasDualAtlas = false;
+  if (uvAttr) {
+    const sampleStep = Math.max(1, Math.floor(uvAttr.count / 200));
+    for (let i = 0; i < uvAttr.count; i += sampleStep) {
+      if (uvAttr.getX(i) > 0.58) {
+        hasDualAtlas = true;
+        break;
+      }
+    }
+  }
+
+  const newPos: number[] = [];
+  const newUvs: number[] = [];
+  const newColors: number[] = [];
+  const newRegs: number[] = [];
+  const extraTris: number[] = [];
+  const colItemSize = colAttr ? colAttr.itemSize : 0;
+
+  const lipMeta: Array<{ side: 1 | -1; reg: number }> = [
+    { side: 1, reg: 1 },
+    { side: 1, reg: 0 },
+    { side: -1, reg: -1 },
+    { side: -1, reg: 0 },
+  ];
+
+  for (let slot = 0; slot < 4; slot += 1) {
+    const { side, reg } = lipMeta[slot];
+    const validVerts: number[] = [];
+    for (const vi of lipSets[slot]) {
+      if (usedInKept[vi]) validVerts.push(vi);
+    }
+    if (validVerts.length < 6) continue;
+
+    // Split lip into front (+Z) and back (-Z) chains using local 2.5cm Y-slice midpoint
+    const zMinByBin = new Map<number, number>();
+    const zMaxByBin = new Map<number, number>();
+    for (const vi of validVerts) {
+      const bin = Math.round(posAttr.getY(vi) / 0.025);
+      const zv = posAttr.getZ(vi);
+      const curMin = zMinByBin.get(bin);
+      const curMax = zMaxByBin.get(bin);
+      if (curMin === undefined || zv < curMin) zMinByBin.set(bin, zv);
+      if (curMax === undefined || zv > curMax) zMaxByBin.set(bin, zv);
+    }
+
+    const frontChain: number[] = [];
+    const backChain: number[] = [];
+    for (const vi of validVerts) {
+      const bin = Math.round(posAttr.getY(vi) / 0.025);
+      const zMid = 0.5 * ((zMinByBin.get(bin) ?? 0) + (zMaxByBin.get(bin) ?? 0));
+      if (posAttr.getZ(vi) >= zMid) frontChain.push(vi);
+      else backChain.push(vi);
+    }
+    if (frontChain.length < 2 || backChain.length < 2) continue;
+
+    frontChain.sort((a, b) => posAttr.getY(a) - posAttr.getY(b));
+    backChain.sort((a, b) => posAttr.getY(a) - posAttr.getY(b));
+
+    const pairs: Array<[number, number]> = [];
+    let fi = 0;
+    let bi = 0;
+    while (fi < frontChain.length && bi < backChain.length) {
+      const f0 = frontChain[fi];
+      const b0 = backChain[bi];
+      if (Math.abs(posAttr.getY(f0) - posAttr.getY(b0)) <= 0.06) {
+        pairs.push([f0, b0]);
+      }
+      if (fi === frontChain.length - 1 && bi === backChain.length - 1) break;
+      if (
+        bi === backChain.length - 1
+        || (fi < frontChain.length - 1 && posAttr.getY(frontChain[fi + 1]) <= posAttr.getY(backChain[bi + 1]))
+      ) {
+        fi += 1;
+      } else {
+        bi += 1;
+      }
+    }
+    if (pairs.length < 2) continue;
+
+    const armMinArr = side > 0 ? donor.armMinXPos : donor.armMinXNeg;
+    const torsoMaxArr = side > 0 ? donor.torsoMaxXPos : donor.torsoMaxXNeg;
+    const midIndices: number[] = [];
+
+    for (let k = 0; k < pairs.length; k += 1) {
+      const [f0, b0] = pairs[k];
+      const my = 0.5 * (posAttr.getY(f0) + posAttr.getY(b0));
+      const mz = 0.5 * (posAttr.getZ(f0) + posAttr.getZ(b0));
+      const baseX = 0.5 * (posAttr.getX(f0) + posAttr.getX(b0));
+      const mx = reg !== 0
+        ? side * Math.min(Math.abs(baseX), interpBodySlice(my, armMinArr) - 0.015)
+        : side * Math.max(Math.abs(baseX), interpBodySlice(my, torsoMaxArr) + 0.012);
+
+      const newIdx = origCount + newRegs.length;
+      newPos.push(mx, my, mz);
+      newRegs.push(reg);
+      if (uvAttr) {
+        if (hasDualAtlas) {
+          // Sample seamless, shadow-free woven fabric from the back-atlas quadrant
+          newUvs.push(0.75, 0.5);
+        } else {
+          newUvs.push(uvAttr.getX(f0), uvAttr.getY(f0));
+        }
+      }
+      if (colAttr) {
+        newColors.push(colAttr.getX(f0), colAttr.getY(f0), colAttr.getZ(f0));
+        if (colItemSize === 4) newColors.push(colAttr.getW(f0));
+      }
+      midIndices.push(newIdx);
+    }
+
+    const getCoord = (vi: number, axis: 0 | 1 | 2): number => {
+      if (vi < origCount) {
+        return axis === 0 ? posAttr.getX(vi) : axis === 1 ? posAttr.getY(vi) : posAttr.getZ(vi);
+      }
+      return newPos[(vi - origCount) * 3 + axis];
+    };
+
+    const wantX = reg !== 0 ? -side : side;
+    const emitRibbonTri = (v0: number, v1: number, v2: number) => {
+      if (v0 === v1 || v1 === v2 || v0 === v2) return;
+      const e1y = getCoord(v1, 1) - getCoord(v0, 1);
+      const e1z = getCoord(v1, 2) - getCoord(v0, 2);
+      const e2y = getCoord(v2, 1) - getCoord(v0, 1);
+      const e2z = getCoord(v2, 2) - getCoord(v0, 2);
+      const nx = e1y * e2z - e1z * e2y;
+      if (nx * wantX < 0) extraTris.push(v0, v2, v1);
+      else extraTris.push(v0, v1, v2);
+    };
+
+    for (let k = 0; k < pairs.length - 1; k += 1) {
+      const [f0, b0] = pairs[k];
+      const [f1, b1] = pairs[k + 1];
+      if (Math.abs(posAttr.getY(f1) - posAttr.getY(f0)) > 0.055 || Math.abs(posAttr.getY(b1) - posAttr.getY(b0)) > 0.055) {
+        continue;
+      }
+      const m0 = midIndices[k];
+      const m1 = midIndices[k + 1];
+      emitRibbonTri(f0, m0, m1);
+      emitRibbonTri(f0, m1, f1);
+      emitRibbonTri(m0, b0, b1);
+      emitRibbonTri(m0, b1, m1);
+    }
+  }
+
+  const addedVerts = newRegs.length;
+  const totalVerts = origCount + addedVerts;
+  const mergedReg = new Int8Array(totalVerts);
+  mergedReg.set(region, 0);
+  for (let i = 0; i < addedVerts; i += 1) mergedReg[origCount + i] = newRegs[i];
+
+  if (addedVerts > 0) {
+    const outPos = new Float32Array(totalVerts * 3);
+    for (let i = 0; i < origCount; i += 1) {
+      outPos[i * 3] = posAttr.getX(i);
+      outPos[i * 3 + 1] = posAttr.getY(i);
+      outPos[i * 3 + 2] = posAttr.getZ(i);
+    }
+    outPos.set(newPos, origCount * 3);
+    geom.setAttribute('position', new Float32BufferAttribute(outPos, 3));
+
+    if (uvAttr) {
+      const outUv = new Float32Array(totalVerts * 2);
+      for (let i = 0; i < origCount; i += 1) {
+        outUv[i * 2] = uvAttr.getX(i);
+        outUv[i * 2 + 1] = uvAttr.getY(i);
+      }
+      outUv.set(newUvs, origCount * 2);
+      const uvBuf = new Float32BufferAttribute(outUv, 2);
+      geom.setAttribute('uv', uvBuf);
+      geom.setAttribute('uv1', uvBuf);
+    }
+    if (colAttr) {
+      const outCol = new Float32Array(totalVerts * colItemSize);
+      for (let i = 0; i < origCount; i += 1) {
+        outCol[i * colItemSize] = colAttr.getX(i);
+        outCol[i * colItemSize + 1] = colAttr.getY(i);
+        outCol[i * colItemSize + 2] = colAttr.getZ(i);
+        if (colItemSize === 4) outCol[i * colItemSize + 3] = colAttr.getW(i);
+      }
+      outCol.set(newColors, origCount * colItemSize);
+      geom.setAttribute('color', new Float32BufferAttribute(outCol, colItemSize));
+    }
+    // Remove stale tangent or extra attributes whose length no longer matches totalVerts
+    for (const attrName of Object.keys(geom.attributes)) {
+      if (attrName !== 'position' && attrName !== 'uv' && attrName !== 'uv1' && attrName !== 'color' && attrName !== 'normal') {
+        geom.deleteAttribute(attrName);
+      }
+    }
+    geom.deleteAttribute('normal');
+  }
+
+  const finalIdx = new Uint32Array(keptTris.length + extraTris.length);
+  finalIdx.set(keptTris, 0);
+  finalIdx.set(extraTris, keptTris.length);
+  geom.setIndex(new Uint32BufferAttribute(finalIdx, 1));
+  return mergedReg;
+}
+
+/** Detect split trouser/shorts legs (not skirts) so left and right legs receive isolated bone weights below crotch. */
+function detectSplitBottomLegs(geom: BufferGeometry): boolean {
+  const pos = geom.getAttribute('position');
+  let lowerCount = 0;
+  let centerCount = 0;
+  let minY = Infinity;
+  for (let i = 0; i < pos.count; i += 1) {
+    const gy = pos.getY(i);
+    if (gy < minY) minY = gy;
+  }
+  const probeLo = Math.max(minY + 0.04, 0.25);
+  const probeHi = Math.min(probeLo + 0.22, 0.68);
+  for (let i = 0; i < pos.count; i += 1) {
+    const gy = pos.getY(i);
+    if (gy < probeLo || gy > probeHi) continue;
+    lowerCount += 1;
+    if (Math.abs(pos.getX(i)) < 0.015) centerCount += 1;
+  }
+  return lowerCount > 40 && centerCount / lowerCount < 0.015;
 }
 
 function bindGarmentGeometryToSkeleton(
@@ -629,7 +1337,7 @@ function bindGarmentGeometryToSkeleton(
   donor: SpatialSkinDonor,
   skeleton: Skeleton,
   material: MeshStandardMaterial,
-  _category: Category,
+  category: Category,
 ): GarmentMeshRecord {
   const geom = srcGeom.clone();
   geom.applyMatrix4(worldMat);
@@ -637,32 +1345,55 @@ function bindGarmentGeometryToSkeleton(
   if (uv0 && !geom.getAttribute('uv1')) {
     geom.setAttribute('uv1', uv0);
   }
+
+  let sleeveRegion: Int8Array | null = null;
+  let splitLegs = false;
+  if (category === 'tops' || category === 'outerwear') {
+    sleeveRegion = separateFusedSleeveBridges(geom, donor);
+  } else if (category === 'bottoms') {
+    splitLegs = detectSplitBottomLegs(geom);
+  }
+
   const pos = geom.getAttribute('position');
   const vCount = pos.count;
   const pristinePos = new Float32Array(vCount * 3);
   const outIdx = new Uint16Array(vCount * 4);
   const outWgt = new Float32Array(vCount * 4);
 
-  const { bucketMinY, bucketStepY, buckets, positions, skinIndices, skinWeights } = donor;
+  const {
+    bucketMinY,
+    bucketStepY,
+    buckets,
+    bucketsTorsoPure,
+    bucketsArmLPure,
+    bucketsArmRPure,
+    bucketsLegLPure,
+    bucketsLegRPure,
+    positions,
+    skinIndices,
+    skinWeights,
+  } = donor;
   const maxB = buckets.length - 1;
+  const kTop = 10;
+  const nearV = new Int32Array(kTop);
+  const nearD2 = new Float64Array(kTop);
+  const boneAccum = new Map<number, number>();
 
-  for (let i = 0; i < vCount; i += 1) {
-    const gx = pos.getX(i);
-    const gy = pos.getY(i);
-    const gz = pos.getZ(i);
-    pristinePos[i * 3] = gx;
-    pristinePos[i * 3 + 1] = gy;
-    pristinePos[i * 3 + 2] = gz;
-
+  const accumulateFromBuckets = (
+    bucketSet: number[][],
+    gx: number,
+    gy: number,
+    gz: number,
+    blendWeight: number,
+  ): number => {
+    nearV.fill(-1);
+    nearD2.fill(Infinity);
     const bCenter = Math.max(0, Math.min(maxB, Math.floor((gy - bucketMinY) / bucketStepY)));
-    const kTop = 12;
-    const nearV = new Int32Array(kTop).fill(-1);
-    const nearD2 = new Float64Array(kTop).fill(Infinity);
 
     for (let db = -2; db <= 2; db += 1) {
       const bi = bCenter + db;
       if (bi < 0 || bi > maxB) continue;
-      const list = buckets[bi];
+      const list = bucketSet[bi];
       for (let k = 0; k < list.length; k += 1) {
         const vi = list[k];
         const dx = gx - positions[vi * 3];
@@ -682,11 +1413,25 @@ function bindGarmentGeometryToSkeleton(
       }
     }
 
-    const boneAccum = new Map<number, number>();
+    let found = 0;
+    let localTotal = 0;
     for (let m = 0; m < kTop; m += 1) {
       const vi = nearV[m];
       if (vi < 0) continue;
+      found += 1;
       const wSpatial = 1 / (nearD2[m] + 0.0025);
+      for (let c = 0; c < 4; c += 1) {
+        const bw = skinWeights[vi * 4 + c];
+        if (bw > 0.001) localTotal += bw * wSpatial;
+      }
+    }
+    if (found < 2 || localTotal <= 1e-9) return 0;
+
+    const normScale = blendWeight / localTotal;
+    for (let m = 0; m < kTop; m += 1) {
+      const vi = nearV[m];
+      if (vi < 0) continue;
+      const wSpatial = (1 / (nearD2[m] + 0.0025)) * normScale;
       for (let c = 0; c < 4; c += 1) {
         const bw = skinWeights[vi * 4 + c];
         if (bw > 0.001) {
@@ -694,6 +1439,48 @@ function bindGarmentGeometryToSkeleton(
           boneAccum.set(bi, (boneAccum.get(bi) ?? 0) + bw * wSpatial);
         }
       }
+    }
+    return found;
+  };
+
+  for (let i = 0; i < vCount; i += 1) {
+    const gx = pos.getX(i);
+    const gy = pos.getY(i);
+    const gz = pos.getZ(i);
+    pristinePos[i * 3] = gx;
+    pristinePos[i * 3 + 1] = gy;
+    pristinePos[i * 3 + 2] = gz;
+
+    boneAccum.clear();
+    if (sleeveRegion && gy < SLEEVE_CUT_TOP_Y) {
+      const reg = sleeveRegion[i];
+      const isoSet = reg === 1 ? bucketsArmLPure : reg === -1 ? bucketsArmRPure : bucketsTorsoPure;
+      if (gy < SLEEVE_ISO_END_Y) {
+        if (accumulateFromBuckets(isoSet, gx, gy, gz, 1) === 0) {
+          accumulateFromBuckets(buckets, gx, gy, gz, 1);
+        }
+      } else {
+        // Smoothly ramp from pure limb isolation into full-body donor right at SLEEVE_CUT_TOP_Y
+        // so uncut armpit triangles never bridge a sudden jump in bone weights.
+        const rawT = (gy - SLEEVE_ISO_END_Y) / (SLEEVE_CUT_TOP_Y - SLEEVE_ISO_END_Y);
+        const t = rawT * rawT * (3 - 2 * rawT);
+        const gotIso = accumulateFromBuckets(isoSet, gx, gy, gz, 1 - t);
+        accumulateFromBuckets(buckets, gx, gy, gz, gotIso > 0 ? t : 1);
+      }
+    } else if (splitLegs && gy < 0.74) {
+      const isoSet = gx >= 0 ? bucketsLegLPure : bucketsLegRPure;
+      if (gy < 0.68) {
+        if (accumulateFromBuckets(isoSet, gx, gy, gz, 1) === 0) {
+          accumulateFromBuckets(buckets, gx, gy, gz, 1);
+        }
+      } else {
+        const rawT = (gy - 0.68) / 0.06;
+        const t = rawT * rawT * (3 - 2 * rawT);
+        const gotIso = accumulateFromBuckets(isoSet, gx, gy, gz, 1 - t);
+        accumulateFromBuckets(buckets, gx, gy, gz, gotIso > 0 ? t : 1);
+      }
+    } else {
+      accumulateFromBuckets(buckets, gx, gy, gz, 1);
     }
 
     const sortedBones = Array.from(boneAccum.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4);
@@ -895,6 +1682,12 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Mesh
 
   const geom = bm.geometry;
   const pos = geom.getAttribute('position');
+  const origBodyPos = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    origBodyPos[i * 3] = pos.getX(i);
+    origBodyPos[i * 3 + 1] = pos.getY(i);
+    origBodyPos[i * 3 + 2] = pos.getZ(i);
+  }
   const idxAttr = geom.getIndex();
   const origBodyIndices = idxAttr
     ? Uint32Array.from(idxAttr.array as ArrayLike<number>)
@@ -950,6 +1743,7 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Mesh
     shoulderPos,
     headRestPos,
     headRestWorldInv,
+    origBodyPos,
     origBodyIndices,
     triFlags,
     currentBodyMask: -1,
@@ -1063,6 +1857,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   addLight(0xffffff, 0.65, -1.6, 2.5, -2.6);
 
   const bodySkinUniform = { value: new Color(DEFAULT_SKIN_COLOR) };
+  const jawShadowUniform = { value: 0.0 };
+  const jawNeckCenterZUniform = { value: MANNEQUIN_NECK_META.male.neckCenterZ };
   const skinMat = new MeshPhysicalMaterial({
     color: new Color(DEFAULT_SKIN_COLOR),
     vertexColors: true,
@@ -1076,6 +1872,26 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     ior: 1.40,
     side: DoubleSide,
   });
+  skinMat.onBeforeCompile = shader => {
+    shader.uniforms.uJawShadow = jawShadowUniform;
+    shader.uniforms.uJawNeckCz = jawNeckCenterZUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBodyRestPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyRestPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBodyRestPos;\nuniform float uJawShadow;\nuniform float uJawNeckCz;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         if (uJawShadow > 0.001) {
+           float yShade = smoothstep(1.495, 1.538, vBodyRestPos.y) * (1.0 - smoothstep(1.540, 1.555, vBodyRestPos.y));
+           float frontShade = smoothstep(uJawNeckCz + 0.004, uJawNeckCz + 0.048, vBodyRestPos.z);
+           float sideShade = 1.0 - smoothstep(0.036, 0.078, abs(vBodyRestPos.x));
+           float jawAo = clamp(uJawShadow * yShade * frontShade * sideShade, 0.0, 0.35);
+           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.84, 0.76, 0.71), jawAo);
+         }`,
+      );
+  };
 
   const wovenNormalTex = createWovenNormalTexture();
   const brushedMetalTex = createBrushedMetalTexture();
@@ -1203,9 +2019,15 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
 
   function remountHeadForActiveGender() {
     disposeMountedHead();
-    if (templateHeadRoot && genderRigs[activeGender]) {
-      mountedHeadGroup = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy, bodyGirth);
+    const activeRig = genderRigs[activeGender];
+    jawNeckCenterZUniform.value = MANNEQUIN_NECK_META[activeGender].neckCenterZ;
+    if (templateHeadRoot && activeRig) {
+      const built = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy, bodyGirth);
+      mountedHeadGroup = built.group;
+      adaptMannequinNeckToProfile(activeRig, built.neckProfile, bodyGirth);
       headPoseGroup.add(mountedHeadGroup);
+    } else if (activeRig) {
+      adaptMannequinNeckToProfile(activeRig, null, bodyGirth);
     }
     refreshOcclusionAndLayering();
     needsRender = true;
@@ -1418,12 +2240,15 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
       disposeTemplateHead();
       skinMat.color.set(DEFAULT_SKIN_COLOR);
       bodySkinUniform.value.set(DEFAULT_SKIN_COLOR);
+      jawShadowUniform.value = 0.0;
+      const activeRig = genderRigs[activeGender];
+      if (activeRig) adaptMannequinNeckToProfile(activeRig, null, bodyGirth);
       refreshOcclusionAndLayering();
       needsRender = true;
       return;
     }
 
-    // Automatically tint the realistic mannequin body to match the user's sampled neck skin tone!
+    // Automatically tint the realistic mannequin body to match the user's sampled neck skin tone
     skinMat.color.set(avatarHead.neckSkinHex);
     bodySkinUniform.value.set(avatarHead.neckSkinHex);
     needsRender = true;
@@ -1434,10 +2259,12 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
         if (disposed || token !== headLoadToken) return;
         disposeTemplateHead();
         templateHeadRoot = gltf.scene;
-        // Sample true illuminated cheek & forehead skin directly from the 4K head texture so beard/jaw shadow never darkens the body!
-        const faceSkinHex = sampleFaceSkinColorFromHead(templateHeadRoot) ?? avatarHead.neckSkinHex;
-        skinMat.color.set(faceSkinHex);
-        bodySkinUniform.value.set(faceSkinHex);
+        // Sample real bare neck skin (filtering out dark beard hairs and hanging hair) and detect beard presence
+        const sampled = sampleSkinProfileFromHead(templateHeadRoot);
+        const neckSkinHex = sampled?.skinHex ?? avatarHead.neckSkinHex;
+        skinMat.color.set(neckSkinHex);
+        bodySkinUniform.value.set(neckSkinHex);
+        jawShadowUniform.value = sampled?.hasBeard ? 0.24 : 0.09;
         remountHeadForActiveGender();
         applyPose();
       },

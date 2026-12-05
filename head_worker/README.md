@@ -49,7 +49,7 @@ None of this is in the repository. The folder `models/` is in `.gitignore`.
 | Build | What is sent to OpenAI's image model |
 | --- | --- |
 | Head | The face photos, to redraw them as even studio photos (three calls). Then the redrawn photos, to draw two side views and a back view (three calls). |
-| Garment | The clothing photo, but only when it is not a clean cutout with a transparent background yet (one call). |
+| Garment | The clothing photo is sent to OpenAI's image model when it is not a clean cutout with a transparent background yet (one call). While the 3D mesh is built, a small preview of the cutout is also sent once to `gpt-6-luna` to classify its category and cut for 3D fitting. |
 
 Everything else runs on this computer. OpenAI bills every call.
 

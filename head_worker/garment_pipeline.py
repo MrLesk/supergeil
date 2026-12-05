@@ -8,6 +8,7 @@ Given any uploaded clothing photo (RGBA studio cutout like hoodie.png, or raw ph
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 from pathlib import Path
@@ -40,19 +41,120 @@ def guess_garment_category(filename: str, rgba: np.ndarray) -> str:
     if any(k in lower for k in ("hoodie", "sweatshirt", "tee", "shirt", "top", "sweater", "knit", "crew", "polo")):
         return "tops"
 
-    # Fallback geometry heuristic: check if lower half splits into two trouser legs
+    # Fallback geometry heuristic: true trousers or shorts split into exactly 2 leg columns
+    # with an empty transparent center gap (unlike a long-sleeved shirt, which has 3 columns
+    # and solid fabric filling the center torso).
     alpha = rgba[:, :, 3] > 100
     ys, xs = np.nonzero(alpha)
     if len(ys) > 500:
-        y0, y1 = ys.min(), ys.max()
+        y0, y1 = int(ys.min()), int(ys.max())
+        x0, x1 = int(xs.min()), int(xs.max())
         h = max(y1 - y0, 1)
-        w = max(xs.max() - xs.min(), 1)
-        lower_row = alpha[int(y0 + 0.78 * h), :]
-        # Count transitions in lower row (2 separate trouser legs -> >= 4 transitions)
-        transitions = int(np.sum(np.abs(np.diff(lower_row.astype(np.int8)))))
-        if transitions >= 4 and (h / w) > 1.05:
+        w = max(x1 - x0, 1)
+        xc = (x0 + x1) // 2
+        half_c = max(4, int(0.07 * w))
+        two_leg_votes = 0
+        for frac in (0.74, 0.78, 0.82):
+            row = alpha[min(alpha.shape[0] - 1, int(y0 + frac * h)), :]
+            padded = np.concatenate([[False], row, [False]])
+            starts = np.flatnonzero((~padded[:-1]) & padded[1:])
+            ends = np.flatnonzero(padded[:-1] & (~padded[1:]))
+            # Ignore tiny 1-3px dust specks when counting solid horizontal columns
+            runs = [e - s for s, e in zip(starts, ends) if (e - s) >= max(4, int(0.04 * w))]
+            center_fill = float(row[max(0, xc - half_c) : min(len(row), xc + half_c)].mean())
+            if len(runs) == 2 and center_fill < 0.15:
+                two_leg_votes += 1
+        if two_leg_votes >= 2 and (h / w) > 0.85:
             return "bottoms"
     return "tops"
+
+
+GARMENT_CLASSIFY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": ["tops", "outerwear", "bottoms"]},
+        "sub_type": {
+            "type": "string",
+            "enum": [
+                "long_sleeve_top",
+                "short_sleeve_top",
+                "sleeveless_top",
+                "jacket",
+                "long_coat",
+                "trousers",
+                "shorts",
+                "skirt",
+            ],
+        },
+    },
+    "required": ["category", "sub_type"],
+    "additionalProperties": False,
+}
+
+
+def classify_garment_with_vision(rgba: np.ndarray, api_key: str) -> tuple[str, str] | None:
+    """Classify garment category and cut using gpt-6-luna on a compact cutout preview (runs in parallel with Hunyuan3D)."""
+    if not api_key:
+        return None
+    try:
+        # Composite onto light neutral background and shrink to 512px for a fast ~1s vision response
+        pil_rgba = Image.fromarray(rgba, mode="RGBA")
+        pil_rgba.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        bg = Image.new("RGB", pil_rgba.size, (235, 235, 235))
+        bg.paste(pil_rgba, mask=pil_rgba.split()[3])
+        buf = io.BytesIO()
+        bg.save(buf, format="JPEG", quality=85)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        client = OpenAI(api_key=api_key, timeout=14.0)
+        res = client.responses.create(
+            model="gpt-6-luna",
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "Classify this single clothing item for 3D mannequin fitting. "
+                                "Hoodies, sweaters, button-up shirts, polo shirts, T-shirts, and tank tops are 'tops'. "
+                                "Coats, trench coats, parkas, jackets, blazers, and zip cardigans are 'outerwear'. "
+                                "Trousers, jeans, chinos, leggings, shorts, and skirts are 'bottoms'. "
+                                "Pick the closest matching category and sub_type."
+                            ),
+                        },
+                        {
+                            "type": "input_image",
+                            "image_url": f"data:image/jpeg;base64,{b64}",
+                            "detail": "low",
+                        },
+                    ],
+                }
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "garment_fit_class",
+                    "strict": True,
+                    "schema": GARMENT_CLASSIFY_SCHEMA,
+                }
+            },
+        )
+        data = json.loads(res.output_text)
+        cat = str(data.get("category", ""))
+        sub = str(data.get("sub_type", ""))
+        if cat in ("tops", "outerwear", "bottoms") and sub in GARMENT_CLASSIFY_SCHEMA["properties"]["sub_type"]["enum"]:
+            # Keep category and sub_type consistent if the model ever picks a mismatched pair
+            if sub in ("trousers", "shorts", "skirt"):
+                cat = "bottoms"
+            elif sub in ("jacket", "long_coat"):
+                cat = "outerwear"
+            else:
+                cat = "tops"
+            return cat, sub
+    except Exception as exc:
+        print(f"[garment_pipeline] Vision classification fallback: {exc}", flush=True)
+    return None
 
 
 def has_clean_transparency(im: Image.Image) -> bool:
@@ -100,8 +202,11 @@ def normalize_clothing_cutout_if_needed(src_path: Path, out_cutout_path: Path, a
     prompt = (
         "Isolate this exact single garment as a clean front-facing ghost-mannequin studio product cutout on a 100% transparent background. "
         "Preserve 100% of all logos, printed text, graphics, drawstrings, pockets, buttons, zippers, ribbed cuffs, seams, and exact fabric weave and color. "
-        "Present the garment upright, symmetric, unwrinkled macro silhouette with natural 3D volume (sleeves relaxed slightly outward at 15 degrees if long-sleeved), "
-        "lit with even neutral 5500K studio lighting and no human body parts or hanger visible."
+        "Present the garment upright, symmetric, unwrinkled macro silhouette with natural 3D volume. "
+        "For tops or outerwear with sleeves, spread both sleeves cleanly outward in a natural 35 to 45 degree A-pose with clear empty transparent space "
+        "separating the entire inner edge of each sleeve from the torso from armpit to cuff. "
+        "For trousers, jeans, or shorts, keep both legs separated with clear empty transparent space between the inner thighs down to the hems. "
+        "Lit with even neutral 5500K studio lighting and no human body parts or hanger visible."
     )
     buf = io.BytesIO()
     im.convert("RGB").save(buf, format="PNG")
@@ -459,6 +564,7 @@ def fit_and_carve_garment_onto_mannequin(
     category: str,
     gender: str = "male",
     filename_hint: str = "",
+    sub_type: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Align 3D garment onto the realistic mannequin, guide sleeves along relaxed arms, carve collar/neck opening, and enforce clearance!"""
     body_path = ROOT / "models/human_base_meshes" / f"{gender}_relaxed_body_ref.glb"
@@ -476,7 +582,10 @@ def fit_and_carve_garment_onto_mannequin(
     if category in ("tops", "outerwear"):
         g_width = float(np.ptp(v[:, 0]))
         g_height = float(np.ptp(v[:, 1]))
-        is_sleeveless = ("tank" in lower_hint or "vest" in lower_hint or "sleeveless" in lower_hint) or ((g_width / max(g_height, 1e-4)) < 0.66)
+        if sub_type is not None:
+            is_sleeveless = sub_type == "sleeveless_top"
+        else:
+            is_sleeveless = ("tank" in lower_hint or "vest" in lower_hint or "sleeveless" in lower_hint) or ((g_width / max(g_height, 1e-4)) < 0.66)
 
         if is_sleeveless:
             sh_band = (np.abs(v[:, 0]) > 0.24 * g_width) & (np.abs(v[:, 0]) < 0.42 * g_width)
@@ -488,7 +597,10 @@ def fit_and_carve_garment_onto_mannequin(
         has_hood = (not is_sleeveless) and ((float(v[:, 1].max()) - y_sh_garment) > (0.09 * g_height))
 
         if category == "outerwear":
-            is_long_coat = ("coat" in lower_hint or "trench" in lower_hint or "parka" in lower_hint) or ((torso_span_g / max(g_width, 1e-4)) > 0.92)
+            if sub_type is not None:
+                is_long_coat = sub_type == "long_coat"
+            else:
+                is_long_coat = ("coat" in lower_hint or "trench" in lower_hint or "parka" in lower_hint) or ((torso_span_g / max(g_width, 1e-4)) > 0.92)
             target_sh_y = 1.510
             target_bot_y = 0.620 if is_long_coat else 0.825
         else:
@@ -584,11 +696,15 @@ def fit_and_carve_garment_onto_mannequin(
         g_span_y = max(y_top_g - y_bot_g, 1e-4)
         g_span_x = max(float(np.ptp(v[:, 0])), 1e-4)
 
-        is_explicit_pants = any(w in lower_hint for w in ("trouser", "pant", "jean", "denim", "chino", "jogger", "legging"))
-        lower_band = v[np.abs(v[:, 1] - (y_bot_g + 0.22 * g_span_y)) < 0.04 * g_span_y]
-        has_center_material = bool(len(lower_band) > 15 and np.min(np.abs(lower_band[:, 0])) < 0.025 * g_span_x)
-        is_skirt = ("skirt" in lower_hint) or ((not is_explicit_pants) and has_center_material)
-        is_short = (not is_skirt) and (("short" in lower_hint) or ((g_span_y / g_span_x) < 1.08))
+        if sub_type is not None:
+            is_skirt = sub_type == "skirt"
+            is_short = sub_type == "shorts"
+        else:
+            is_explicit_pants = any(w in lower_hint for w in ("trouser", "pant", "jean", "denim", "chino", "jogger", "legging"))
+            lower_band = v[np.abs(v[:, 1] - (y_bot_g + 0.22 * g_span_y)) < 0.04 * g_span_y]
+            has_center_material = bool(len(lower_band) > 15 and np.min(np.abs(lower_band[:, 0])) < 0.025 * g_span_x)
+            is_skirt = ("skirt" in lower_hint) or ((not is_explicit_pants) and has_center_material)
+            is_short = (not is_skirt) and (("short" in lower_hint) or ((g_span_y / g_span_x) < 1.08))
 
         target_top_y = 1.005
         target_bot_y = 0.485 if is_skirt else (0.495 if is_short else 0.082)
@@ -749,7 +865,11 @@ def generate_3d_garment_glb(
     rgba, norm_s = normalize_clothing_cutout_if_needed(src_image_path, cutout_path, api_key)
     if on_cutout_ready is not None:
         on_cutout_ready()
-    category = guess_garment_category(filename_hint or src_image_path.name, rgba)
+    fallback_category = guess_garment_category(filename_hint or src_image_path.name, rgba)
+
+    # Classify category and cut via gpt-6-luna in parallel while Hunyuan3D runs on GPU (0s added wall time)
+    classify_pool = ThreadPoolExecutor(max_workers=1)
+    classify_fut = classify_pool.submit(classify_garment_with_vision, rgba, api_key)
 
     # Pad square RGBA with clean 6% transparent margin so Hunyuan3D never clips cuffs or hood!
     h, w = rgba.shape[:2]
@@ -818,6 +938,14 @@ def generate_3d_garment_glb(
         doubleSided=True,
     )
 
+    vision_cls = classify_fut.result()
+    classify_pool.shutdown(wait=False)
+    if vision_cls is not None:
+        category, sub_type = vision_cls
+    else:
+        category, sub_type = fallback_category, None
+    print(f"[garment_pipeline] Fitted category={category} sub_type={sub_type} (fallback={fallback_category})", flush=True)
+
     glb_paths = {}
     for gender in ("male", "female"):
         v_fit, f_fit, uv_fit = fit_and_carve_garment_onto_mannequin(
@@ -828,6 +956,7 @@ def generate_3d_garment_glb(
             category=category,
             gender=gender,
             filename_hint=filename_hint or src_image_path.name,
+            sub_type=sub_type,
         )
         g_mesh = trimesh.Trimesh(
             vertices=v_fit,
