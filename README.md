@@ -19,6 +19,8 @@ Supergeil is a smart mirror project for trying on clothes virtually. Users creat
 
 ## Tech demo
 
+See the [localhost demo architecture and implementation plan](docs/localhost-demo.md) for the M5 processing budget, avatar and clothing pipelines, and acceptance tests.
+
 ### Website
 
 - React
