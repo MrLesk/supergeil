@@ -1,5 +1,5 @@
 import { useAuth0 } from '@auth0/auth0-react';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 /** Who is using the mirror: a visitor in the demo studio, or a signed-in user. */
 export type Session =
@@ -11,12 +11,20 @@ export type Session =
  * Sign-in and sign-out both leave the page for Auth0 and come back, so the app always restarts with a fresh session.
  */
 export function useSession() {
-  const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout } = useAuth0();
+  const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout, getIdTokenClaims } = useAuth0();
 
   // A failed sign-in leaves "?error=…" in the address bar. Remove it, so a page reload does not show the old error again.
   useEffect(() => {
     if (error) window.history.replaceState({}, document.title, window.location.pathname);
   }, [error]);
+
+  // useCallback keeps this the same function on every render, so an effect that uses it does not run again and again.
+  const getIdToken = useCallback(async () => {
+    const claims = await getIdTokenClaims();
+    if (!claims) throw new Error('Nobody is signed in.');
+    // __raw is the token as Auth0 signed it. The server checks that signature.
+    return claims.__raw;
+  }, [getIdTokenClaims]);
 
   const session: Session = isAuthenticated && user?.sub
     // Some sign-in methods give no email address. Then show the name instead.
@@ -33,5 +41,10 @@ export function useSession() {
     signIn: () => loginWithRedirect(),
     /** Ends the Auth0 session and returns to the demo studio. */
     signOut: () => logout({ logoutParams: { returnTo: window.location.origin } }),
+    /**
+     * The Auth0 ID token of the signed-in user: a signed text that proves who the user is. Send it to our server
+     * with every call. It is valid for some hours after sign-in. Fails when nobody is signed in.
+     */
+    getIdToken,
   };
 }

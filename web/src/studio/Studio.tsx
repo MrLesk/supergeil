@@ -8,6 +8,7 @@ import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
+import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
 import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
 import type { AvatarFiles, Category, Filter, Garment, LivePose, Outfit } from '../types';
 import { AccountSheet } from './AccountSheet';
@@ -26,19 +27,23 @@ const MAX_FILES_PER_UPLOAD = 20;
 /** Live movement: the webcam is off (null), starting, running, or not available. */
 type LiveCamera = null | { stream: MediaStream | null; error: string | null };
 
-interface StudioProps {
+export interface StudioProps {
   session: Session;
   /** Why the last sign-in failed, or null. */
   signInError: string | null;
   onSignIn: () => Promise<void>;
   onSignOut: () => void;
+  /** The body details the server has for the signed-in user. Null when none are saved yet, and always null in the demo studio. */
+  savedBodyProfile: BodyProfile | null;
+  /** The Auth0 ID token for calls to our server. Fails in the demo studio. */
+  getIdToken: () => Promise<string>;
 }
 
 /**
  * The whole product is this one screen: the mirror with the avatar, the wardrobe dock and two small sheets.
  * The setup wizard covers it on first use. This component owns the state; the pieces it renders only display it.
  */
-export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProps) {
+export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyProfile, getIdToken }: StudioProps) {
   const signedIn = session.kind === 'user';
   // Preferences are stored per user. The demo studio has its own entry.
   const userKey = signedIn ? session.userId : 'demo';
@@ -50,8 +55,9 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
   const inset = useDockInset(dockRef, side);
 
   const [preferences, setPreferences] = useState(() => loadPreferences(userKey));
-  // The wizard opens by itself for a signed-in user who has not finished setup, and to show a failed sign-in.
-  const [wizardOpen, setWizardOpen] = useState(() => (signedIn && !preferences.setupDone) || signInError !== null);
+  // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
+  // Its last step saves the body details, so it opens only until the user has finished it once.
+  const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account'>(null);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
 
@@ -184,8 +190,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut }: StudioProp
   }, []);
 
   // --- Setup wizard ---
-  const finishSetup = (result: SetupResult) => {
-    updatePreferences({ mood: result.mood, setupDone: true });
+  const finishSetup = async (result: SetupResult) => {
+    // This throws when the server did not save. The wizard then stays open and shows the error.
+    await saveBodyProfile(await getIdToken(), result.bodyProfile);
+    updatePreferences({ mood: result.mood });
     setWizardOpen(false);
     if (result.avatarFiles) buildAvatar(result.avatarFiles);
   };

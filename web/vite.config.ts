@@ -9,6 +9,10 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 // That list contains http://localhost:5173, so the port must stay fixed.
 const DEV_PORT = 5173;
 
+// The website calls /api/... on its own address. Vite passes those calls on to the local server in server/,
+// so the browser only ever talks to one address. The port is PORT in server/src/config.ts. Change both together.
+const API_SERVER = 'http://127.0.0.1:8787';
+
 export default defineConfig(({ mode }) => {
   // This reads the AUTH0_* values into the Node process that runs Vite. Nothing reaches the browser from this line.
   const env = loadEnv(mode, REPO_ROOT, 'AUTH0_');
@@ -20,8 +24,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
-    server: { port: DEV_PORT, strictPort: true },
-    preview: { port: DEV_PORT, strictPort: true },
+    server: { port: DEV_PORT, strictPort: true, proxy: { '/api': API_SERVER } },
+    preview: { port: DEV_PORT, strictPort: true, proxy: { '/api': API_SERVER } },
     // SECURITY: every value in `define` is copied into the public JavaScript that the browser downloads.
     // Only public values belong here. Never add AUTH0_CLIENT_SECRET or any other secret.
     define: {

@@ -5,6 +5,14 @@ It is built from the design system in [`../design/`](../design/readme.md).
 
 ## Run it
 
+Start the local server and the website, each in its own terminal:
+
+```bash
+cd server
+npm install
+npm start
+```
+
 ```bash
 cd web
 npm install
@@ -12,6 +20,10 @@ npm run dev
 ```
 
 Then open <http://localhost:5173>. The port is fixed, because Auth0 only accepts logins from this address.
+
+The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
+`vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
+"Your details did not load."
 
 The site reads two values from the `.env` file in the repo root: `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`.
 Both are public values. The site does not use the client secrets, and they must never be added to `vite.config.ts`.
@@ -30,15 +42,18 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Part | State |
 | --- | --- |
 | Sign-in and sign-out | Real, through Auth0's hosted login page. |
-| Backdrop choice and "setup finished" | Saved per user in the browser (localStorage). |
+| Gender, height and weight | Real. Saved per user in the SQLite database of the local server in [`../server/`](../server/README.md). The mannequin does not use them yet. |
+| Backdrop choice | Saved per user in the browser (localStorage). |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, both arms and the tilt of the head. It has no elbows and its legs do not move. |
+| Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
 | Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
 
-The backend that `src/services/api.ts` describes does not exist yet. Its paths and message shapes come from the
-design handoff and are assumptions. Check them before you set `USE_MOCK_API` to `false`.
+The local server only stores the body details. The backend that `src/services/api.ts` describes (avatar build,
+clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
+Check them before you set `USE_MOCK_API` to `false`.
 
 ## Where things are
 
@@ -49,9 +64,11 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 | `src/avatar/` | The placeholder mannequin (three.js). Replace it here when the real avatar viewer exists. |
 | `src/pose/` | Live movement. `webcamPoseTracker.ts` runs MediaPipe on the webcam picture. `poseFromLandmarks.ts` turns the body points into the avatar's angles. |
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
+| `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. `photoFromVideo.ts` makes the photo file. The screen is `src/studio/GuidedFaceCapture.tsx`. |
+| `src/assets/face/` | The MediaPipe face model file, from Google (Apache 2.0 licence). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
-| `src/services/` | `api.ts` (backend calls, mocked) and `preferences.ts` (what the browser remembers). |
+| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server) and `preferences.ts` (what the browser remembers). |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
 
@@ -69,8 +86,10 @@ design handoff and are assumptions. Check them before you set `USE_MOCK_API` to 
 
 Differences from the design prototype:
 
-- Sign-in is real. After Auth0 sends the user back, the wizard continues at the avatar step. A user who finished
-  the wizard once goes straight to the mirror.
+- Sign-in is real. After Auth0 sends the user back, the wizard continues at the body step.
+- The wizard has one more step: gender, height and weight (`src/studio/BodyDetailsForm.tsx`). Its last step saves
+  them on the local server. The wizard opens for every signed-in user who has no saved body details. A user who
+  has them goes straight to the mirror.
 - New uploads scroll the garment rail back to its start. In the prototype they were hidden off-screen.
 - The avatar turns at most 45 degrees to each side, because its back has no high-quality model. In the prototype
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
@@ -78,4 +97,8 @@ Differences from the design prototype:
 - A music button sits next to the backdrop dots.
 - Live movement does not use the backend. The design handoff planned a pose WebSocket (`ws/pose`). The browser
   now tracks the body itself, so `src/services/api.ts` has no pose call.
+- The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The
+  product shows a round preview with a ring of marks that guides the user, like the face setup on a phone.
+  The marks use `--signal-ok`: acid green in the Edit avatar sheet, white in the setup wizard.
+- A webcam photo is saved as the camera sees it. The preview is flipped like a mirror, the photo is not.
 - The top-left corner shows the Supergeil logo. The prototype shows the `studio.` wordmark there.
