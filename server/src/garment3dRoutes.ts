@@ -23,6 +23,13 @@ const MAX_CLOTHES_UPLOAD_BYTES = 20 * 1024 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GLB_CONTENT_TYPE = 'model/gltf-binary';
 
+/**
+ * What the website gets when a build has failed. The worker's own error text (job.error) stays on this computer,
+ * because it can hold file paths with the name of the computer's user. The worker prints the full error in the
+ * terminal of the server.
+ */
+const GARMENT_BUILD_FAILED = 'The 3D garment build failed. The terminal of the local server shows why.';
+
 interface WorkerGarmentJob {
   jobId: string;
   status: 'queued' | 'running' | 'ready' | 'failed';
@@ -163,7 +170,7 @@ export function registerGarment3dRoutes(app: Express, options: Garment3dRouteOpt
       status: job.status,
       step: job.step,
       message: job.message,
-      error: job.error,
+      error: job.status === 'failed' ? GARMENT_BUILD_FAILED : null,
     });
   });
 

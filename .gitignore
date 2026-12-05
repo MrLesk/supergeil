@@ -11,6 +11,3 @@ __pycache__/
 # Photos and results of the head experiments. They show real people. Only scripts from that folder are committed.
 /experiments/head_lab/out/
 /experiments/head_lab/person2/
-# Notes that the 3D clothes build writes next to its results. They hold file paths of the computer that made them,
-# and the website does not read them.
-/web/public/demo-garments/*/garment_meta.json

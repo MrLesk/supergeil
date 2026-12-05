@@ -759,5 +759,6 @@ def generate_3d_garment_glb(
             "totalSeconds": total_s,
         },
     }
-    (work_dir / "garment_meta.json").write_text(json.dumps(meta, indent=2))
+    # The caller gets these values as the answer. Do not also write them into a file in work_dir: for the demo
+    # wardrobe that folder is inside web/public/, and the website would serve the file paths of this computer.
     return meta

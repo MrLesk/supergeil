@@ -41,6 +41,13 @@ function normalizedFaceFile(workDir: string, angle: FaceAngle): string {
   return join(workDir, `selfie_${angle}_normalized.png`);
 }
 
+/**
+ * What the website gets when a build has failed. The worker's own error text (job.error) stays on this computer,
+ * because it can hold file paths with the name of the computer's user. The worker prints the full error in the
+ * terminal of the server.
+ */
+const HEAD_BUILD_FAILED = 'The 3D head build failed. The terminal of the local server shows why.';
+
 /** The worker counts its steps from 0. Step 0 normalizes the photos, so from step 1 on the three files exist. */
 const FIRST_STEP_WITH_NORMALIZED_FACES = 1;
 
@@ -226,7 +233,7 @@ export function registerAvatarRoutes(
       status: job.status,
       step: job.step,
       message: job.message,
-      error: job.error,
+      error: job.status === 'failed' ? HEAD_BUILD_FAILED : null,
       // The website shows these photos while the later steps run. Null while the worker still normalizes them.
       normalizedFaceUrls: job.step >= FIRST_STEP_WITH_NORMALIZED_FACES ? normalizedFaceUrls(ownerKey, jobId) : null,
     });

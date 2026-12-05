@@ -46,7 +46,9 @@ function bearerToken(request: Request): string | null {
  *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
  *   POST /api/critics/speech  <- { critic, text }    -> MP3 audio       see criticSpeech.ts
  *
- * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
+ * Every request in this list needs the header "Authorization: Bearer <Auth0 ID token>".
+ * Two groups of routes need no sign-in, so that the demo studio can use them: the head build for visitors
+ * (/api/demo/avatar..., in avatarRoutes.ts) and the 3D clothes (/api/garment-3d..., in garment3dRoutes.ts).
  */
 export function createApp({
   verifyToken, users, avatarOptions, garment3dOptions, startVoiceSession = startVoiceSessionAtOpenAi,
