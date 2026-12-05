@@ -49,7 +49,7 @@ interface AvatarCaptureProps {
  * Used by the setup wizard and by the Edit avatar sheet. The parent owns the photos.
  *
  * With the webcam, GuidedFaceCapture and GuidedBodyCapture tell the user how to stand and take the photos
- * by themselves.
+ * by themselves. While the webcam is on, the form shows only that guide, so it does not grow tall.
  */
 export function AvatarCapture({ face, setFace, body, setBody }: AvatarCaptureProps) {
   const [camera, setCamera] = useState<Camera>(null);
@@ -70,14 +70,14 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
     setCamera(null);
   };
 
-  // The next photo for the webcam: the first empty slot in WEBCAM_ORDER. Undefined when all three slots are full.
-  const nextAngle = WEBCAM_ORDER.find(angle => !face[angle]);
+  /** The face photos that the running webcam still has to take, in the order it takes them. */
+  const [anglesToTake, setAnglesToTake] = useState<FaceAngle[]>([]);
+  const emptyFaceSlots = WEBCAM_ORDER.filter(angle => !face[angle]);
 
   /** The "Use webcam" button of one section. It turns the webcam on for that section, or off when it was on for it. */
   const toggleCamera = async (use: CameraUse) => {
     const wasOnForThisSection = camera?.use === use;
-    // Always turn the running webcam off first. When it was on for the other section, it then starts again
-    // for this one.
+    // Always turn the webcam off first. This also clears a "No camera found" message of the other section.
     closeCamera();
     if (wasOnForThisSection) return;
 
@@ -97,9 +97,9 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
         return;
       }
       run.stream = stream;
-      // All three face slots are full, so the user wants new photos. Empty the slots and start again at the front.
-      // The body photo is different: the old one stays until the new one replaces it.
-      if (use === 'face' && !nextAngle) setFace({});
+      // The webcam fills the empty face slots. When no slot is empty, the user wants new photos: it takes all three
+      // again. An old photo stays until its new photo replaces it, so stopping the webcam never loses a photo.
+      if (use === 'face') setAnglesToTake(emptyFaceSlots.length > 0 ? emptyFaceSlots : WEBCAM_ORDER);
       setCamera({ use, stream, error: null });
     } catch {
       // No camera, or the user refused permission. Stay quiet if the user has already stopped the webcam.
@@ -119,9 +119,10 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   /** GuidedFaceCapture calls this for each photo it takes. */
   const addWebcamFacePhoto = (angle: FaceAngle, photo: Photo) => {
     setFacePhoto(angle, photo);
-    // Turn the camera off when this photo filled the last empty slot.
-    const moreSlotsAreEmpty = WEBCAM_ORDER.some(other => other !== angle && !face[other]);
-    if (!moreSlotsAreEmpty) closeCamera();
+    const anglesLeft = anglesToTake.filter(other => other !== angle);
+    setAnglesToTake(anglesLeft);
+    // That was the last photo: turn the camera off.
+    if (anglesLeft.length === 0) closeCamera();
   };
 
   /** GuidedBodyCapture calls this for the photo it takes. */
@@ -134,43 +135,57 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
   const faceCamera = camera?.use === 'face' ? camera : null;
   const bodyCamera = camera?.use === 'body' ? camera : null;
 
+  // While the webcam is starting or running for one section, the form shows only that section's guide: the photo
+  // slots and the other section are hidden. So the form does not grow tall. Everything comes back when the
+  // webcam stops, and also when it could not start: the user then needs the slots to upload photos.
+  const guideFor = camera && !camera.error ? camera.use : null;
+  const showSlots = guideFor === null;
+
   return (
     <div className="kit-capture-set">
-      <section className="kit-section">
-        <div className="kit-section__head">
-          <Eyebrow as="h3">Face</Eyebrow>
-          <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('face')}>
-            {faceCamera ? 'Stop webcam' : nextAngle ? 'Use webcam' : 'Retake with webcam'}
-          </TextButton>
-        </div>
-        {!faceCamera ? null
-          : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
-          : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
-          : nextAngle ? <GuidedFaceCapture stream={faceCamera.stream} angle={nextAngle} onCapture={addWebcamFacePhoto} />
-          // The user filled the last slots by upload while the camera was on.
-          : <StatusCaption>All three angles captured</StatusCaption>}
-        <div className="kit-slots">
-          {FACE_SLOTS.map(slot => (
-            <UploadSlot
-              key={slot.angle} label={slot.label} icon="scan-face"
-              photo={face[slot.angle] ?? null} onChange={photo => setFacePhoto(slot.angle, photo)}
-            />
-          ))}
-        </div>
-      </section>
-      <section className="kit-section">
-        <div className="kit-section__head">
-          <Eyebrow as="h3">Body</Eyebrow>
-          <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('body')}>
-            {bodyCamera ? 'Stop webcam' : body ? 'Retake with webcam' : 'Use webcam'}
-          </TextButton>
-        </div>
-        {!bodyCamera ? null
-          : bodyCamera.error ? <StatusCaption>{bodyCamera.error}. Upload a photo instead.</StatusCaption>
-          : !bodyCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
-          : <GuidedBodyCapture stream={bodyCamera.stream} onCapture={addWebcamBodyPhoto} />}
-        <UploadSlot label="Full-body photo" hint="Standing, arms relaxed" icon="person-standing" shape="wide" photo={body} onChange={setBody} />
-      </section>
+      {guideFor !== 'body' ? (
+        <section className="kit-section">
+          <div className="kit-section__head">
+            <Eyebrow as="h3">Face</Eyebrow>
+            <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('face')}>
+              {faceCamera ? 'Stop webcam' : emptyFaceSlots.length > 0 ? 'Use webcam' : 'Retake with webcam'}
+            </TextButton>
+          </div>
+          {!faceCamera ? null
+            : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
+            : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
+            // anglesToTake is never empty here: the webcam turns off with its last photo.
+            : anglesToTake.length > 0 ? <GuidedFaceCapture stream={faceCamera.stream} angle={anglesToTake[0]} onCapture={addWebcamFacePhoto} />
+            : null}
+          {showSlots ? (
+            <div className="kit-slots">
+              {FACE_SLOTS.map(slot => (
+                <UploadSlot
+                  key={slot.angle} label={slot.label} icon="scan-face"
+                  photo={face[slot.angle] ?? null} onChange={photo => setFacePhoto(slot.angle, photo)}
+                />
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      {guideFor !== 'face' ? (
+        <section className="kit-section">
+          <div className="kit-section__head">
+            <Eyebrow as="h3">Body</Eyebrow>
+            <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('body')}>
+              {bodyCamera ? 'Stop webcam' : body ? 'Retake with webcam' : 'Use webcam'}
+            </TextButton>
+          </div>
+          {!bodyCamera ? null
+            : bodyCamera.error ? <StatusCaption>{bodyCamera.error}. Upload a photo instead.</StatusCaption>
+            : !bodyCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
+            : <GuidedBodyCapture stream={bodyCamera.stream} onCapture={addWebcamBodyPhoto} />}
+          {showSlots ? (
+            <UploadSlot label="Full-body photo" hint="Standing, arms relaxed" icon="person-standing" shape="wide" photo={body} onChange={setBody} />
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

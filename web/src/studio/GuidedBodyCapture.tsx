@@ -96,7 +96,7 @@ export function GuidedBodyCapture({ stream, onCapture }: GuidedBodyCaptureProps)
     };
   }, [stream]);
 
-  // The preview is tall and sits at the end of the form, so a part of it can be below the visible area.
+  // The preview is tall. In a low window a part of it can be below the visible area of the form.
   // The user is about to walk away from the screen: bring the whole preview into view now.
   useEffect(() => {
     guideRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

@@ -189,6 +189,9 @@ Differences from the design prototype:
 - The webcam can take the body photo too. The prototype only takes face photos by webcam. The product shows
   an upright preview with a frame. The corners of the frame turn green when the head and the feet are inside,
   because the user stands too far away to read the words.
+- While the webcam is on, the avatar form shows only the webcam guide. The photo slots and the other section
+  are hidden, so the form stays short. They come back when the webcam stops. The prototype keeps everything
+  on screen. "Retake with webcam" keeps each old photo until its new photo replaces it.
 - A webcam photo is saved as the camera sees it. The preview is flipped like a mirror, the photo is not.
 - The three face slots are shown as left, front, right, with the front photo in the middle. The prototype shows
   the front first. The webcam still takes the front photo first.
