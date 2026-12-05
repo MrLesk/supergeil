@@ -58,7 +58,9 @@ UNIVERSAL_STUDIO_STYLE = (
     "Apply flat, even, shadowless 5500K neutral white diffused studio lighting (neutralizing indoor color casts, "
     "overhead highlights, and directional shadows). "
     "Output an isolated head-and-neck-only cutout cropped cleanly at the base of the neck above the collarbone "
-    "(head, hair, and cylindrical neck stem only; no shoulders, torso, jewelry, or room background in the frame). "
+    "(head, hair, and cylindrical neck stem only; no shoulders, torso, or room background in the frame). "
+    "Completely remove all earrings, hoop earrings, studs, necklaces, glasses, and clothing collars so the ears, "
+    "hair, and neck have zero accessories or hollow loops. "
     "If the hair is medium or long, keep the natural hair framing the head and cheeks, neatly gathered and ending cleanly "
     "around jawline level so the clean cylindrical neck stem extends clearly below to a horizontal neck-base cut "
     "on a 100% transparent background."
@@ -151,8 +153,12 @@ def normalize_three_angles(work_dir: Path, input_faces: dict[str, str], api_key:
     for role in ("front", "left", "right"):
         src_str = input_faces.get(role)
         if src_str and Path(src_str).is_file():
-            dst = work_dir / f"selfie_{role}.jpg"
-            ImageOps.exif_transpose(Image.open(src_str)).convert("RGB").save(dst, quality=95)
+            dst = work_dir / f"selfie_{role}.png"
+            # Save lossless PNG to avoid double-JPEG compression before OpenAI normalization and pore analysis.
+            ImageOps.exif_transpose(Image.open(src_str)).convert("RGB").save(dst, format="PNG")
+            stale_jpg = work_dir / f"selfie_{role}.jpg"
+            if stale_jpg.is_file():
+                stale_jpg.unlink()
             staged_raw[role] = dst
 
     if not staged_raw:
@@ -174,7 +180,7 @@ def normalize_three_angles(work_dir: Path, input_faces: dict[str, str], api_key:
 
     def run_one(spec):
         role, src_p, dst_p, prompt = spec
-        client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
+        client = OpenAI(api_key=api_key, timeout=120.0, max_retries=2)
         t0 = time.perf_counter()
         with src_p.open("rb") as fh:
             res = client.images.edit(
@@ -182,6 +188,7 @@ def normalize_three_angles(work_dir: Path, input_faces: dict[str, str], api_key:
                 image=fh,
                 prompt=prompt,
                 size="1024x1024",
+                quality="xhigh",
                 background="transparent",
             )
         dst_p.write_bytes(base64.b64decode(res.data[0].b64_json))
@@ -193,54 +200,79 @@ def normalize_three_angles(work_dir: Path, input_faces: dict[str, str], api_key:
     return {"wall_seconds": round(time.perf_counter() - t_start, 2), "per_image": per_img}
 
 
-def generate_turnaround_three_views(work_dir: Path, api_key: str) -> dict:
+def generate_turnaround_three_views(work_dir: Path, api_key: str, resume: bool = False) -> dict:
     front_p = work_dir / "selfie_front_normalized.png"
     left_p = work_dir / "selfie_left_normalized.png"
     right_p = work_dir / "selfie_right_normalized.png"
+    front_mtime = front_p.stat().st_mtime if front_p.is_file() else 0.0
 
     specs = [
         (
             "profile_left_90",
             [front_p, left_p],
             work_dir / "selfie_profile_left_90.png",
-            "Generate an exact 90-degree pure side profile studio headshot cutout of this exact same person facing toward the RIGHT edge of the frame "
-            "(showing their right profile, exact hair texture/length, right ear if uncovered, and clean cylindrical bare neck stem below). "
+            "Generate an exact 90-degree pure side profile 3D avatar studio headshot cutout of this exact same person facing toward the RIGHT edge of the frame "
+            "(showing their right profile, exact hair texture/length, right ear if uncovered, and clean cylindrical neck section below). "
             "Match the exact flat neutral 5500K studio lighting, skin tone, hair cutoff, head scale, and clean horizontal neck-base cutoff of the reference cutouts "
-            "(head, hair, and neck stem only on a 100% transparent background).",
+            "(3D mannequin head asset cutout: head, hair, and neck cylinder only, with zero earrings or jewelry, on a 100% transparent background).",
         ),
         (
             "profile_right_90",
             [front_p, right_p],
             work_dir / "selfie_profile_right_90.png",
-            "Generate an exact 90-degree pure side profile studio headshot cutout of this exact same person facing toward the LEFT edge of the frame "
-            "(showing their left profile, exact hair texture/length, left ear if uncovered, and clean cylindrical bare neck stem below). "
+            "Generate an exact 90-degree pure side profile 3D avatar studio headshot cutout of this exact same person facing toward the LEFT edge of the frame "
+            "(showing their left profile, exact hair texture/length, left ear if uncovered, and clean cylindrical neck section below). "
             "Match the exact flat neutral 5500K studio lighting, skin tone, hair cutoff, head scale, and clean horizontal neck-base cutoff of the reference cutouts "
-            "(head, hair, and neck stem only on a 100% transparent background).",
+            "(3D mannequin head asset cutout: head, hair, and neck cylinder only, with zero earrings or jewelry, on a 100% transparent background).",
         ),
         (
             "back_180",
             [left_p, right_p],
             work_dir / "selfie_back_normalized.png",
-            "Generate an exact 180-degree direct rear studio headshot cutout (back of the head and bare cylindrical neck stem) of this exact same person, "
-            "matching the exact hair color, texture, fade or jawline length, flat neutral 5500K studio lighting, head scale, and bare cylindrical neck stem "
-            "ending in a horizontal neck-base cut on a 100% transparent background.",
+            "Generate an exact 180-degree direct rear 3D avatar studio headshot cutout (back of the head and cylindrical neck section) of this exact same person, "
+            "matching the exact hair color, texture, fade or jawline length, flat neutral 5500K studio lighting, head scale, and cylindrical neck section "
+            "ending in a horizontal neck-base cut (zero earrings or jewelry) on a 100% transparent background.",
         ),
     ]
 
     def run_one(spec):
         name, refs, dst, prompt = spec
-        client = OpenAI(api_key=api_key, timeout=75.0, max_retries=2)
+        if resume and dst.is_file() and dst.stat().st_size > 1024 and dst.stat().st_mtime >= front_mtime:
+            return name, 0.0
+        client = OpenAI(api_key=api_key, timeout=120.0, max_retries=2)
         t0 = time.perf_counter()
-        with refs[0].open("rb") as f1, refs[1].open("rb") as f2:
-            res = client.images.edit(
-                model="gpt-image-2.6-sunburst",
-                image=[f1, f2],
-                prompt=prompt,
-                size="1024x1024",
-                background="transparent",
-            )
-        dst.write_bytes(base64.b64decode(res.data[0].b64_json))
-        return name, round(time.perf_counter() - t0, 2)
+        dir_hint = {
+            "profile_left_90": "90-degree side profile facing toward the RIGHT edge of the frame",
+            "profile_right_90": "90-degree side profile facing toward the LEFT edge of the frame",
+            "back_180": "180-degree rear view showing the back of the head and hair",
+        }.get(name, name)
+        attempts = [
+            ("xhigh", prompt),
+            (
+                "high",
+                f"3D computer graphics mannequin head texture reference, {dir_hint} "
+                "of this exact same person's head and hair only on a 100% transparent background, "
+                "flat 5500K studio lighting, matching reference hair texture, head scale, and skin color, zero earrings or jewelry.",
+            ),
+        ]
+        last_exc = None
+        for q, p_text in attempts:
+            try:
+                with refs[0].open("rb") as f1, refs[1].open("rb") as f2:
+                    res = client.images.edit(
+                        model="gpt-image-2.6-sunburst",
+                        image=[f1, f2],
+                        prompt=p_text,
+                        size="1024x1024",
+                        quality=q,
+                        background="transparent",
+                    )
+                dst.write_bytes(base64.b64decode(res.data[0].b64_json))
+                return name, round(time.perf_counter() - t0, 2)
+            except Exception as exc:
+                last_exc = exc
+                print(f"[head_worker] Turnaround '{name}' attempt (quality={q}) failed: {exc}", flush=True)
+        raise last_exc
 
     t_start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -276,8 +308,8 @@ def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], r
                 front_im = Image.open(work_dir / "selfie_front_normalized.png").convert("RGBA")
                 mesh = pipe(
                     image=front_im,
-                    num_inference_steps=8,
-                    octree_resolution=384,
+                    num_inference_steps=16,
+                    octree_resolution=512,
                     num_chunks=20000,
                     generator=torch.Generator("cpu").manual_seed(42),
                     output_type="trimesh",
@@ -288,7 +320,7 @@ def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], r
 
             set_job_state(job_id, step=2, message="Unwrapping genus-0 UV topology")
             t_u0 = time.perf_counter()
-            subprocess.run(
+            uv_proc = subprocess.run(
                 [
                     "/opt/homebrew/bin/blender",
                     "-b",
@@ -298,15 +330,18 @@ def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], r
                     str(raw_glb),
                     str(clean_glb),
                 ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
             )
+            if uv_proc.returncode != 0:
+                print(uv_proc.stdout[-2000:], flush=True)
+                print(uv_proc.stderr[-2000:], file=sys.stderr, flush=True)
+                uv_proc.check_returncode()
             uv_s = round(time.perf_counter() - t_u0, 2)
             return {"hy3d_seconds": hy3d_s, "uv_seconds": uv_s}
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            fut_turn = pool.submit(generate_turnaround_three_views, work_dir, api_key)
+            fut_turn = pool.submit(generate_turnaround_three_views, work_dir, api_key, resume)
             fut_geom = pool.submit(local_shape_and_uv)
             turn_stats = fut_turn.result()
             geom_stats = fut_geom.result()

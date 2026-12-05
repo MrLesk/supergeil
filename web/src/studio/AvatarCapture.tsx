@@ -85,9 +85,10 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
     cameraRun.current = run;
     setCamera({ use, stream: null, error: null });
     try {
-      // Ask for a large picture, because the photos are cut out of it. The browser gives the closest size the camera has.
+      // Ask for up to 4K so high-res webcams and Continuity Camera capture maximum facial detail.
+      // Lower-res cameras automatically provide their highest supported native size.
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode: 'user', width: { ideal: 3840 }, height: { ideal: 2160 } },
         audio: false,
       });
       // Opening the camera takes a moment, and longer when the browser asks for permission. If the user pressed

@@ -139,8 +139,8 @@ def main():
         sol.offset = -1.0
         bpy.ops.object.modifier_apply(modifier=sol.name)
 
-    # 1.45mm native OpenVDB Voxel Remesh -> guaranteed watertight genus-0 manifold
-    obj.data.remesh_voxel_size = 0.00145
+    # 1.15mm native OpenVDB Voxel Remesh -> higher facial crispness on eyelids, nostrils, and lips
+    obj.data.remesh_voxel_size = 0.00115
     bpy.ops.object.voxel_remesh()
     # Keep only the main outer shell component (drop any tiny 8-vertex floating voxel specks)
     bm_v = bmesh.new()
@@ -174,14 +174,14 @@ def main():
 
     # Subtle corrective smooth to polish voxel grid while keeping crisp eyelids, nostrils, and hair locks
     sm = obj.modifiers.new(name="Smooth", type="CORRECTIVE_SMOOTH")
-    sm.factor = 0.35
-    sm.iterations = 3
+    sm.factor = 0.22
+    sm.iterations = 2
     sm.smooth_type = "LENGTH_WEIGHTED"
     sm.use_only_smooth = True
     bpy.ops.object.modifier_apply(modifier=sm.name)
 
-    # Decimate to ~58k triangles before slicing open the neck boundary
-    target_faces = 58000
+    # Decimate to ~82k triangles before slicing open the neck boundary for denser facial geometry
+    target_faces = 82000
     cur_faces = len(obj.data.polygons)
     if cur_faces > target_faces:
         dec = obj.modifiers.new(name="Decimate", type="DECIMATE")
@@ -229,19 +229,76 @@ def main():
         bmesh.ops.delete(bm, geom=c, context="VERTS")
 
     mark_connected_back_seam(bm)
+    euler_char = len(bm.verts) - len(bm.edges) + len(bm.faces)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
 
+    def uv_is_valid(mesh_data) -> tuple[bool, float, float, float]:
+        uv_layer = mesh_data.uv_layers.active
+        if not uv_layer or not uv_layer.data or not mesh_data.polygons:
+            return False, 0.0, 0.0, 0.0
+        us = [d.uv[0] for d in uv_layer.data]
+        vs = [d.uv[1] for d in uv_layer.data]
+        span_u = max(us) - min(us)
+        span_v = max(vs) - min(vs)
+        if span_u < 0.15 or span_v < 0.15:
+            return False, span_u, span_v, 0.0
+        nonzero_faces = 0
+        for poly in mesh_data.polygons:
+            if poly.loop_total < 3:
+                continue
+            uv0 = uv_layer.data[poly.loop_start].uv
+            uv1 = uv_layer.data[poly.loop_start + 1].uv
+            uv2 = uv_layer.data[poly.loop_start + 2].uv
+            area2 = abs((uv1[0] - uv0[0]) * (uv2[1] - uv0[1]) - (uv2[0] - uv0[0]) * (uv1[1] - uv0[1]))
+            if area2 > 1e-10:
+                nonzero_faces += 1
+        cov = nonzero_faces / max(len(mesh_data.polygons), 1)
+        return (cov >= 0.88), span_u, span_v, cov
+
     if not obj.data.uv_layers:
         obj.data.uv_layers.new(name="UVMap")
+
+    uv_method_used = "MINIMUM_STRETCH"
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     try:
         bpy.ops.uv.unwrap(method="MINIMUM_STRETCH", iterations=40, margin=0.004)
     except TypeError:
+        uv_method_used = "ANGLE_BASED"
         bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=0.004)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    ok_uv, su, sv, cov = uv_is_valid(obj.data)
+    if not ok_uv:
+        print(f"Warning: {uv_method_used} collapsed UVs (euler={euler_char}, span={su:.3f}x{sv:.3f}, cov={cov:.3f}); trying ANGLE_BASED...")
+        uv_method_used = "ANGLE_BASED"
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=0.004)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        ok_uv, su, sv, cov = uv_is_valid(obj.data)
+
+    if not ok_uv:
+        # Mesh has topological handles (genus > 0, e.g. hoop earrings or closed hair loops):
+        # fall back to smart_project so every triangle gets a valid, distortion-free UV island.
+        print(f"Warning: ANGLE_BASED collapsed UVs (euler={euler_char}, span={su:.3f}x{sv:.3f}, cov={cov:.3f}); falling back to smart_project...")
+        uv_method_used = "SMART_PROJECT"
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(
+            angle_limit=math.radians(72.0),
+            island_margin=0.012,
+            area_weight=0.0,
+            correct_aspect=True,
+            scale_to_bounds=True,
+        )
+        bpy.ops.object.mode_set(mode="OBJECT")
+        ok_uv, su, sv, cov = uv_is_valid(obj.data)
+
+    if not ok_uv:
+        raise RuntimeError(f"UV unwrapping failed after all fallbacks (euler={euler_char}, span={su:.3f}x{sv:.3f}, cov={cov:.3f})")
 
     bpy.ops.object.shade_smooth()
     attach_uv_export_material(obj)
@@ -254,7 +311,10 @@ def main():
         export_normals=True,
         export_yup=True,
     )
-    print(f"Exported genus-0 single-pelt UV head to {out_glb}: verts={len(obj.data.vertices)}, faces={len(obj.data.polygons)}")
+    print(
+        f"Exported UV head ({uv_method_used}, euler={euler_char}, cov={cov:.3f}) to {out_glb}: "
+        f"verts={len(obj.data.vertices)}, faces={len(obj.data.polygons)}"
+    )
 
 
 if __name__ == "__main__":

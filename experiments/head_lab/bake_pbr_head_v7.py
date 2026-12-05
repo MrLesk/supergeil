@@ -111,6 +111,8 @@ def bake_pbr_maps_v7(
     atlas_res: int = 4096,
 ):
     pos_map, nrm_map, valid_uv = v4.build_uv_world_grid(vertices, faces, uvs, normals, atlas_res=atlas_res)
+    if float(valid_uv.mean()) < 0.05:
+        raise RuntimeError(f"UV atlas is empty or collapsed (valid_uv coverage={valid_uv.mean():.4f}); cannot bake textures.")
     img_size = views[0].alpha.shape[0]
 
     uv_right_ear = np.zeros((atlas_res, atlas_res), dtype=bool)
@@ -258,8 +260,15 @@ def bake_pbr_maps_v7(
             if rosy_back_bleed.any():
                 uv_wt *= np.clip(1.0 - cv2.GaussianBlur(rosy_back_bleed.astype(np.float32), (0, 0), 3.5) * 1.6, 0.0, 1.0)
 
-        uv_im = samp_rgb * valid_uv[..., None]
-        uv_wt = cv2.GaussianBlur(uv_wt, (0, 0), 2.5) * valid_uv
+        # Pad valid UV island colors slightly into empty gutter pixels so Laplacian pyramid blending
+        # never bleeds black background fringes across UV seams (including multi-island fallback UVs).
+        val_f = valid_uv.astype(np.float32)
+        uv_im_raw = samp_rgb * val_f[..., None]
+        blur_rgb = cv2.GaussianBlur(uv_im_raw, (0, 0), 12.0)
+        blur_w = cv2.GaussianBlur(val_f, (0, 0), 12.0)
+        gutter_fill = blur_rgb / np.maximum(blur_w[..., None], 1e-4)
+        uv_im = np.where(valid_uv[..., None], uv_im_raw, gutter_fill)
+        uv_wt = cv2.GaussianBlur(uv_wt, (0, 0), 2.5) * val_f
 
         if v_idx == 0:
             uv_eye_mask = cv2.remap(eye_mask_2d, px, py, cv2.INTER_LINEAR) * unoccluded * (facing > 0.2)
@@ -271,7 +280,7 @@ def bake_pbr_maps_v7(
 
     front_uv = view_uv_imgs[0]
     front_w = view_uv_weights[0]
-    flow_res = 1024
+    flow_res = 2048
     front_small = cv2.resize(front_uv, (flow_res, flow_res), interpolation=cv2.INTER_AREA)
     front_gray = cv2.cvtColor(np.clip(front_small, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY)
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)

@@ -67,9 +67,9 @@ export function AddClothesSheet({ onAddFiles, onClose }: AddClothesSheetProps) {
     let camera: MediaStream | null = null;
     (async () => {
       try {
-        // Ask for a large picture, because the photo is cut out of it. The browser gives the closest size the camera has.
+        // Ask for up to 4K so high-res webcams capture maximum fabric detail; cameras fall back to their best native size.
         const opened = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: { width: { ideal: 3840 }, height: { ideal: 2160 } },
           audio: false,
         });
         if (closed) {

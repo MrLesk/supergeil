@@ -429,10 +429,10 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
   const phys = new MeshPhysicalMaterial({
     map: oldMat.map,
     normalMap: oldMat.normalMap ?? null,
-    normalScale: new Vector2(0.72, 0.72),
+    normalScale: new Vector2(0.86, 0.86),
     roughnessMap: oldMat.roughnessMap ?? null,
     aoMap: oldMat.aoMap ?? null,
-    aoMapIntensity: 0.24,
+    aoMapIntensity: 0.28,
     roughness: 1.0,
     metalness: 0.0,
     sheen: 0.06,
@@ -2345,7 +2345,7 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
     const width = host.clientWidth;
     const height = host.clientHeight;
     if (!width || !height) return;
-    renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * zoom, 3));
+    renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * zoom, 4));
     renderer.setSize(width, height, false);
 
     const freeHeightPx = Math.max(120, height - insetTop - insetBottom);

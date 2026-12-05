@@ -41,11 +41,11 @@ def load_studio_views_subject_aware(extra_dir: Path) -> list[v4.StudioView]:
     src_root = extra_dir
 
     def find_raw(role: str) -> Path:
-        for ext in (".jpg", ".jpeg", ".png"):
+        for ext in (".png", ".jpg", ".jpeg"):
             cand = src_root / f"selfie_{role}{ext}"
             if cand.is_file():
                 return cand
-        return src_root / f"selfie_{role}.jpeg"
+        return src_root / f"selfie_{role}.png"
 
     opts = mp.tasks.vision.FaceLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(v4.LANDMARKER)),
@@ -247,6 +247,11 @@ def main():
     split_vertices = np.asarray(mesh.vertices, dtype=np.float64)
     split_faces = np.asarray(mesh.faces, dtype=np.int64)
     uvs = np.asarray(mesh.visual.uv, dtype=np.float64)
+    if float(np.ptp(uvs[:, 0])) < 0.1 or float(np.ptp(uvs[:, 1])) < 0.1:
+        raise RuntimeError(
+            f"Input UV head {in_glb} has collapsed UV coordinates "
+            f"(u_span={np.ptp(uvs[:, 0]):.4f}, v_span={np.ptp(uvs[:, 1]):.4f})."
+        )
 
     # Weld UV-seam split vertices so topology stays 100% crack-free (Euler=1 manifold disk)
     u_xyz, inv_idx = np.unique(np.round(split_vertices, 6), axis=0, return_inverse=True)

@@ -9,8 +9,8 @@
 import type { FaceAngle } from '../types';
 import type { FaceReading } from './faceTracker';
 
-/** How far the head must be turned for the left and the right photo. */
-const SIDE_TURN_DEGREES = 45;
+/** How far the head must be turned for the left and the right photo (matches the 30-degree studio normalization). */
+const SIDE_TURN_DEGREES = 32;
 /** A side photo is taken when the turn is this close to SIDE_TURN_DEGREES. */
 const SIDE_TURN_TOLERANCE_DEGREES = 7;
 /** The front photo is taken when the head is turned less than this. */
@@ -33,11 +33,10 @@ const CENTER_TOLERANCE_SIDE = 0.25;
 
 /** The pose must be right and the head still for this long. Then the photo is taken. */
 export const HOLD_STILL_MS = 800;
-// "Still" means that the head moved less than this since the user started to hold. The limits are loose on
-// purpose: nobody can hold the head completely still. On top of this, studio/useHoldStillPhoto.ts forgives
-// a short slip.
-const STILL_DEGREES = 8;
-const STILL_OFFSET = 0.08;
+// "Still" means that the head moved less than this since the user started to hold. Tight limits keep webcam
+// photos free of motion blur while studio/useHoldStillPhoto.ts still forgives a brief slip.
+const STILL_DEGREES = 5;
+const STILL_OFFSET = 0.05;
 
 /** One instruction for the user. 'hold-still' means that everything is right and the photo can be taken. */
 export type Hint =

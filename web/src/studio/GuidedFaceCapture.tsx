@@ -67,8 +67,8 @@ export function GuidedFaceCapture({ stream, angle, onCapture }: GuidedFaceCaptur
   const [failed, setFailed] = useState(false);
   const hold = useHoldStillPhoto(HOLD_STILL_MS, isStill);
 
-  /** Takes the photo for the current angle. The guide calls it, and so does the button below the preview. */
-  const takePhoto = () => hold.takePhoto(videoRef.current, angle + '.jpg', photo => onCapture(angle, photo));
+  /** Takes a lossless PNG photo for the current angle. The guide calls it, and so does the button below the preview. */
+  const takePhoto = () => hold.takePhoto(videoRef.current, angle + '.png', photo => onCapture(angle, photo));
 
   // Runs for every camera picture. useEffectEvent makes sure that it always works with the newest `angle`
   // and `onCapture`, although the face tracking below is only started once.

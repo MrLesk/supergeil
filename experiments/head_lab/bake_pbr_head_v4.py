@@ -101,7 +101,20 @@ def inject_raw_high_freq_pores(norm_rgb: np.ndarray, norm_lmk: np.ndarray, raw_p
     nrm_luma = n_gray.astype(np.float32)
     raw_hp = raw_luma - cv2.GaussianBlur(raw_luma, (0, 0), 1.8)
     nrm_hp = nrm_luma - cv2.GaussianBlur(nrm_luma, (0, 0), 1.8)
-    delta_hp = np.clip((raw_hp - nrm_hp) * 0.45, -6.5, 6.5)[..., None]
+
+    # Guard against soft webcam photos: if raw_hp has less high-frequency detail than nrm_hp,
+    # subtracting nrm_hp would blur the crisp normalized studio face instead of adding real pores.
+    skin_2d = skin_mask[:, :, 0] > 0.5
+    if int(skin_2d.sum()) < 200:
+        return norm_rgb
+    raw_detail = float(np.std(raw_hp[skin_2d]))
+    nrm_detail = float(np.std(nrm_hp[skin_2d]))
+    sharp_ratio = raw_detail / max(nrm_detail, 1e-4)
+    if sharp_ratio < 0.85:
+        print(f"  Raw photo softer than normalized studio shot (detail ratio={sharp_ratio:.2f}) -> keeping 100% crisp studio skin detail")
+        return norm_rgb
+    blend_strength = float(np.clip((sharp_ratio - 0.85) / 0.45, 0.0, 1.0)) * 0.45
+    delta_hp = np.clip((raw_hp - nrm_hp) * blend_strength, -6.5, 6.5)[..., None]
     return np.clip(norm_rgb + delta_hp * skin_mask, 0.0, 255.0)
 
 
