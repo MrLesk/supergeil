@@ -43,12 +43,14 @@ interface AvatarCaptureProps {
  */
 export function AvatarCapture({ face, setFace, body, setBody }: AvatarCaptureProps) {
   const [camera, setCamera] = useState<Camera>(null);
-  // The running stream is also kept in a ref, so the cleanup below can stop it when this component goes away.
-  const streamRef = useRef<MediaStream | null>(null);
+  // The camera that is starting or running, or null when the webcam is off. `stream` stays null while the browser
+  // is still opening the camera. This is a ref and not state, so that the code below can see at once that the
+  // user has stopped the webcam.
+  const cameraRun = useRef<{ stream: MediaStream | null } | null>(null);
 
   const stopCamera = () => {
-    streamRef.current?.getTracks().forEach(track => track.stop());
-    streamRef.current = null;
+    cameraRun.current?.stream?.getTracks().forEach(track => track.stop());
+    cameraRun.current = null;
   };
   // Turn the camera light off when the sheet or wizard step closes.
   useEffect(() => stopCamera, []);
@@ -66,6 +68,8 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
       closeCamera();
       return;
     }
+    const run: NonNullable<typeof cameraRun.current> = { stream: null };
+    cameraRun.current = run;
     setCamera({ stream: null, error: null });
     try {
       // Ask for a large picture, because the photos are cut out of it. The browser gives the closest size the camera has.
@@ -73,13 +77,19 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
         video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
       });
-      streamRef.current = stream;
+      // Opening the camera takes a moment, and longer when the browser asks for permission. If the user pressed
+      // "Stop webcam" or closed the form in that time, this run is over: turn the new camera off again.
+      if (cameraRun.current !== run) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      run.stream = stream;
       // All three slots are full, so the user wants new photos. Empty the slots and start again at the front.
       if (!nextSlot) setFace({});
       setCamera({ stream, error: null });
     } catch {
-      // No camera, or the user refused permission.
-      setCamera({ stream: null, error: 'No camera found' });
+      // No camera, or the user refused permission. Stay quiet if the user has already stopped the webcam.
+      if (cameraRun.current === run) setCamera({ stream: null, error: 'No camera found' });
     }
   };
 
