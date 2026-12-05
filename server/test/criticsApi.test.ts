@@ -7,8 +7,10 @@ import { openUsersDb } from '../src/usersDb.ts';
 
 const users = openUsersDb(':memory:');
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
-const generated = { cruella: 'A', anna: 'B', karl: 'C', tim: 'D', law: 'E', iris: 'F' };
+const generated = { cruella: 'A', anna: 'B', karl: 'C', coco: 'D', law: 'E', iris: 'F' };
 const images: Buffer[] = [];
+const spoken: unknown[] = [];
+const clip = Buffer.from('test audio');
 let result: Awaited<ReturnType<ReviewOutfit>> = { critiques: generated };
 const server = createApp({
   users,
@@ -16,6 +18,10 @@ const server = createApp({
   reviewOutfit: async image => {
     images.push(image);
     return result;
+  },
+  speakCritique: async speech => {
+    spoken.push(speech);
+    return { audio: clip };
   },
 });
 
@@ -58,4 +64,22 @@ test('passes the complete image through and returns the generated notes or the p
   const failure = await review(jpeg);
   assert.equal(failure.status, 502);
   assert.deepEqual(await failure.json(), { error: result.error });
+});
+
+test('plays one selected critic through the authenticated speech route', async () => {
+  const speech = (critic: string, auth = true) => fetch(new URL('speech', url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: 'Bearer test-token' } : {}) },
+    body: JSON.stringify({ critic, text: generated.coco }),
+  });
+
+  assert.equal((await speech('coco', false)).status, 401);
+  assert.equal((await speech('unknown')).status, 400);
+  assert.equal(spoken.length, 0);
+
+  const response = await speech('coco');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'audio/mpeg');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), clip);
+  assert.deepEqual(spoken, [{ critic: 'coco', text: generated.coco }]);
 });

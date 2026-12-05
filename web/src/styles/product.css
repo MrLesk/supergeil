@@ -370,7 +370,7 @@
 
 .critics-sheet__head,
 .critics-sheet__body {
-  padding: clamp(16px, 3vw, 24px);
+  padding: clamp(12px, 2vw, 18px);
 }
 
 .critics-sheet__head {
@@ -486,6 +486,10 @@
   background: var(--tile);
 }
 
+.critics-picker {
+  display: none;
+}
+
 .critics-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -493,58 +497,90 @@
 }
 
 .critic-card {
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--chrome-raised);
 }
 
-.critic-card__photo {
-  aspect-ratio: 16 / 11;
-  overflow: hidden;
+.critic-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .critic-card__portrait {
-  width: 100%;
-  aspect-ratio: 1;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
   background-size: 300% 200%;
   background-repeat: no-repeat;
 }
 
-.critic-card__body {
-  padding: var(--space-4);
-}
-
-.critic-card__body h3 {
+.critic-card h3 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1rem;
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: var(--tracking-tight);
 }
 
 .critic-card__lens {
-  margin: var(--space-2) 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font: var(--type-caption);
 }
 
 .critic-card__note {
-  margin: var(--space-3) 0 0;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line-strong);
+  margin: 0;
+  font-size: .875rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 770px) {
-  .critics-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.critic-card__listen {
+  margin-top: auto;
 }
 
-@media (max-width: 510px) {
+.critic-card__error {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-caption);
+}
+
+@media (max-width: 700px), (max-height: 620px) {
+  .critics-picker {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+
+  .critics-picker .sg-btn {
+    min-width: 0;
+    min-height: 38px;
+    padding-inline: var(--space-1);
+    white-space: normal;
+  }
+
+  .critics-picker .sg-btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+
   .critics-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .critic-card[data-selected="false"] {
+    display: none;
   }
 }
 

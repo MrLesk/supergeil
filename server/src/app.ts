@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
+import { parseSpeechRequest, speakCritiqueAtElevenLabs, type SpeakCritique } from './criticSpeech.ts';
 import { isOutfitJpeg, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
 import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
 import { parsePreferences } from './preferences.ts';
@@ -17,6 +18,7 @@ interface AppParts {
   labelGarment?: LabelGarment;
   /** Generates the six outfit notes. Tests can pass a stand-in. */
   reviewOutfit?: ReviewOutfit;
+  speakCritique?: SpeakCritique;
 }
 
 /** The token from an "Authorization: Bearer <token>" header, or null. */
@@ -36,12 +38,13 @@ function bearerToken(request: Request): string | null {
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
  *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
+ *   POST /api/critics/speech  <- { critic, text }    -> MP3 audio       see criticSpeech.ts
  *
  * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
  */
 export function createApp({
   verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi,
-  labelGarment = labelGarmentAtOpenAi, reviewOutfit = reviewOutfitAtOpenAi,
+  labelGarment = labelGarmentAtOpenAi, reviewOutfit = reviewOutfitAtOpenAi, speakCritique = speakCritiqueAtElevenLabs,
 }: AppParts) {
   const app = express();
   app.use(express.json());
@@ -140,6 +143,25 @@ export function createApp({
       else response.json(result);
     } finally {
       response.off('close', abortReview);
+    }
+  }));
+
+  app.post('/api/critics/speech', forSignedInUser(async (_user, request, response) => {
+    const speech = parseSpeechRequest(request.body);
+    if (!speech) {
+      response.status(400).json({ error: 'Choose a critic and send their comment.' });
+      return;
+    }
+    const controller = new AbortController();
+    const abortSpeech = () => controller.abort();
+    response.once('close', abortSpeech);
+    try {
+      const result = await speakCritique(speech, controller.signal);
+      if (controller.signal.aborted) return;
+      if ('error' in result) response.status(result.status).json({ error: result.error });
+      else response.set('Cache-Control', 'no-store').type('audio/mpeg').send(result.audio);
+    } finally {
+      response.off('close', abortSpeech);
     }
   }));
 

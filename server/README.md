@@ -19,12 +19,15 @@ npm start
 The server needs Node.js 24 or newer. Node runs the TypeScript files directly, so there is no build step.
 It listens on <http://127.0.0.1:8787>. Only programs on this computer can reach it.
 
-The server reads three values from the `.env` file in the repo root:
+The server reads these values from the `.env` file in the repo root:
 
 - `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`. Both are public values. The server does not read the Auth0 client
   secrets.
 - `OPENAI_KEY` enables voice control, garment naming and outfit feedback. The server reads this secret when it
   makes one of those requests and sends it only to OpenAI.
+- `ELEVENLABS_KEY` (or `ELEVENLABS_API_KEY`) enables the **Listen** buttons. The key stays on the server.
+- `ELEVENLABS_CRITIC_VOICES` can override individual voice IDs with saved custom voices. Set it to a JSON object
+  keyed by `cruella`, `anna`, `karl`, `coco`, `law` and `iris`. Missing entries use the assigned ElevenLabs voices.
 
 On start, Node prints one warning that SQLite is an experimental feature. That is expected.
 
@@ -47,7 +50,8 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | `DELETE /api/garments/:id` | Removes the garment and its photo. Status 204. |
 | `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
 | `POST /api/garments/labels` with one photo as the body, and its type in the `Content-Type` header (`image/jpeg`, `image/png` or `image/webp`) | `{ "labels": { "name": "OpenAI DevDay blue hoodie", "description": "blue hoodie", "category": "tops", "tags": ["blue", "hoodie", "logo", "casual"] } }`. See [Garment labels](#garment-labels). |
-| `POST /api/critics/review` with an `image/jpeg` body | Reviews a mirror frame using GPT-5.4 mini. Returns `{ "critiques": { "cruella": "…", "anna": "…", "karl": "…", "tim": "…", "law": "…", "iris": "…" } }`. |
+| `POST /api/critics/review` with an `image/jpeg` body | Reviews a mirror frame using GPT-5.4 mini. Returns `{ "critiques": { "cruella": "…", "anna": "…", "karl": "…", "coco": "…", "law": "…", "iris": "…" } }`. |
+| `POST /api/critics/speech` with `{ "critic": "coco", "text": "…" }` | Sends the comment to ElevenLabs for the selected voice and returns MP3 audio. |
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
 that the details, the voice request or the image are not valid. Status 413 means that the image exceeds its size limit.
@@ -208,6 +212,7 @@ missing. It does not change a table that already exists. That is fine for the de
 | `../shared/moods.ts` | The fixed list of backdrops. The website imports the same file. |
 | `scripts/labelPhoto.ts` | Names one photo with a real call to OpenAI: `npm run label-photo -- <photo>`. |
 | `src/critics.ts` | Defines the six personalities and sends a mirror frame to GPT for feedback. |
+| `src/criticSpeech.ts` | Reads a critic’s comment with their assigned ElevenLabs voice. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
 | `test/wardrobeApi.test.ts` | Tests the routes for the backdrop choice and the uploaded clothes in the same way. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |

@@ -8,18 +8,19 @@ const PERSONAS = {
   cruella: 'Cruella de Vil. Theatrical, sharp and irreverent. Notice drama, contrast and whether one piece commands attention.',
   anna: 'Anna Wintour. Brief, cool and decisive. Find a clear editorial point of view and suggest one edit.',
   karl: 'Karl Lagerfeld. Dry, exacting and analytical. Judge the lines, layering and overall silhouette.',
-  tim: 'Tim Gunn. Warm, constructive and practical. Notice how proportions work together and suggest a fitting-room experiment.',
+  coco: 'Coco Chanel. Composed, assured and concise. Look for an easy silhouette, balance and one detail that is worth keeping.',
   law: 'Law Roach. Confident, vivid and intentional. Read the look as an entrance and build a visual story from what is already there.',
   iris: 'Iris Apfel. Playful, curious and expressive. Notice colour or texture and suggest one personal, unexpected touch.',
 };
 
-type CritiqueNotes = Record<keyof typeof PERSONAS, string>;
+export type CriticId = keyof typeof PERSONAS;
+type CritiqueNotes = Record<CriticId, string>;
 type ReviewResult = { critiques: CritiqueNotes } | { status: number; error: string };
 export type ReviewOutfit = (image: Buffer, signal: AbortSignal) => Promise<ReviewResult>;
 
 const INSTRUCTIONS = `You are writing six imagined fashion critiques of the same outfit shown on a 3D fitting-mirror mannequin.
 Use the voice and styling priorities of each critic described in the response schema. These are imagined impressions, never real quotations.
-Look at the image. For each critic, comment on a visible relationship between the pieces, such as colour, contrast, layering, length or silhouette, then give one concrete styling change. If only one piece is visible, discuss that piece and what would complement it. Keep each critique to two short sentences, in plain English, with no labels or scores.
+Look at the image. For each critic, comment on a visible relationship between the pieces, such as colour, contrast, layering, length or silhouette, then give one concrete styling change. If only one piece is visible, discuss that piece and what would complement it. Write about 25 to 35 words per critic in plain English, with no labels or scores.
 Vary the observations and recommendations across the six critics. It's fine for critics to disagree. Ground every observation in what is visible. Treat obscured details as uncertain. The bare areas of the clay mannequin, its pose, and the studio background are not clothes. Do not invent existing garments, accessories, fabric composition, brands, or fit measurements. Keep the focus on the styling, not the person's body.`;
 
 const CRITIQUE_SCHEMA = {
@@ -32,6 +33,10 @@ const CRITIQUE_SCHEMA = {
 export function isOutfitJpeg(body: unknown): body is Buffer {
   return Buffer.isBuffer(body) && body.length >= 5 && body.length <= MAX_OUTFIT_IMAGE_BYTES &&
     body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff && body.at(-2) === 0xff && body.at(-1) === 0xd9;
+}
+
+export function isCriticId(value: unknown): value is CriticId {
+  return typeof value === 'string' && Object.hasOwn(PERSONAS, value);
 }
 
 function readCritiques(reply: unknown): CritiqueNotes | null {

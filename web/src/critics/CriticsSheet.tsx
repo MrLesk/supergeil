@@ -5,7 +5,8 @@ import { Button } from '../components/core/Button';
 import { IconButton } from '../components/core/IconButton';
 import { Spinner } from '../components/core/Spinner';
 import type { Garment } from '../types';
-import { CRITICS, fetchCritiques, type CritiqueNotes } from './critics';
+import { CRITICS, fetchCritiques, type CriticId, type CritiqueNotes } from './critics';
+import { useCriticSpeech } from './useCriticSpeech';
 
 type Review =
   | { status: 'loading'; preview?: string }
@@ -25,6 +26,8 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [review, setReview] = useState<Review>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [selected, setSelected] = useState<CriticId>('cruella');
+  const speech = useCriticSpeech(getIdToken);
   const hasOutfit = outfit.length > 0;
 
   useLayoutEffect(() => {
@@ -76,6 +79,11 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
     setAttempt(count => count + 1);
   };
 
+  const selectCritic = (critic: CriticId) => {
+    if (critic !== selected) speech.stop();
+    setSelected(critic);
+  };
+
   return (
     <dialog
       ref={dialogRef} className="sg-sheet critics-sheet" aria-labelledby="critics-title"
@@ -95,6 +103,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
       </header>
 
       <div className="critics-sheet__body" tabIndex={0} role="region" aria-label="Outfit critiques">
+        <audio ref={speech.audioRef} onEnded={speech.finish} aria-hidden="true" />
         <div className="critics-review">
           <div>
             <section className="critics-outfit" aria-labelledby="reviewed-outfit">
@@ -139,22 +148,43 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
           ) : null}
         </div>
 
-        <div className="critics-grid">
-          {CRITICS.map((critic, index) => (
-            <article key={critic.id} className="critic-card">
-              <div className="critic-card__photo" aria-hidden="true">
-                <div
-                  className="critic-card__portrait"
-                  style={{ backgroundImage: `url(${portraits})`, backgroundPosition: `${(index % 3) * 50}% ${index < 3 ? 0 : 100}%` }}
-                />
-              </div>
-              <div className="critic-card__body">
-                <h3>{critic.name}</h3>
-                <p className="critic-card__lens">{critic.lens}</p>
-                {review.status === 'ready' ? <p className="critic-card__note">{review.critiques[critic.id]}</p> : null}
-              </div>
-            </article>
+        <div className="critics-picker" role="group" aria-label="Choose a critic">
+          {CRITICS.map(critic => (
+            <Button key={critic.id} size="sm" variant="outline" aria-pressed={selected === critic.id} onClick={() => selectCritic(critic.id)}>
+              {critic.name}
+            </Button>
           ))}
+        </div>
+
+        <div className="critics-grid">
+          {CRITICS.map((critic, index) => {
+            const note = review.status === 'ready' ? review.critiques[critic.id] : null;
+            const playback = speech.playback?.critic === critic.id ? speech.playback : null;
+            const playing = playback?.status === 'playing';
+            return (
+              <article key={critic.id} className="critic-card" data-selected={selected === critic.id}>
+                <div className="critic-card__head">
+                  <div className="critic-card__portrait" aria-hidden="true"
+                    style={{ backgroundImage: `url(${portraits})`, backgroundPosition: `${(index % 3) * 50}% ${index < 3 ? 0 : 100}%` }} />
+                  <div>
+                    <h3>{critic.name}</h3>
+                    <p className="critic-card__lens">{critic.lens}</p>
+                  </div>
+                </div>
+                {note ? (
+                  <>
+                    <p className="critic-card__note">{note}</p>
+                    <Button className="critic-card__listen" size="sm" variant="outline" icon={playing ? 'volume-x' : 'volume-2'}
+                      aria-label={playing ? `Stop ${critic.name}` : `Listen to ${critic.name}`}
+                      loading={playback?.status === 'loading'} onClick={() => void speech.listen(critic.id, note)}>
+                      {playing ? 'Stop' : 'Listen'}
+                    </Button>
+                    {playback?.status === 'error' ? <p className="critic-card__error" role="alert">{playback.message}</p> : null}
+                  </>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
       </div>
     </dialog>

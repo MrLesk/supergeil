@@ -27,6 +27,9 @@ the wardrobe. The mirror sends a JPEG of the rendered avatar to the local server
 six imagined critiques, one per personality. The pop-up shows the frame used for the review. The feature uses the
 server's `OPENAI_KEY`.
 
+Select **Listen** on a comment to hear it with that critic’s assigned ElevenLabs voice. It uses the server’s
+`ELEVENLABS_KEY`. On a smaller screen, select a critic first to see their comment and Listen button.
+
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
 "Your details did not load." Voice control, outfit feedback and the naming of uploaded clothes also need the server.

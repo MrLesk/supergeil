@@ -3,12 +3,13 @@ export const CRITICS = [
   { id: 'cruella', name: 'Cruella de Vil', lens: 'Drama and contrast' },
   { id: 'anna', name: 'Anna Wintour', lens: 'The editorial edit' },
   { id: 'karl', name: 'Karl Lagerfeld', lens: 'Precision and tailoring' },
-  { id: 'tim', name: 'Tim Gunn', lens: 'Proportion and movement' },
+  { id: 'coco', name: 'Coco Chanel', lens: 'Ease and elegance' },
   { id: 'law', name: 'Law Roach', lens: 'Red-carpet storytelling' },
   { id: 'iris', name: 'Iris Apfel', lens: 'Colour and collecting' },
 ] as const;
 
-export type CritiqueNotes = Record<(typeof CRITICS)[number]['id'], string>;
+export type CriticId = (typeof CRITICS)[number]['id'];
+export type CritiqueNotes = Record<CriticId, string>;
 
 export async function fetchCritiques(image: Blob, idToken: string, signal: AbortSignal): Promise<CritiqueNotes> {
   const response = await fetch('/api/critics/review', {

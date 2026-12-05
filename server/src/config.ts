@@ -51,3 +51,17 @@ export function readAuth0Settings(): Auth0Settings {
 export function readOpenAiKey(): string | null {
   return readEnvFile().OPENAI_KEY || null;
 }
+
+/** Server-only ElevenLabs credentials and an optional saved voice override for the requested critic. */
+export function readCriticVoice(critic: string, fallbackVoiceId: string): { key: string; voiceId: string } | null {
+  const env = readEnvFile();
+  const key = env.ELEVENLABS_KEY || env.ELEVENLABS_API_KEY;
+  if (!key) return null;
+  try {
+    const voices = JSON.parse(env.ELEVENLABS_CRITIC_VOICES || '{}');
+    const voiceId: unknown = voices?.[critic] ?? fallbackVoiceId;
+    return typeof voiceId === 'string' && /^[\w-]{12,100}$/.test(voiceId) ? { key, voiceId } : null;
+  } catch {
+    return null;
+  }
+}
