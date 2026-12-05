@@ -25,11 +25,13 @@ export interface ClothesUpload {
   previewUrl: string;
 }
 
-/** What the backend reports when one uploaded garment is ready to wear. */
+/**
+ * What the backend reports when one uploaded garment is ready to wear.
+ * The garment's name, description, category and tags are not in here. They come from garmentLabels.ts.
+ */
 export interface ReadyGarment {
   /** Cutout image for the tile. */
   src: string;
-  category: Category;
   color: string;
   meshUrl?: string;
 }
@@ -48,7 +50,11 @@ async function post(path: string, body: FormData | object): Promise<unknown> {
   return response.json();
 }
 
-/** Guess the category from the file name, for example "black-jeans.png" is bottoms. Anything unknown is a top. */
+/**
+ * Guess the category from the file name, for example "black-jeans.png" is bottoms. Anything unknown is a top.
+ * This is only the first guess for a new upload. For a signed-in user, garmentLabels.ts replaces it with the
+ * category that the model sees in the photo.
+ */
 export function guessCategory(name: string): Category {
   const lower = name.toLowerCase();
   if (/(pant|trouser|jean|denim|skirt|short|legging|chino)/.test(lower)) return 'bottoms';
@@ -128,7 +134,7 @@ export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string,
     // The first garment is ready after 4s, then one more every 1.1s.
     const timers = items.map((item, index) =>
       setTimeout(async () => {
-        onReady(item.id, { src: item.previewUrl, color: await sampleColor(item.previewUrl), category: guessCategory(item.name) });
+        onReady(item.id, { src: item.previewUrl, color: await sampleColor(item.previewUrl) });
       }, 4000 + index * 1100),
     );
     return () => timers.forEach(clearTimeout);
@@ -138,7 +144,7 @@ export function batchUploadClothes(items: ClothesUpload[], onReady: (id: string,
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
     if (message.type === 'garment_ready') {
-      onReady(message.clientId, { src: message.cutoutUrl, meshUrl: message.meshUrl, category: message.category, color: message.color });
+      onReady(message.clientId, { src: message.cutoutUrl, meshUrl: message.meshUrl, color: message.color });
     }
   };
   const form = new FormData();

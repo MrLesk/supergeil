@@ -1,8 +1,10 @@
 # Supergeil server
 
-A small local service for the demo. It stores the body details of each signed-in user (gender, height and weight)
-in a SQLite database, and it starts the voice control sessions at OpenAI. The website in
-[`../web/`](../web/README.md) calls it.
+A small local service for the demo. It does three things for the website in [`../web/`](../web/README.md):
+
+- It stores the body details of each signed-in user (gender, height and weight) in a SQLite database.
+- It starts the voice control sessions at OpenAI.
+- It names uploaded clothing photos: an OpenAI model looks at a photo and gives the garment a name and tags.
 
 ## Run it
 
@@ -19,12 +21,13 @@ The server reads three values from the `.env` file in the repo root:
 
 - `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`. Both are public values. The server does not read the Auth0 client
   secrets.
-- `OPENAI_KEY`, only for voice control. This one is a secret. The server reads it at the moment a voice session
-  starts and sends it only to OpenAI. Without it, everything except voice control works.
+- `OPENAI_KEY`, for voice control and for naming clothes. This one is a secret. The server reads it at the moment
+  it calls OpenAI and sends it only to OpenAI. Without it, everything else works.
 
 On start, Node prints one warning that SQLite is an experimental feature. That is expected.
 
 Other commands: `npm test` runs the tests. `npm run typecheck` checks the TypeScript types.
+`npm run label-photo -- path/to/photo.jpg` names one photo with a real call to OpenAI (see [Garment labels](#garment-labels)).
 
 ## The API
 
@@ -35,10 +38,12 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | `GET /api/profile` | `{ "profile": { "gender": "female", "heightCm": 168, "weightKg": 61 } }`, or `{ "profile": null }` when the user has saved nothing yet. |
 | `PUT /api/profile` with the body `{ "gender": "female", "heightCm": 168, "weightKg": 61 }` | Saves the details and answers like `GET`. |
 | `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
+| `POST /api/garments/labels` with one photo as the body, and its type in the `Content-Type` header (`image/jpeg`, `image/png` or `image/webp`) | `{ "labels": { "name": "OpenAI DevDay blue hoodie", "description": "blue hoodie", "category": "tops", "tags": ["blue", "hoodie", "logo", "casual"] } }`. See [Garment labels](#garment-labels). |
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
-that the details or the voice request are not valid. For a voice session, status 503 means that `OPENAI_KEY` is
-missing, and status 502 means that OpenAI did not start the session.
+that the details, the voice request or the photo are not valid. Status 413 means that the photo is larger than 5 MB.
+For the two calls that use OpenAI, status 503 means that `OPENAI_KEY` is missing, and status 502 means that OpenAI
+gave no usable answer.
 
 The rules for the details are in `src/bodyProfile.ts`:
 
@@ -63,6 +68,44 @@ through `forSignedInUser` like every other route. Do not add a way to start a se
 
 The settings of a session are constants in `src/voice.ts`: the model, the instructions for the voice, and the
 number of quiet seconds before standby.
+
+## Garment labels
+
+When a signed-in user uploads a clothing photo, the website asks this server for the garment's labels: a name, a
+short description, the category and the tags. The wardrobe shows the name under the garment. The wardrobe filter
+uses the tags. Voice control finds a garment by all of them.
+
+1. The browser makes the photo smaller and sends it as the body of the request.
+2. The server sends the photo to an OpenAI model that can look at images (`src/garmentLabels.ts`). The request also
+   holds the form of the answer, so the model can only choose a category and tags from our fixed lists.
+3. The server checks the answer, drops every word that is not in the lists, and sends the labels to the browser.
+
+The server does not save the photo or the labels.
+
+The fixed lists are in [`../shared/garmentVocabulary.ts`](../shared/garmentVocabulary.ts). The server and the
+website both import this file. Its first lines say how to add a tag.
+
+**Every photo costs money**: one call to OpenAI, less than 0.05 cents in December 2026. This is why the route goes
+through `forSignedInUser`. Do not add a way to name a photo without a sign-in.
+
+The model, the wording of the instructions and the image detail are constants in `src/garmentLabels.ts`. The
+wording was tested with real photos, and small changes there change the names. After a change, check the result
+with a real call:
+
+```bash
+cd server
+npm run label-photo -- path/to/photo.jpg
+```
+
+Measured in December 2026 with one photo of a hoodie with small print: an answer takes about 4 seconds.
+
+Limits of this first version:
+
+- Tested with one clear photo of one garment. Not tested yet: a garment without anything special, a photo with
+  several garments, and a photo of a person who wears the garment.
+- The browser cannot read every photo format, for example HEIC photos from an iPhone in most browsers. Such a
+  garment keeps its file name.
+- There are three categories. The model must choose one of them, also for a dress or for shoes.
 
 ## How the server knows who the user is
 
@@ -120,5 +163,9 @@ missing. It does not change a table that already exists. That is fine for the de
 | `src/bodyProfile.ts` | The rules for gender, height and weight. |
 | `src/usersDb.ts` | Reads and writes the SQLite database. |
 | `src/voice.ts` | Starts a voice session at OpenAI. |
+| `src/garmentLabels.ts` | Asks OpenAI for the labels of a clothing photo. |
+| `../shared/garmentVocabulary.ts` | The fixed lists of categories and tags. The website imports the same file. |
+| `scripts/labelPhoto.ts` | Names one photo with a real call to OpenAI: `npm run label-photo -- <photo>`. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |
+| `test/garmentLabels.test.ts` | Tests the labels route with a stand-in for OpenAI, and the check of OpenAI's answer. It never calls OpenAI. |

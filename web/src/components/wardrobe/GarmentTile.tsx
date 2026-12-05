@@ -24,7 +24,9 @@ export function GarmentTile({ garment, equipped, onToggle, onRemove }: GarmentTi
   const classes = ['sg-tile', worn && 'sg-tile--equipped', processing && 'sg-tile--processing'].filter(Boolean).join(' ');
   return (
     <div
-      role="option" tabIndex={0} aria-selected={worn} aria-busy={processing || undefined} aria-label={garment.name} title={garment.name}
+      role="option" tabIndex={0} aria-selected={worn} aria-busy={processing || undefined}
+      // For screen readers. Sighted users read the same words under the tile and in the hint above it (studio/WardrobeDock.tsx).
+      aria-label={garment.name} aria-description={garment.description}
       className={classes} onClick={toggle}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } }}
     >

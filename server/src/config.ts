@@ -46,7 +46,8 @@ export function readAuth0Settings(): Auth0Settings {
  * Reads the OpenAI key from the .env file. Null when it is missing.
  *
  * SECRET: this is the only secret the server reads. It may go to OpenAI and nowhere else: never into an answer to
- * the browser, a log line or a commit. Only voice.ts calls this, once for every voice session it starts.
+ * the browser, a log line or a commit. Two files call this: voice.ts for every voice session it starts, and
+ * garmentLabels.ts for every clothing photo it names.
  */
 export function readOpenAiKey(): string | null {
   return readEnvFile().OPENAI_KEY || null;

@@ -445,3 +445,113 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* --- Wardrobe: names under the garments, the hint above a garment, and the tag filter --- */
+
+/* The wardrobe (WardrobeDock.tsx). The hint below is placed against this box. */
+.kit-wardrobe {
+  position: relative;
+  /* Room for a name of two lines under a tile. */
+  --garment-name-height: calc(2 * 1.2 * var(--text-2xs));
+}
+
+/* The rail along the lower edge always keeps room for a tile and a two-line name. So the dock keeps its height when
+   the names are short, or when the filter matches nothing. A dock that changes its height makes the avatar jump. */
+.kit-wardrobe .sg-rail:not(.sg-rail--vertical) {
+  min-height: calc(var(--size-tile) + var(--space-1) + var(--garment-name-height));
+}
+
+/* One garment in the rail: the tile and the garment's name below it. */
+.kit-garment {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: var(--size-tile);
+  scroll-snap-align: start;
+}
+
+/* At most two lines. A longer name ends in "…", and the hint shows it in full. */
+.kit-garment__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-height: var(--garment-name-height);
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: 500 var(--text-2xs) / 1.2 var(--font-sans);
+  text-align: center;
+  /* A file name such as "IMG_20261205_1042" has no spaces. It may break anywhere. */
+  overflow-wrap: anywhere;
+}
+
+.kit-garment--worn .kit-garment__name {
+  color: var(--text-primary);
+}
+
+/* The hint (GarmentHint.tsx): the full name and the description of the garment under the mouse pointer.
+   WardrobeDock.tsx sets "left" and "top" to the middle of the tile's top edge. The hint is centred on that point and
+   floats one step above it. It is white, because it lies over the black dock. */
+.kit-garment-hint {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, calc(-100% - var(--space-2)));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  color: var(--grey-500);
+  box-shadow: var(--shadow-pip);
+  font: var(--type-micro);
+  text-align: center;
+  /* The hint must never catch a click that is meant for the filters under it. */
+  pointer-events: none;
+  animation: sg-fade-in var(--dur-fast) var(--ease-out);
+}
+
+.kit-garment-hint__name {
+  color: var(--black);
+  font-weight: 700;
+}
+
+/* The "Filter" button at the right end of the dock's header (WardrobeDock.tsx). It opens the tag filter.
+   It also has the class .sg-filter, so it looks like the category tabs beside it. */
+.kit-tagfilter-open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* A tag filter is on. */
+.kit-tagfilter-open--on {
+  color: var(--accent);
+}
+
+/* The tag filter sheet (TagFilterSheet.tsx): one block per group of tags, for example "Colour". */
+.kit-tagfilter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.kit-tagfilter__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.kit-tagfilter__group .sg-eyebrow {
+  margin: 0;
+}
+
+.kit-tagfilter__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

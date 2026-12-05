@@ -12,13 +12,15 @@ import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
 import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
+import { requestGarmentLabels } from '../services/garmentLabels';
 import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
-import type { AvatarFiles, Category, Filter, Garment, LivePose, Outfit } from '../types';
+import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Outfit } from '../types';
 import { useVoiceControl } from '../voice/useVoiceControl';
 import { AccountSheet } from './AccountSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
 import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
+import { TagFilterSheet } from './TagFilterSheet';
 import { TopBar } from './TopBar';
 import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
@@ -62,13 +64,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
-  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'critics'>(null);
+  const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'critics'>(null);
   const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
 
   // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
   const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
   const [outfit, setOutfit] = useState<Outfit>(DEMO_OUTFIT);
+  // The wardrobe filter has two parts: the category tab above the rail, and the tags chosen in the filter sheet.
   const [filter, setFilter] = useState<Filter>('all');
+  const [tagFilter, setTagFilter] = useState<GarmentTag[]>([]);
   // How many "put on" requests are still running. The fitting feedback shows while this is above zero.
   const [fittingCount, setFittingCount] = useState(0);
   // Index of the avatar build step in progress, or null when no avatar is being built.
@@ -127,6 +131,19 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const { voiceState, voiceCaption, toggleVoice } = useVoiceControl({ garments, getIdToken, onOutfitChange: changeOutfit });
 
   // --- Clothes upload ---
+  /**
+   * Asks the server to name one uploaded photo, and puts the name, description, category and tags on its garment.
+   * This never throws: when the naming fails, the garment keeps its file name and can still be worn.
+   */
+  const nameUpload = async (upload: api.ClothesUpload) => {
+    try {
+      const labels = await requestGarmentLabels(await getIdToken(), upload.file);
+      setGarments(list => list.map(item => (item.id === upload.id ? { ...item, ...labels } : item)));
+    } catch (error) {
+      console.warn(`Could not name the photo "${upload.name}"`, error);
+    }
+  };
+
   const addClothes = (files: File[]) => {
     const images = files.filter(file => file.type.startsWith('image/')).slice(0, MAX_FILES_PER_UPLOAD);
     if (!images.length) return;
@@ -142,8 +159,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       id: upload.id, name: upload.name, category: api.guessCategory(upload.name), src: upload.previewUrl, status: 'processing',
     }));
     setGarments(list => [...processing, ...list]);
+    // Both parts of the filter are switched off, so the new tiles show. A new tile has no tags yet, and a tag filter would hide it.
     setFilter('all');
-    const stop = api.batchUploadClothes(uploads, (id, ready) => {
+    setTagFilter([]);
+    // The server names photos only for signed-in users. In the demo studio a garment keeps its file name.
+    const naming = new Map(uploads.map(upload => [upload.id, signedIn ? nameUpload(upload) : Promise.resolve()]));
+    const stop = api.batchUploadClothes(uploads, async (id, ready) => {
+      // A garment turns ready only after its naming has ended. So its category is final before it can be worn.
+      await naming.get(id);
       setGarments(list => list.map(item => (item.id === id ? { ...item, ...ready, status: 'ready' } : item)));
     });
     uploadStoppers.current.push(stop);
@@ -257,11 +280,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           {side ? null : floaters}
           <WardrobeDock
             layout={layout} garments={garments} outfit={outfit} filter={filter} onFilter={setFilter}
+            tagFilter={tagFilter} onOpenTagFilter={() => setSheet('filter')}
             onToggle={toggleGarment} onRemove={removeGarment} onAddFiles={addClothes} live={liveCamera !== null} onToggleLive={toggleLive}
           />
         </div>
         {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
+        {sheet === 'filter' ? (
+          <TagFilterSheet garments={garments} category={filter} selected={tagFilter} onChange={setTagFilter} onClose={() => setSheet(null)} />
+        ) : null}
         {sheet === 'critics' ? <CriticsSheet outfit={wornGarments} onClose={() => setSheet(null)} /> : null}
       </MirrorViewport>
       {wizardOpen ? (

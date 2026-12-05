@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/core/Button';
 import { Icon } from '../components/core/Icon';
 import { IconButton } from '../components/core/IconButton';
@@ -6,7 +6,9 @@ import { Dock } from '../components/wardrobe/Dock';
 import { FilterTabs } from '../components/wardrobe/FilterTabs';
 import { GarmentRail } from '../components/wardrobe/GarmentRail';
 import { GarmentTile } from '../components/wardrobe/GarmentTile';
-import type { Filter, Garment, Layout, Outfit } from '../types';
+import type { Filter, Garment, GarmentTag, Layout, Outfit } from '../types';
+import { GarmentHint, HINT_MAX_WIDTH } from './GarmentHint';
+import { filterGarments } from './wardrobeFilter';
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -15,12 +17,24 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'bottoms', label: 'Bottoms' },
 ];
 
+/** The garment whose hint shows, and the point the hint sits above, in px from the wardrobe's top-left corner. */
+interface HintTarget {
+  garmentId: string;
+  left: number;
+  top: number;
+}
+
 interface WardrobeDockProps {
   layout: Layout;
   garments: Garment[];
   outfit: Outfit;
+  /** The chosen category tab. */
   filter: Filter;
   onFilter: (filter: Filter) => void;
+  /** The tags that are switched on in the tag filter. */
+  tagFilter: GarmentTag[];
+  /** Opens the sheet where the user chooses the tags. */
+  onOpenTagFilter: () => void;
   onToggle: (garment: Garment) => void;
   onRemove: (garment: Garment) => void;
   onAddFiles: (files: File[]) => void;
@@ -33,12 +47,15 @@ interface WardrobeDockProps {
  * The wardrobe. Along the lower edge it shows the "Add clothes" button, the garment rail, the filters above and the
  * "Live movement" button beneath. In the side layout it is a narrow column: no filters, and Live movement is an icon.
  */
-export function WardrobeDock({ layout, garments, outfit, filter, onFilter, onToggle, onRemove, onAddFiles, live, onToggleLive }: WardrobeDockProps) {
+export function WardrobeDock({
+  layout, garments, outfit, filter, onFilter, tagFilter, onOpenTagFilter, onToggle, onRemove, onAddFiles, live, onToggleLive,
+}: WardrobeDockProps) {
+  const wardrobeRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const side = layout === 'side';
   const orientation = side ? 'vertical' : 'horizontal';
   // The side layout has no filter buttons, so it always shows everything.
-  const shown = filter === 'all' || side ? garments : garments.filter(garment => garment.category === filter);
+  const shown = side ? garments : filterGarments(garments, filter, tagFilter);
 
   // New uploads are added at the start of the rail. On its own the browser keeps the old tiles in view when that
   // happens (scroll snapping holds on to the tile it was at), so the new ones would be hidden. Whenever the first
@@ -49,12 +66,55 @@ export function WardrobeDock({ layout, garments, outfit, filter, onFilter, onTog
     railRef.current?.scrollTo({ left: 0, top: 0 });
   }, [firstShownId]);
 
+  // --- Hint ---
+  // The full name and the description of a garment show above its tile while the mouse pointer is over it, or while
+  // it has the keyboard focus. The hint is drawn outside the rail, because the rail cuts off everything that sticks out.
+  const [hintTarget, setHintTarget] = useState<HintTarget | null>(null);
+  // The garment is looked up again on every render. So the hint shows a new name at once, and it goes away when its
+  // garment is removed or filtered out.
+  const hintGarment = hintTarget ? shown.find(garment => garment.id === hintTarget.garmentId) : undefined;
+
+  const showHint = (garment: Garment, garmentBox: HTMLElement) => {
+    const wardrobe = wardrobeRef.current;
+    // The side layout is a narrow column at the edge of the screen. A hint has no room there.
+    if (!wardrobe || side) return;
+    const tile = garmentBox.getBoundingClientRect();
+    const frame = wardrobe.getBoundingClientRect();
+    const tileCentre = tile.left + tile.width / 2 - frame.left;
+    setHintTarget({
+      garmentId: garment.id,
+      // The hint is centred on this point. Near the ends of the rail the point moves inward, so the hint stays inside the wardrobe.
+      left: Math.min(Math.max(tileCentre, HINT_MAX_WIDTH / 2), frame.width - HINT_MAX_WIDTH / 2),
+      top: tile.top - frame.top,
+    });
+  };
+  const hideHint = () => setHintTarget(null);
+
+  // When the rail scrolls, the tiles move away from under the hint.
+  useEffect(() => {
+    const rail = railRef.current;
+    const hide = () => setHintTarget(null);
+    rail?.addEventListener('scroll', hide);
+    return () => rail?.removeEventListener('scroll', hide);
+  }, []);
+
   return (
-    <div className="kit-wardrobe">
+    <div className="kit-wardrobe" ref={wardrobeRef}>
       <Dock
         orientation={orientation}
         // Filters only help when there is more than one garment to choose from.
-        header={!side && garments.length > 1 ? <FilterTabs options={FILTERS} value={filter} onChange={onFilter} /> : null}
+        header={!side && garments.length > 1 ? (
+          <>
+            <FilterTabs options={FILTERS} value={filter} onChange={onFilter} />
+            <button
+              type="button" aria-haspopup="dialog" onClick={onOpenTagFilter}
+              className={'sg-filter kit-tagfilter-open' + (tagFilter.length ? ' kit-tagfilter-open--on' : '')}
+            >
+              <Icon name="sliders-horizontal" size={12} />
+              {tagFilter.length ? `Filter (${tagFilter.length})` : 'Filter'}
+            </button>
+          </>
+        ) : null}
         footer={side ? <IconButton icon="video" label="Live movement" size="sm" variant={live ? 'solid' : 'ghost'} aria-pressed={live} onClick={onToggleLive} /> : null}
       >
         <button type="button" className="kit-add" aria-label="Add clothes" onClick={() => fileInputRef.current?.click()}>
@@ -67,16 +127,34 @@ export function WardrobeDock({ layout, garments, outfit, filter, onFilter, onTog
           onChange={event => { onAddFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}
         />
         <span className="sg-dock__divider" />
-        <GarmentRail ref={railRef} orientation={orientation} emptyLabel={garments.length ? 'Nothing in this one yet' : 'Nothing here yet. Add some clothes.'}>
-          {shown.map(garment => (
-            <GarmentTile
-              key={garment.id} garment={garment} equipped={outfit[garment.category] === garment.id}
-              onToggle={() => onToggle(garment)} onRemove={() => onRemove(garment)}
-            />
-          ))}
+        <GarmentRail
+          ref={railRef} orientation={orientation}
+          emptyLabel={!garments.length ? 'Nothing here yet. Add some clothes.' : tagFilter.length ? 'Nothing matches the filter' : 'Nothing in this one yet'}
+        >
+          {shown.map(garment => {
+            const equipped = outfit[garment.category] === garment.id;
+            return (
+              // The box holds the tile and the name below it. role="presentation" hides the box itself from screen
+              // readers, so the tile stays an option of the rail's list.
+              <div
+                key={garment.id} role="presentation" className={'kit-garment' + (equipped ? ' kit-garment--worn' : '')}
+                // Only for a mouse: a finger has no "over", and on a touch screen the hint would stay after a tap.
+                onPointerEnter={event => { if (event.pointerType === 'mouse') showHint(garment, event.currentTarget); }}
+                onPointerLeave={hideHint}
+                // :focus-visible is true when the focus came from the keyboard, not from a click or a tap.
+                onFocus={event => { if (event.target.matches(':focus-visible')) showHint(garment, event.currentTarget); }}
+                onBlur={hideHint}
+              >
+                <GarmentTile garment={garment} equipped={equipped} onToggle={() => onToggle(garment)} onRemove={() => onRemove(garment)} />
+                {/* aria-hidden: the tile already tells screen readers the name. */}
+                <span className="kit-garment__name" aria-hidden="true">{garment.name}</span>
+              </div>
+            );
+          })}
         </GarmentRail>
       </Dock>
       {side ? null : <Button variant="quiet" size="sm" icon="video" aria-pressed={live} onClick={onToggleLive}>Live movement</Button>}
+      {hintTarget && hintGarment ? <GarmentHint garment={hintGarment} left={hintTarget.left} top={hintTarget.top} /> : null}
     </div>
   );
 }

@@ -28,7 +28,9 @@ The first milestone is a working try-on with a saved avatar. Once it works, meas
 
 The website is in [`web/`](web/README.md). The design system it is built from is in [`design/`](design/readme.md).
 
-The local server is in [`server/`](server/README.md). It stores each user's gender, height and weight in a SQLite database.
+The local server is in [`server/`](server/README.md). It stores each user's gender, height and weight in a SQLite database, starts the voice control sessions, and names uploaded clothing photos with an OpenAI model.
+
+[`shared/`](shared/) holds the code that the website and the server both import: the fixed lists of garment categories and tags.
 
 ### 3D head pipeline
 

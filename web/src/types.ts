@@ -1,10 +1,12 @@
 // Shared data shapes of the fitting mirror.
 
+import type { Category, GarmentTag } from '../../shared/garmentVocabulary';
+
 /** The studio paper behind the avatar. The CSS switches colours through the `data-mood` attribute. */
 export type Mood = 'street' | 'club' | 'gala';
 
-/** The avatar wears at most one garment per category. Outerwear goes over tops. */
-export type Category = 'tops' | 'outerwear' | 'bottoms';
+// The categories and the tags are fixed lists that the server uses too. They live in shared/garmentVocabulary.ts.
+export type { Category, GarmentTag };
 
 export type Filter = 'all' | Category;
 
@@ -13,13 +15,19 @@ export type Layout = 'portrait' | 'landscape' | 'side';
 
 export interface Garment {
   id: string;
-  /** Shown as tooltip and read by screen readers. Never drawn on the tile. */
+  /** Shown under the tile and read by screen readers. */
   name: string;
   /**
    * The garment in plain words: colour and type, for example "blue jeans". Voice control finds the garment the user
    * asks for by this text (src/voice/outfitQuestions.ts). Without it, voice control only has the name.
+   * The wardrobe also shows it when the pointer is over the tile.
    */
   description?: string;
+  /**
+   * Fixed words for the garment, for example "blue", "hoodie" and "casual". The wardrobe filter and voice control
+   * use them. A garment without tags does not show while a tag filter is on.
+   */
+  tags?: GarmentTag[];
   category: Category;
   /** 'processing' while an uploaded photo is still in the queue. */
   status: 'ready' | 'processing';

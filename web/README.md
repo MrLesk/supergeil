@@ -27,7 +27,7 @@ The written feedback uses garment details and runs in the browser.
 
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
-"Your details did not load." Voice control also needs the server.
+"Your details did not load." Voice control and the naming of uploaded clothes also need the server.
 
 The site reads two values from the `.env` file in the repo root: `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`.
 Both are public values. The site does not use the client secrets, and they must never be added to `vite.config.ts`.
@@ -53,12 +53,13 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. |
 | Body photo by webcam | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. A guide tells the user to step back or come closer until the whole body fits in a frame, and it takes the photo by itself. |
 | Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
+| Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at each photo and gives the garment a name, a description, a category and tags. OpenAI bills every photo. See [Names, tags and the filter](#names-tags-and-the-filter). |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
 | Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
 
-The local server only stores the body details. The backend that `src/services/api.ts` describes (avatar build,
-clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
+The local server stores the body details, starts voice sessions and names clothing photos. The backend that
+`src/services/api.ts` describes (avatar build, clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
 Check them before you set `USE_MOCK_API` to `false`.
 
 ## Voice control
@@ -87,8 +88,10 @@ off ends the session and the billing.
 
 Limits of this first version:
 
-- Voice control finds a garment by its `description` ("blue jeans") and its name. The demo wardrobe has
-  descriptions (`src/data/demoWardrobe.ts`). An uploaded garment has none yet, so only its file name can match.
+- Voice control finds a garment by its name, its `description` ("blue jeans") and its tags. The demo wardrobe has
+  them in `src/data/demoWardrobe.ts`. An uploaded garment gets them from the naming step (see
+  [Names, tags and the filter](#names-tags-and-the-filter)). In the demo studio there is no naming, so only the
+  file name of an upload can match.
 - There are three categories. A dress or shoes fit none of them, so the mirror answers that nothing matches.
 - The questions only see the spoken request. They do not know what the avatar wears at that moment.
 - Not tested yet: a real microphone at the distance of a mirror, and voice control while the music plays.
@@ -96,6 +99,36 @@ Limits of this first version:
 The wording of the questions (`src/voice/outfitQuestions.ts`) and of the voice's instructions
 (`../server/src/voice.ts`) was tested with real sessions. Small changes there change the answers. Test with real
 sentences again after you change them.
+
+## Names, tags and the filter
+
+Every garment has a name, a short description, a category and tags. The tags are fixed words such as "blue",
+"hoodie", "logo" and "casual". The full list is in [`../shared/garmentVocabulary.ts`](../shared/garmentVocabulary.ts).
+The website and the local server both import this file, so the list exists only once.
+
+Where the words come from:
+
+- The demo wardrobe has them in `src/data/demoWardrobe.ts`.
+- For a signed-in user, each uploaded photo goes to the local server, and an OpenAI model looks at it
+  (`src/services/garmentLabels.ts`, and [`../server/README.md`](../server/README.md#garment-labels)). This takes
+  about 4 seconds and costs less than 0.05 cents per photo. A garment turns ready only after its naming has ended.
+- In the demo studio, and when the naming fails, an upload keeps its file name and has no tags.
+
+Where the words are used:
+
+- The wardrobe shows the name under each garment, cut after two lines. With a mouse or the keyboard, a hint above
+  the garment shows the full name and the description (`src/studio/GarmentHint.tsx`). A touch screen has no hint.
+- The "Filter" button above the garments opens the tag filter (`src/studio/TagFilterSheet.tsx`). It offers only
+  the tags that a garment in the wardrobe has. Tags of one group widen the choice: "blue" and "black" shows
+  garments that are blue or black. Groups narrow it: "blue" and "casual" shows garments that are both. The rules
+  are in `src/studio/wardrobeFilter.ts`.
+- Voice control reads the tags too, so "the one with the logo" can find a garment.
+
+Limits:
+
+- A garment without tags is hidden while a tag filter is on.
+- A new upload switches the filter off, so the new garments show.
+- The narrow side layout (a wide and low screen) has no filter and no hint.
 
 ## Where things are
 
@@ -115,7 +148,8 @@ sentences again after you change them.
 | `src/voice/` | Voice control. `liveSession.ts` is the audio connection to OpenAI. `outfitQuestions.ts` turns the wardrobe into questions and the answers into outfit changes. `useVoiceControl.ts` connects both to the studio. |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
-| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server) and `preferences.ts` (what the browser remembers). |
+| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo) and `preferences.ts` (what the browser remembers). |
+| `../shared/` | Code that the website and the local server both import: the fixed lists of garment categories and tags. |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
 
@@ -138,6 +172,9 @@ Differences from the design prototype:
   them on the local server. The wizard opens for every signed-in user who has no saved body details. A user who
   has them goes straight to the mirror.
 - New uploads scroll the garment rail back to its start. In the prototype they were hidden off-screen.
+- Each garment shows its name under its tile, and a hint with the full name and the description. In the prototype
+  the name was only a browser tooltip.
+- The dock has a "Filter" button that opens a sheet with tags. The prototype only has the category tabs.
 - The avatar turns at most 45 degrees to each side, because its back has no high-quality model. In the prototype
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
 - The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.

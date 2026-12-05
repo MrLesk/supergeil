@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
+import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
 import type { UsersDb } from './usersDb.ts';
 import { parseVoiceSessionRequest, startVoiceSessionAtOpenAi, type StartVoiceSession } from './voice.ts';
 
@@ -9,6 +10,8 @@ interface AppParts {
   users: UsersDb;
   /** Starts a voice session at OpenAI. Leave it out to use the real one from voice.ts. The tests pass a fake. */
   startVoiceSession?: StartVoiceSession;
+  /** Names a clothing photo at OpenAI. Leave it out to use the real one from garmentLabels.ts. The tests pass a fake. */
+  labelGarment?: LabelGarment;
 }
 
 /** The token from an "Authorization: Bearer <token>" header, or null. */
@@ -18,15 +21,16 @@ function bearerToken(request: Request): string | null {
 }
 
 /**
- * Builds the HTTP API. It has one resource: the body details of the signed-in user.
+ * Builds the HTTP API.
  *
  *   GET /api/profile   -> { profile: { gender, heightCm, weightKg } }, or { profile: null } when nothing is saved yet
  *   PUT /api/profile   <- { gender, heightCm, weightKg }   -> { profile: ... }
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
+ *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
  *
  * Every request needs the header "Authorization: Bearer <Auth0 ID token>".
  */
-export function createApp({ verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi }: AppParts) {
+export function createApp({ verifyToken, users, startVoiceSession = startVoiceSessionAtOpenAi, labelGarment = labelGarmentAtOpenAi }: AppParts) {
   const app = express();
   app.use(express.json());
 
@@ -75,6 +79,25 @@ export function createApp({ verifyToken, users, startVoiceSession = startVoiceSe
     response.status(201).json({ sdp: result.sdp });
   }));
 
+  // Garment labels: the browser sends one clothing photo as the request body and gets the garment's name, description,
+  // category and tags back. garmentLabels.ts explains the steps.
+  // readPhoto turns the body into bytes when it has one of the photo types. A larger body ends in onError below.
+  const readPhoto = express.raw({ type: PHOTO_TYPES, limit: MAX_PHOTO_BYTES });
+  app.post('/api/garments/labels', readPhoto, forSignedInUser(async (_user, request, response) => {
+    const mimeType = request.is(PHOTO_TYPES);
+    const bytes: unknown = request.body;
+    if (!mimeType || !Buffer.isBuffer(bytes) || bytes.length === 0) {
+      response.status(400).json({ error: `Send one photo as the request body. Its content type must be one of: ${PHOTO_TYPES.join(', ')}.` });
+      return;
+    }
+    const result = await labelGarment({ bytes, mimeType });
+    if ('error' in result) {
+      response.status(result.status).json({ error: result.error });
+      return;
+    }
+    response.json({ labels: result.labels });
+  }));
+
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found.' });
   });
@@ -84,6 +107,11 @@ export function createApp({ verifyToken, users, startVoiceSession = startVoiceSe
     // express.json() marks a request body that is not valid JSON with status 400.
     if (error?.status === 400) {
       response.status(400).json({ error: 'The request body is not valid JSON.' });
+      return;
+    }
+    // readPhoto marks a photo that is larger than MAX_PHOTO_BYTES with status 413.
+    if (error?.status === 413) {
+      response.status(413).json({ error: 'The photo is too large.' });
       return;
     }
     console.error(error);
