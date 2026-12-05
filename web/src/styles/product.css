@@ -792,7 +792,9 @@
 
 /* The "Add clothes" button (WardrobeDock.tsx): a shirt in the acid ring, and a small plus on the ring's edge.
    In the design system the button is a plus with the label "Add clothes" under it (.kit-add in kit.css). The
-   product has no label, so kit.css's width of 70px for the label is switched off here. */
+   product has no label, so kit.css's width of 70px for the label is switched off here.
+   The dock's row centres the button (.sg-dock__row in wardrobe.css). Along the lower edge that is the middle of
+   the garments together with the names under them. */
 .kit-add {
   min-width: 0;
 }
@@ -800,13 +802,6 @@
 /* Without a label the button is a circle, so its focus outline is round too. */
 .kit-add:focus-visible {
   border-radius: 50%;
-}
-
-/* Along the lower edge, the ring's middle is level with the middle of the garment tiles. Without this rule the ring
-   would be centred on the tiles and the names below them, and sit too low. 40px is the ring's size in kit.css. */
-.sg-dock:not(.sg-dock--vertical) .kit-add {
-  align-self: flex-start;
-  margin-top: calc((var(--size-tile) - 40px) / 2);
 }
 
 .kit-add__ring {
