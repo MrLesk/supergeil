@@ -68,8 +68,9 @@
   justify-content: center;
 }
 
-/* Failed sign-in on the first wizard step (Onboarding.tsx). */
-.kit-onb__error {
+/* Error text under action buttons in the setup wizard (Onboarding.tsx) and pop-up sheets (AccountSheet.tsx). */
+.kit-onb__error,
+.kit-sheet__error {
   margin: 0;
   font: var(--type-caption);
   color: var(--signal-error);
@@ -289,7 +290,7 @@
   text-wrap: balance;
 }
 
-/* Body details form in the setup wizard (BodyDetailsForm.tsx). */
+/* Body details form in the setup wizard and account sheet (BodyDetailsForm.tsx). */
 .kit-body-form {
   display: flex;
   flex-direction: column;

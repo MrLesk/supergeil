@@ -15,6 +15,12 @@ export interface BodyDetailsDraft {
 
 export const EMPTY_BODY_DETAILS: BodyDetailsDraft = { gender: null, heightCm: '', weightKg: '' };
 
+/** Turns saved body details back into form values so the form can open pre-filled. */
+export function toBodyDetailsDraft(profile: BodyProfile | null): BodyDetailsDraft {
+  if (!profile) return EMPTY_BODY_DETAILS;
+  return { gender: profile.gender, heightCm: String(profile.heightCm), weightKg: String(profile.weightKg) };
+}
+
 type Limits = { min: number; max: number };
 
 const isInRange = (text: string, limits: Limits) => text !== '' && Number(text) >= limits.min && Number(text) <= limits.max;

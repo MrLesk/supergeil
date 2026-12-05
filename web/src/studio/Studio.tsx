@@ -366,6 +366,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     explainer.show('bodySized');
   };
 
+  const updateBodyProfile = async (nextProfile: BodyProfile) => {
+    // This throws when the server did not save. The Account sheet then stays open and shows the error.
+    await saveBodyProfile(await getIdToken(), nextProfile);
+    setBodyProfile(nextProfile);
+    setSheet(current => (current === 'account' ? null : current));
+    // Skip the bubble while a head build is running, so it does not replace the build-step bubble.
+    if (buildStep === null) explainer.show('bodySized');
+  };
+
   // Outfit feedback and webcam preview on the left, mirror controls on the right.
   const floaters = (
     <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
@@ -426,7 +435,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         </div>
         <ExplainerBubble shown={explainer.shown} place="build" />
         <ExplainerBubble shown={explainer.shown} place="avatar" />
-        {sheet === 'account' && signedIn ? <AccountSheet email={session.email} onClose={() => setSheet(null)} onSignOut={onSignOut} /> : null}
+        {sheet === 'account' && signedIn ? (
+          <AccountSheet
+            email={session.email} bodyProfile={bodyProfile} onSaveBodyProfile={updateBodyProfile}
+            onClose={() => setSheet(null)} onSignOut={onSignOut}
+          />
+        ) : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
         {sheet === 'clothes' ? <AddClothesSheet onAddFiles={addClothes} onClose={() => setSheet(null)} /> : null}
         {sheet === 'filter' ? (
