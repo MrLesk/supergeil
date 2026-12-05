@@ -24,7 +24,7 @@ For a shareable HTTPS link to this dev server, see the [Cloudflare Tunnel setup]
 
 The website sends its `/api` calls to the server in [`../server/`](../server/README.md) (see `API_SERVER` in
 `vite.config.ts`). Without the server, the demo studio still works. A signed-in user then sees the message
-"Your details did not load."
+"Your details did not load." Voice control also needs the server.
 
 The site reads two values from the `.env` file in the repo root: `AUTH0_TENANT_DOMAIN` and `AUTH0_CLIENT_ID`.
 Both are public values. The site does not use the client secrets, and they must never be added to `vite.config.ts`.
@@ -48,6 +48,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, both arms and the tilt of the head. It has no elbows and its legs do not move. |
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. |
+| Voice control | Real, for signed-in users. "I want to wear the blue jeans" puts the garment on the avatar. It uses OpenAI's voice model GPT-Live, and OpenAI bills every minute it is on. See [Voice control](#voice-control). |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
 | Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
@@ -55,6 +56,42 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 The local server only stores the body details. The backend that `src/services/api.ts` describes (avatar build,
 clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
 Check them before you set `USE_MOCK_API` to `false`.
+
+## Voice control
+
+The microphone button next to the music button turns voice control on and off. Only signed-in users see it,
+because every session costs money at OpenAI. It needs the local server and `OPENAI_KEY` in the `.env` file
+(see [`../server/README.md`](../server/README.md)).
+
+How one request travels, for example "I want to wear the blue hoodie and the jeans":
+
+1. The browser sends the microphone sound directly to GPT-Live, OpenAI's voice model. The local server only starts
+   the session, because it holds the secret OpenAI key.
+2. GPT-Live hands the request to OpenAI's Decisions API. This API does not write text. It answers fixed questions
+   by picking one of the choices we give it. We ask one question per clothing category (top, outer layer, bottom),
+   and the choices are the garments of that category. So the answer can only be a garment that is in the wardrobe.
+3. The answers arrive in the browser. The website changes the outfit and sends a short report back. GPT-Live says
+   the report aloud, and the mirror shows it as a caption in the top bar.
+
+GPT-Live never changes the outfit itself and does not know the wardrobe. It only says what the website reports.
+
+Measured in December 2026 with recorded sentences: the avatar changes 1.1 to 1.4 seconds after the sentence ends.
+
+Cost in December 2026: $0.05 per minute while somebody speaks or the voice answers, and $0.02 per minute in
+standby. A session goes to standby after 20 quiet seconds and wakes up when somebody speaks. Turning the button
+off ends the session and the billing.
+
+Limits of this first version:
+
+- Voice control finds a garment by its `description` ("blue jeans") and its name. The demo wardrobe has
+  descriptions (`src/data/demoWardrobe.ts`). An uploaded garment has none yet, so only its file name can match.
+- There are three categories. A dress or shoes fit none of them, so the mirror answers that nothing matches.
+- The questions only see the spoken request. They do not know what the avatar wears at that moment.
+- Not tested yet: a real microphone at the distance of a mirror, and voice control while the music plays.
+
+The wording of the questions (`src/voice/outfitQuestions.ts`) and of the voice's instructions
+(`../server/src/voice.ts`) was tested with real sessions. Small changes there change the answers. Test with real
+sentences again after you change them.
 
 ## Where things are
 
@@ -67,6 +104,7 @@ Check them before you set `USE_MOCK_API` to `false`.
 | `src/assets/pose/` | The MediaPipe pose model file, from Google (Apache 2.0 licence). |
 | `src/faceCapture/` | Guided face photos. `faceTracker.ts` runs MediaPipe on the webcam picture. `captureGuide.ts` has the rules and every number that tunes the guide. `photoFromVideo.ts` makes the photo file. The screen is `src/studio/GuidedFaceCapture.tsx`. |
 | `src/assets/face/` | The MediaPipe face model file, from Google (Apache 2.0 licence). |
+| `src/voice/` | Voice control. `liveSession.ts` is the audio connection to OpenAI. `outfitQuestions.ts` turns the wardrobe into questions and the answers into outfit changes. `useVoiceControl.ts` connects both to the studio. |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
 | `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server) and `preferences.ts` (what the browser remembers). |
@@ -96,6 +134,8 @@ Differences from the design prototype:
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
 - The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.
 - A music button sits next to the backdrop dots.
+- A voice control button sits next to the music button, and a caption in the top bar shows what voice control did.
+  The prototype has no voice control.
 - Live movement does not use the backend. The design handoff planned a pose WebSocket (`ws/pose`). The browser
   now tracks the body itself, so `src/services/api.ts` has no pose call.
 - The webcam takes the face photos by itself. The prototype shows a small preview and a "Capture" button. The
