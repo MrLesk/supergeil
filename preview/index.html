@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Head Preview · Supergeil</title>
+  <link rel="stylesheet" href="/preview/styles.css">
+  <script type="importmap">
+    {"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}
+  </script>
+  <script type="module" src="/preview/viewer.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wordmark">supergeil<span>.</span></div>
+    <span class="local"><i></i> Local preview</span>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">3D head preview</h1>
+      <p>Start with a front photo. Add two angles to capture more of your face.</p>
+    </section>
+    <div class="workspace">
+      <section class="inputs" aria-labelledby="photos-title">
+        <h2 id="photos-title">Portraits</h2>
+        <p class="hint">Use a neutral expression and even lighting. JPEG, PNG, and HEIC are supported.</p>
+        <form id="photos">
+          <label class="photo" data-slot="front">
+            <span class="thumbnail" aria-hidden="true">+</span>
+            <span><strong>Front</strong><small>Required</small></span>
+            <input id="front" type="file" accept="image/*,.heic,.heif" aria-label="Front photo" required>
+          </label>
+          <label class="photo" data-slot="left">
+            <span class="thumbnail" aria-hidden="true">+</span>
+            <span><strong>Left three-quarter</strong><small>Optional</small></span>
+            <input id="left" type="file" accept="image/*,.heic,.heif" aria-label="Left three-quarter photo">
+          </label>
+          <label class="photo" data-slot="right">
+            <span class="thumbnail" aria-hidden="true">+</span>
+            <span><strong>Right three-quarter</strong><small>Optional</small></span>
+            <input id="right" type="file" accept="image/*,.heic,.heif" aria-label="Right three-quarter photo">
+          </label>
+          <button type="button" class="secondary" id="normalize" disabled>Normalize lighting</button>
+          <p id="normalizer-status" class="hint" hidden></p>
+          <section id="normalization-review" class="normalization-review" aria-label="Compare lighting" hidden>
+            <label class="texture-choice"><input type="checkbox" id="use-normalized" checked> Use normalized lighting</label>
+            <div id="photo-comparisons"></div>
+          </section>
+          <button type="submit" id="generate" disabled>Generate 3D head</button>
+          <button type="button" class="secondary" id="face-only" disabled>Preview front face only</button>
+        </form>
+        <div class="setup" id="setup">
+          <p id="model-status">Checking local models…</p>
+          <a id="model-link" href="https://flame.is.tue.mpg.de/download.php" target="_blank" rel="noopener noreferrer" hidden>Get FLAME 2023 Open ↗</a>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="result" aria-label="3D preview">
+        <div class="result-top">
+          <span id="result-title">Preview</span>
+          <a id="download" class="download" download hidden>Download GLB</a>
+        </div>
+        <div class="stage" id="stage">
+          <div class="empty" id="empty">Your 3D preview will appear here</div>
+        </div>
+        <div class="result-bottom">
+          <p id="controls-hint">Drag to rotate · scroll to zoom</p>
+          <button type="button" id="reset" class="text-button" disabled>Reset view</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
