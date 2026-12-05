@@ -19,10 +19,10 @@ npm run dev
 Then open <http://localhost:5173>. The port is fixed so it matches the local Auth0 settings.
 For a shareable HTTPS link to this dev server, see the [Cloudflare Tunnel setup](../docs/cloudflare-tunnel.md).
 
-When you see an avatar in the mirror, put on an outfit and select **Get outfit feedback** above the wardrobe.
-You can open the critics in the demo. Sign in to generate critiques. The mirror sends a JPEG of the rendered avatar
-to the local server. GPT reviews the frame and writes six imagined critiques, one per personality. The pop-up shows
-the frame used for the review. The feature uses the server's `OPENAI_KEY`.
+Select **Get outfit feedback** in the mirror or during signed-in setup. GPT reviews start once your signed-in mirror
+shows an avatar wearing clothes. You can also open the critics in the demo. The mirror sends a JPEG of the rendered
+avatar to the local server. GPT reviews the frame and writes six imagined critiques, one per personality. The pop-up
+shows the frame used for the review. The feature uses the server's `OPENAI_KEY`.
 
 Each critic explains a verdict using visible details. A strong outfit can get praise alone. A weak outfit gets a
 roast of the styling and one concrete fix.

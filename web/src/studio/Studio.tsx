@@ -97,8 +97,11 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // Index of the avatar build step in progress, or null when no avatar is being built.
   const [buildStep, setBuildStep] = useState<number | null>(null);
   const [avatarReady, setAvatarReady] = useState(false);
-  // The build animation and the setup wizard cover the rendered avatar.
-  const avatarVisible = avatarReady && buildStep === null && !wizardOpen;
+  const reviewUnavailable = wizardOpen ? 'Finish setup and open the mirror to review your outfit.'
+    : buildStep !== null ? 'Your avatar is still building. The review starts when it is visible.'
+    : !avatarReady ? 'The critics need a visible avatar to review your outfit.'
+    : null;
+  const showMirrorFeedback = !wizardOpen && (signedIn || reviewUnavailable === null);
 
   const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
   const [livePose, setLivePose] = useState<LivePose | null>(null);
@@ -297,7 +300,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {liveCamera
           ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
           : null}
-        {avatarVisible ? <Button size="sm" aria-haspopup="dialog" onClick={openCritics}>Get outfit feedback</Button> : null}
+        {showMirrorFeedback ? <Button size="sm" aria-haspopup="dialog" onClick={openCritics}>Get outfit feedback</Button> : null}
       </div>
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={chooseMood} />
@@ -345,15 +348,16 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {sheet === 'filter' ? (
           <TagFilterSheet garments={garments} category={filter} selected={tagFilter} onChange={setTagFilter} onClose={() => setSheet(null)} />
         ) : null}
-        {avatarVisible && sheet === 'critics' ? (
+        {sheet === 'critics' ? (
           <CriticsSheet outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
-            getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
+            unavailableReason={reviewUnavailable} getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
         ) : null}
       </MirrorViewport>
       {wizardOpen ? (
         <Onboarding
           signedIn={signedIn} signInError={signInError} initialMood={preferences.mood}
           onSignIn={onSignIn} onEnterDemo={() => setWizardOpen(false)} onDone={finishSetup}
+          onOpenCritics={signedIn ? openCritics : undefined}
         />
       ) : null}
     </div>

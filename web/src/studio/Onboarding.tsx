@@ -38,6 +38,8 @@ interface OnboardingProps {
   onSignIn: () => Promise<void>;
   /** Closes the wizard and stays in the demo studio. */
   onEnterDemo: () => void;
+  /** Opens the critics panel during signed-in setup. */
+  onOpenCritics?: () => void;
   /**
    * The signed-in user finished the last step. The parent saves the result and then closes the wizard.
    * When saving fails, the promise must fail: the wizard then stays open and shows the error.
@@ -49,7 +51,7 @@ interface OnboardingProps {
  * First-run setup in four steps: sign in, body details, avatar photos, backdrop. A full-screen takeover in logo
  * colours only (the sg-neutral class); colour first appears on the backdrop step.
  */
-export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnterDemo, onDone }: OnboardingProps) {
+export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnterDemo, onOpenCritics, onDone }: OnboardingProps) {
   const firstStep = signedIn ? BODY_STEP : SIGN_IN_STEP;
   const [step, setStep] = useState(firstStep);
   const [leavingForAuth0, setLeavingForAuth0] = useState(false);
@@ -94,6 +96,9 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
         <div className="kit-onb__intro">
           <h1 className="kit-onb__title">{STEPS[step].title}</h1>
           <p className="kit-onb__desc">{STEPS[step].description}</p>
+          {onOpenCritics ? (
+            <TextButton style={{ alignSelf: 'flex-start' }} aria-haspopup="dialog" onClick={onOpenCritics}>Get outfit feedback</TextButton>
+          ) : null}
         </div>
         {/* The key restarts the entry animation on every step. */}
         <div className="kit-onb__step" key={step}>

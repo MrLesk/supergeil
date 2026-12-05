@@ -16,19 +16,21 @@ type Review =
 interface CriticsSheetProps {
   outfit: readonly Garment[];
   signedIn: boolean;
+  unavailableReason: string | null;
   captureOutfit: AvatarCaptureHandle['captureOutfit'];
   getIdToken: () => Promise<string>;
   onSignIn: () => Promise<void>;
   onClose: () => void;
 }
 
-export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSignIn, onClose }: CriticsSheetProps) {
+export function CriticsSheet({ outfit, signedIn, unavailableReason, captureOutfit, getIdToken, onSignIn, onClose }: CriticsSheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [review, setReview] = useState<Review>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<CriticId>('cruella');
   const speech = useCriticSpeech(getIdToken);
   const hasOutfit = outfit.length > 0;
+  const canReview = hasOutfit && unavailableReason === null;
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -42,7 +44,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
   }, []);
 
   useEffect(() => {
-    if (!signedIn || !hasOutfit) return;
+    if (!signedIn || !canReview) return;
     const controller = new AbortController();
     const { signal } = controller;
     let preview: string | undefined;
@@ -72,7 +74,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
       controller.abort();
       if (preview) URL.revokeObjectURL(preview);
     };
-  }, [attempt, captureOutfit, getIdToken, hasOutfit, outfit, signedIn]);
+  }, [attempt, canReview, captureOutfit, getIdToken, outfit, signedIn]);
 
   const retry = () => {
     setReview({ status: 'loading' });
@@ -108,7 +110,7 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
           <div>
             <section className="critics-outfit" aria-labelledby="reviewed-outfit">
               <h3 id="reviewed-outfit">In your mirror</h3>
-              {hasOutfit ? (
+              {unavailableReason ? <p role="status">{unavailableReason}</p> : hasOutfit ? (
                 <ul>
                   {outfit.map(garment => (
                     <li key={garment.id}>
@@ -121,19 +123,19 @@ export function CriticsSheet({ outfit, signedIn, captureOutfit, getIdToken, onSi
                 </ul>
               ) : <p>Put on a piece in the mirror to get a critique.</p>}
             </section>
-            {hasOutfit && !signedIn ? (
+            {canReview && !signedIn ? (
               <div className="critics-review__status">
                 <p>Sign in to get GPT outfit feedback.</p>
                 <Button size="sm" onClick={() => void onSignIn()}>Sign in</Button>
               </div>
             ) : null}
-            {hasOutfit && signedIn && review.status === 'loading' ? (
+            {canReview && signedIn && review.status === 'loading' ? (
               <div className="critics-review__status" role="status">
                 <Spinner size={16} />
                 <p>{review.preview ? 'The critics are reviewing your look…' : 'Capturing your outfit…'}</p>
               </div>
             ) : null}
-            {hasOutfit && signedIn && review.status === 'error' ? (
+            {canReview && signedIn && review.status === 'error' ? (
               <div className="critics-review__status">
                 <p role="alert">{review.message}</p>
                 <Button size="sm" variant="outline" onClick={retry}>Try again</Button>
