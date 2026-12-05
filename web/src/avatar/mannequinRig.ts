@@ -241,6 +241,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   addMesh(new CylinderGeometry(0.045, 0.052, 0.12, 24), skin, torso, mesh => { mesh.position.y = 1.53; });
   const head = new Group();
   head.position.y = 1.58;
+  // The head turns around the upright neck first, then it nods, then it tilts. In three.js that is the order Y, X, Z.
+  head.rotation.order = 'YXZ';
   torso.add(head);
   addMesh(new SphereGeometry(0.105, 40, 28), skin, head, mesh => { mesh.position.y = 0.1; mesh.scale.set(0.9, 1.16, 1); });
 
@@ -433,7 +435,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
   function applyPose() {
     upperBody.rotation.z = pose.lean;
     upperBody.rotation.y = pose.twist;
-    head.rotation.z = pose.head;
+    // In three.js a positive turn around x moves the face down. A positive nod moves it up, so the sign changes.
+    head.rotation.set(-pose.headNod, pose.headTurn, pose.headTilt);
 
     // The directions of a pose are for the figure before the user turns it on the screen. That is the space of `root`.
     // Each limb needs them in the space of the group that it hangs on.

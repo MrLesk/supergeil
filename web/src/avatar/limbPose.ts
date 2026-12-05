@@ -7,7 +7,7 @@
 import { Quaternion, Vector3, type Object3D } from 'three';
 import type { Direction, LivePose } from '../types';
 
-const ANGLE_NAMES = ['lean', 'twist', 'head'] as const;
+const ANGLE_NAMES = ['lean', 'twist', 'headTilt', 'headTurn', 'headNod'] as const;
 // "Left" and "right" are the figure's own sides. It faces the viewer, so its left side is on the right of the screen (+x).
 const LIMB_NAMES = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const;
 export type LimbName = (typeof LIMB_NAMES)[number];
@@ -38,7 +38,9 @@ export interface LimbDirections {
 export interface RigPose {
   lean: number;
   twist: number;
-  head: number;
+  headTilt: number;
+  headTurn: number;
+  headNod: number;
   limbs: Record<LimbName, LimbDirections>;
 }
 
@@ -72,7 +74,9 @@ export function toRigPose(pose: LivePose | null): RigPose {
   return {
     lean: pose?.lean ?? 0,
     twist: pose?.twist ?? 0,
-    head: pose?.head ?? 0,
+    headTilt: pose?.headTilt ?? 0,
+    headTurn: pose?.headTurn ?? 0,
+    headNod: pose?.headNod ?? 0,
     limbs: { leftArm: limb('leftArm'), rightArm: limb('rightArm'), leftLeg: limb('leftLeg'), rightLeg: limb('rightLeg') },
   };
 }

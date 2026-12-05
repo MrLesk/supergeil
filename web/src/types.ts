@@ -75,8 +75,14 @@ export interface LivePose {
   lean: number;
   /** The upper body turns. An angle in radians. Positive: toward the right side of the screen. */
   twist: number;
-  /** The head tilts sideways, on top of the lean. An angle in radians. Positive: toward the left side of the screen. */
-  head: number;
+  // The head. Its three angles are in radians and come on top of the lean and the twist of the upper body.
+  // With three zeros the head looks straight ahead.
+  /** The head tilts sideways: one ear moves toward its shoulder. Positive: toward the left side of the screen. */
+  headTilt: number;
+  /** The head turns, as when it shakes for "no". Positive: toward the right side of the screen. */
+  headTurn: number;
+  /** The head nods, as for "yes". Positive: up. */
+  headNod: number;
   // The arms and legs. "Left" and "right" are the avatar's own sides.
   // null: the camera does not see this limb, so the avatar moves it to its rest position.
   leftArm: LimbPose | null;
