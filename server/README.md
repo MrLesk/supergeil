@@ -2,7 +2,8 @@
 
 A small local service for the demo website in [`../web/`](../web/README.md).
 
-- It stores the body details of each signed-in user (gender, height and weight) in a SQLite database.
+- It stores what belongs to each signed-in user in a SQLite database: the body details (gender, height and
+  weight), the backdrop choice, and the uploaded clothes with their photos.
 - It starts the voice control sessions at OpenAI.
 - It names uploaded clothing photos: an OpenAI model looks at a photo and gives the garment a name and tags.
 - It sends a mirror frame to GPT for six imagined outfit critiques.
@@ -38,12 +39,20 @@ Every call needs the header `Authorization: Bearer <Auth0 ID token>`.
 | --- | --- |
 | `GET /api/profile` | `{ "profile": { "gender": "female", "heightCm": 168, "weightKg": 61 } }`, or `{ "profile": null }` when the user has saved nothing yet. |
 | `PUT /api/profile` with the body `{ "gender": "female", "heightCm": 168, "weightKg": 61 }` | Saves the details and answers like `GET`. |
+| `GET /api/preferences` | `{ "preferences": { "mood": "club" } }`, or `{ "preferences": null }` when the user has saved nothing yet. `mood` is the chosen backdrop. |
+| `PUT /api/preferences` with the body `{ "mood": "club" }` | Saves the choice and answers like `GET`. |
+| `GET /api/garments` | The user's uploaded clothes, newest first: `{ "garments": [{ "id": "upload-1-0", "details": { … }, "photoUrl": "/api/garments/upload-1-0/photo" }] }`. See [Uploaded clothes](#uploaded-clothes). |
+| `PUT /api/garments/:id` with a `multipart/form-data` body: `details` (JSON text) and `photo` (one image file) | Saves the garment and answers `{ "garment": { … } }`. A garment with the same id is replaced. |
+| `GET /api/garments/:id/photo` | The photo of one garment. |
+| `DELETE /api/garments/:id` | Removes the garment and its photo. Status 204. |
 | `POST /api/voice/session` with the body `{ "sdp": "…", "questions": [ … ] }` | Starts a voice session at OpenAI and answers `{ "sdp": "…" }` with status 201. See [Voice sessions](#voice-sessions). |
 | `POST /api/garments/labels` with one photo as the body, and its type in the `Content-Type` header (`image/jpeg`, `image/png` or `image/webp`) | `{ "labels": { "name": "OpenAI DevDay blue hoodie", "description": "blue hoodie", "category": "tops", "tags": ["blue", "hoodie", "logo", "casual"] } }`. See [Garment labels](#garment-labels). |
 | `POST /api/critics/review` with an `image/jpeg` body | Reviews a mirror frame using GPT-5.4 mini. Returns `{ "critiques": { "cruella": "…", "anna": "…", "karl": "…", "tim": "…", "law": "…", "iris": "…" } }`. |
 
 Errors come back as `{ "error": "…" }`. Status 401 means that the token is missing or not valid. Status 400 means
 that the details, the voice request or the image are not valid. Status 413 means that the image exceeds its size limit.
+Status 404 means that the user has no such garment. Status 409 means that the wardrobe is full (200 garments for
+one user).
 For OpenAI calls, status 503 means that `OPENAI_KEY` is missing, and status 502 means that OpenAI gave no usable answer.
 
 Outfit feedback accepts JPEG frames up to 512 KiB. It sends the rendered image to the OpenAI Responses API with
@@ -56,6 +65,23 @@ The rules for the details are in `src/bodyProfile.ts`:
 - `weightKg` is a whole number from 30 to 300.
 
 The website has the same options and limits in `web/src/services/bodyProfile.ts`. Change both files together.
+
+The backdrop choice is one of the words in [`../shared/moods.ts`](../shared/moods.ts). The server and the website
+both import this file.
+
+## Uploaded clothes
+
+The website saves a garment when a signed-in user has uploaded its photo and the garment is ready
+(`src/wardrobeRoutes.ts`). A saved garment has three parts:
+
+- The id. The website makes it. It may only have letters, digits, `-` and `_`.
+- The photo: JPEG, PNG or WebP, up to 10 MB. The server stores the bytes in the database.
+- The details: what the website needs to show the garment again, such as its name, category, tags and colour.
+  The server does not read these fields. It checks that they are a JSON object of a sane size, stores them, and
+  gives them back unchanged. So a new field on the website needs no change on the server. The website checks the
+  fields when it loads a garment (`web/src/services/wardrobe.ts`).
+
+The demo studio has no account, so it cannot save clothes.
 
 ## Voice sessions
 
@@ -131,28 +157,35 @@ Two limits of this setup:
 
 ## Where the data is
 
-The database is the file `data/supergeil.sqlite`. The server creates it on first start. It has one table, `users`,
-with one row per user:
+The database is the file `data/supergeil.sqlite`. The server creates it on first start. Everything the server
+keeps for a signed-in user is in this one file, also the files: the clothing photos are stored as
+bytes in a column (SQLite calls such a column a BLOB). Every table has the user's id at Auth0 in its key, for
+example `auth0|abc123`.
 
-| Column | Content |
-| --- | --- |
-| `auth0_user_id` | The key. The user's id at Auth0, for example `auth0|abc123`. |
-| `email` | From the token. Empty when the sign-in method gives no email address. |
-| `gender`, `height_cm`, `weight_kg` | The body details. |
-| `created_at`, `updated_at` | Times in UTC. |
+| Table | Rows | Content |
+| --- | --- | --- |
+| `users` | One per user | `email` (from the token, empty when the sign-in method gives none), and the body details `gender`, `height_cm`, `weight_kg`. |
+| `preferences` | One per user | `mood`: the chosen backdrop. |
+| `garments` | One per uploaded garment | `garment_id`, `details_json` (the details as JSON text), `photo` (the bytes) and `photo_type`, for example `image/png`. |
 
-To look at the rows, run this in the repo root:
+The times in `created_at` and `updated_at` are in UTC.
+
+One clothing photo has up to 10 MB. So the file can grow fast. That is fine for the demo.
+
+To look at the rows, run this in the repo root. Do not select the column with the bytes: the terminal would print
+them as text.
 
 ```bash
 sqlite3 -header -column server/data/supergeil.sqlite "select * from users"
+sqlite3 -header -column server/data/supergeil.sqlite "select auth0_user_id, garment_id, details_json, length(photo) from garments"
 ```
 
 **Never commit the `data/` folder.** It holds personal data, and the GitHub repository is public. The folder is in
 `.gitignore`. Do not remove it from there.
 
-To start with an empty database, stop the server and delete the file.
+To start with an empty database, stop the server and delete the file. This also deletes every saved garment.
 
-If you change the columns in `src/usersDb.ts`, also delete the file. The server only creates the table when it is
+If you change the columns in `src/usersDb.ts`, also delete the file. The server only creates a table when it is
 missing. It does not change a table that already exists. That is fine for the demo. A real product needs migrations
 (scripts that change an existing database step by step).
 
@@ -163,15 +196,20 @@ missing. It does not change a table that already exists. That is fine for the de
 | `src/main.ts` | Starts the server. |
 | `src/config.ts` | The port, the path of the database file, and the values from `.env`. |
 | `src/auth.ts` | Checks an Auth0 ID token. |
-| `src/app.ts` | The routes of the API. |
+| `src/app.ts` | The routes of the API. The routes for the uploaded clothes are in their own file. |
 | `src/bodyProfile.ts` | The rules for gender, height and weight. |
+| `src/preferences.ts` | The rules for the backdrop choice. |
+| `src/wardrobeRoutes.ts` | The routes for the uploaded clothes. |
+| `src/binaryHttp.ts` | Helpers for requests and answers that carry files. |
 | `src/usersDb.ts` | Reads and writes the SQLite database. |
 | `src/voice.ts` | Starts a voice session at OpenAI. |
 | `src/garmentLabels.ts` | Asks OpenAI for the labels of a clothing photo. |
 | `../shared/garmentVocabulary.ts` | The fixed lists of categories and tags. The website imports the same file. |
+| `../shared/moods.ts` | The fixed list of backdrops. The website imports the same file. |
 | `scripts/labelPhoto.ts` | Names one photo with a real call to OpenAI: `npm run label-photo -- <photo>`. |
 | `src/critics.ts` | Defines the six personalities and sends a mirror frame to GPT for feedback. |
 | `test/profileApi.test.ts` | Tests the API through real HTTP calls, with test tokens and a temporary database. |
+| `test/wardrobeApi.test.ts` | Tests the routes for the backdrop choice and the uploaded clothes in the same way. |
 | `test/voiceApi.test.ts` | Tests the voice route with a stand-in for OpenAI. It never calls OpenAI. |
 | `test/garmentLabels.test.ts` | Tests the labels route with a stand-in for OpenAI, and the check of OpenAI's answer. It never calls OpenAI. |
 | `test/criticsApi.test.ts` | Checks authentication, image validation and response handling with a stand-in for OpenAI. |

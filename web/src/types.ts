@@ -1,12 +1,12 @@
 // Shared data shapes of the fitting mirror.
 
 import type { Category, GarmentTag } from '../../shared/garmentVocabulary';
+import type { Mood } from '../../shared/moods';
 
-/** The studio paper behind the avatar. The CSS switches colours through the `data-mood` attribute. */
-export type Mood = 'street' | 'club' | 'gala';
-
-// The categories and the tags are fixed lists that the server uses too. They live in shared/garmentVocabulary.ts.
-export type { Category, GarmentTag };
+// The backdrops, the categories and the tags are fixed lists that the server uses too. They live in the shared/ folder.
+// The code calls a backdrop a "mood": the studio paper behind the avatar. The CSS switches colours through the
+// `data-mood` attribute.
+export type { Category, GarmentTag, Mood };
 
 export type Filter = 'all' | Category;
 

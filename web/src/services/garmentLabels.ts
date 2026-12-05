@@ -36,6 +36,11 @@ async function shrinkPhoto(photo: File): Promise<Blob> {
   });
 }
 
+/** The tags from a list that this version of the website knows, in the order of the wardrobe filter. Other entries are dropped. */
+export function keepKnownTags(tags: unknown[]): GarmentTag[] {
+  return TAG_GROUPS.flatMap(group => group.tags.filter((tag: GarmentTag) => tags.includes(tag)));
+}
+
 /** The labels in the server's answer, or null when the answer is not what we expect. */
 function readLabels(answer: unknown): GarmentLabels | null {
   const labels = typeof answer === 'object' && answer !== null && 'labels' in answer ? answer.labels : null;
@@ -44,9 +49,7 @@ function readLabels(answer: unknown): GarmentLabels | null {
 
   const knownCategory = CATEGORIES.find(known => known === category);
   if (typeof name !== 'string' || !name || typeof description !== 'string' || !knownCategory || !Array.isArray(tags)) return null;
-  // Keep only words that this version of the website knows.
-  const knownTags = TAG_GROUPS.flatMap(group => group.tags.filter((tag: GarmentTag) => tags.includes(tag)));
-  return { name, description, category: knownCategory, tags: knownTags };
+  return { name, description, category: knownCategory, tags: keepKnownTags(tags) };
 }
 
 /**

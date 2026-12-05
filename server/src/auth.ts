@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import { errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 /** The signed-in user, as proven by a valid Auth0 token. */
@@ -10,6 +11,14 @@ export interface AuthUser {
 
 /** Returns the user when the token is valid. Returns null when it is not. */
 export type VerifyToken = (token: string) => Promise<AuthUser | null>;
+
+/**
+ * Wraps a route so that it only runs for a request with a valid token, and gives the route the user from that token.
+ * app.ts makes the wrapper (forSignedInUser) and hands it to the files that add more routes.
+ */
+export type ForSignedInUser = (
+  route: (user: AuthUser, request: Request, response: Response) => void | Promise<void>,
+) => (request: Request, response: Response) => Promise<void>;
 
 interface VerifierSettings {
   /** Who must have issued the token: "https://<Auth0 domain>/". */

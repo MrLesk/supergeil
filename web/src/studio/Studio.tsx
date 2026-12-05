@@ -15,8 +15,8 @@ import { startPoseTracking } from '../pose/webcamPoseTracker';
 import * as api from '../services/api';
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
 import { requestGarmentLabels } from '../services/garmentLabels';
-import { loadPreferences, savePreferences, type Preferences } from '../services/preferences';
-import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Outfit } from '../types';
+import { loadPreferences, saveAccountMood, savePreferences, type Preferences } from '../services/preferences';
+import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Mood, Outfit } from '../types';
 import { useVoiceControl } from '../voice/useVoiceControl';
 import { AccountSheet } from './AccountSheet';
 import { AddClothesSheet } from './AddClothesSheet';
@@ -25,6 +25,7 @@ import { useDockInset, useStageLayout } from './layout';
 import { Onboarding, type SetupResult } from './Onboarding';
 import { TagFilterSheet } from './TagFilterSheet';
 import { TopBar } from './TopBar';
+import { useAccountWardrobe } from './useAccountWardrobe';
 import { useAvatarReadySound } from './useAvatarReadySound';
 import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
@@ -45,6 +46,8 @@ export interface StudioProps {
   onSignOut: () => void;
   /** The body details the server has for the signed-in user. Null when none are saved yet, and always null in the demo studio. */
   savedBodyProfile: BodyProfile | null;
+  /** The backdrop the server has for the signed-in user. Null when none is saved yet, and always null in the demo studio. */
+  savedMood: Mood | null;
   /** The Auth0 ID token for calls to our server. Fails in the demo studio. */
   getIdToken: () => Promise<string>;
 }
@@ -53,7 +56,7 @@ export interface StudioProps {
  * The whole product is this one screen: the mirror with the avatar, the wardrobe dock and two small sheets.
  * The setup wizard covers it on first use. This component owns the state; the pieces it renders only display it.
  */
-export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyProfile, getIdToken }: StudioProps) {
+export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyProfile, savedMood, getIdToken }: StudioProps) {
   const signedIn = session.kind === 'user';
   // Preferences are stored per user. The demo studio has its own entry.
   const userKey = signedIn ? session.userId : 'demo';
@@ -65,7 +68,12 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const side = layout === 'side';
   const inset = useDockInset(dockRef, side);
 
-  const [preferences, setPreferences] = useState(() => loadPreferences(userKey));
+  // The browser remembers the preferences per user. For a signed-in user, the backdrop that the server has wins
+  // (App.tsx loads it before the studio opens), so the backdrop is the same on every device.
+  const [preferences, setPreferences] = useState(() => {
+    const remembered = loadPreferences(userKey);
+    return savedMood ? { ...remembered, mood: savedMood } : remembered;
+  });
   // The wizard opens by itself for a signed-in user who has no saved body details yet, and to show a failed sign-in.
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
@@ -76,8 +84,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // Explainer bubbles tell the audience of the demo what the app is doing. Their texts are in explainer/explainerBubbles.ts.
   const explainer = useExplainer();
 
-  // The wardrobe lives in memory only: a page reload brings back the demo wardrobe.
+  // The wardrobe starts as the demo wardrobe. For a signed-in user, useAccountWardrobe adds the clothes from earlier
+  // visits and keeps new uploads in the account. In the demo studio, uploads are gone after a page reload.
   const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
+  const accountWardrobe = useAccountWardrobe({ signedIn, getIdToken, garments, setGarments });
   const [outfit, setOutfit] = useState<Outfit>(DEMO_OUTFIT);
   // The wardrobe filter has two parts: the category tab above the rail, and the tags chosen in the filter sheet.
   const [filter, setFilter] = useState<Filter>('all');
@@ -101,6 +111,17 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   };
 
   useEffect(() => savePreferences(userKey, preferences), [userKey, preferences]);
+
+  /** The user chose a backdrop. For a signed-in user it is also saved in the account, so other devices get it. */
+  const chooseMood = (mood: Mood) => {
+    updatePreferences({ mood });
+    if (!signedIn) return;
+    // The mirror shows the choice at once and does not wait for the server.
+    // When the save fails, this browser still remembers the choice, but other devices do not get it.
+    getIdToken()
+      .then(idToken => saveAccountMood(idToken, mood))
+      .catch(error => console.warn('Could not save the backdrop choice in the account', error));
+  };
 
   const wornGarments = useMemo(
     () => LAYER_ORDER.map(category => garments.find(garment => garment.id === outfit[category])).filter(garment => garment !== undefined),
@@ -142,6 +163,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const removeGarment = (garment: Garment) => {
     setGarments(list => list.filter(item => item.id !== garment.id));
     setOutfit(current => (current[garment.category] === garment.id ? { ...current, [garment.category]: null } : current));
+    accountWardrobe.removeFromAccount(garment);
   };
 
   // --- Voice control ---
@@ -178,6 +200,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       id: upload.id, name: upload.name, category: api.guessCategory(upload.name), src: upload.previewUrl, status: 'processing',
     }));
     setGarments(list => [...processing, ...list]);
+    uploads.forEach(upload => accountWardrobe.saveWhenReady(upload.id, upload.file));
     // Both parts of the filter are switched off, so the new tiles show. A new tile has no tags yet, and a tag filter would hide it.
     setFilter('all');
     setTagFilter([]);
@@ -265,7 +288,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     const playReadySound = result.avatarFiles ? prepareAvatarReadySound() : undefined;
     // This throws when the server did not save. The wizard then stays open and shows the error.
     await saveBodyProfile(await getIdToken(), result.bodyProfile);
-    updatePreferences({ mood: result.mood });
+    chooseMood(result.mood);
     setWizardOpen(false);
     if (result.avatarFiles) await buildAvatar(result.avatarFiles, playReadySound);
   };
@@ -280,7 +303,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {canReviewOutfit ? <Button size="sm" aria-haspopup="dialog" onClick={openCritics}>Get outfit feedback</Button> : null}
       </div>
       <div className="kit-floaters__group">
-        <BackdropPicker size="xs" value={preferences.mood} onChange={mood => updatePreferences({ mood })} />
+        <BackdropPicker size="xs" value={preferences.mood} onChange={chooseMood} />
         <IconButton icon={musicOn ? 'volume-2' : 'volume-x'} label="Music" variant="chrome" size="sm" aria-pressed={musicOn} onClick={toggleMusic} />
         {signedIn ? (
           <IconButton

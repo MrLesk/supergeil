@@ -3,8 +3,10 @@ import type { AuthUser, VerifyToken } from './auth.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
 import { isOutfitJpeg, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
 import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
+import { parsePreferences } from './preferences.ts';
 import type { UsersDb } from './usersDb.ts';
 import { parseVoiceSessionRequest, startVoiceSessionAtOpenAi, type StartVoiceSession } from './voice.ts';
+import { registerWardrobeRoutes } from './wardrobeRoutes.ts';
 
 interface AppParts {
   verifyToken: VerifyToken;
@@ -28,6 +30,9 @@ function bearerToken(request: Request): string | null {
  *
  *   GET /api/profile   -> { profile: { gender, heightCm, weightKg } }, or { profile: null } when nothing is saved yet
  *   PUT /api/profile   <- { gender, heightCm, weightKg }   -> { profile: ... }
+ *   GET /api/preferences   -> { preferences: { mood } }, or { preferences: null } when nothing is saved yet
+ *   PUT /api/preferences   <- { mood }   -> { preferences: ... }
+ *   /api/garments...   the user's uploaded clothes, see wardrobeRoutes.ts
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
  *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
@@ -69,6 +74,20 @@ export function createApp({
     }
     users.saveProfile(user, result.profile);
     response.json({ profile: result.profile });
+  }));
+
+  app.get('/api/preferences', forSignedInUser((user, _request, response) => {
+    response.json({ preferences: users.getPreferences(user.userId) });
+  }));
+
+  app.put('/api/preferences', forSignedInUser((user, request, response) => {
+    const result = parsePreferences(request.body);
+    if ('error' in result) {
+      response.status(400).json({ error: result.error });
+      return;
+    }
+    users.savePreferences(user.userId, result.preferences);
+    response.json({ preferences: result.preferences });
   }));
 
   // Voice control: the browser sends its connection offer and gets OpenAI's answer back. voice.ts explains the steps.
@@ -123,6 +142,8 @@ export function createApp({
       response.off('close', abortReview);
     }
   }));
+
+  registerWardrobeRoutes(app, users, forSignedInUser);
 
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found.' });

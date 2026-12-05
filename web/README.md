@@ -49,7 +49,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | --- | --- |
 | Sign-in and sign-out | Real, through Auth0's hosted login page. |
 | Gender, height and weight | Real. Saved per user in the SQLite database of the local server in [`../server/`](../server/README.md). The mannequin does not use them yet. |
-| Backdrop choice | Saved per user in the browser (localStorage). |
+| Backdrop choice | Real. The browser remembers it per user (localStorage). For a signed-in user it is also saved in the SQLite database of the local server, so it is the same on every device. |
 | Music | Real. One looping track per backdrop. It starts off and is not saved, because browsers only allow sound after a click. |
 | Live movement | Real. MediaPipe Pose Landmarker tracks the body in the webcam picture, inside the browser. The mannequin follows the lean and the twist of the upper body, the tilt of the head, and both arms and legs. Arms and legs bend at the elbows and the knees, and the arms can cross in front of the body. The feet stay on the floor. A skirt and a coat bend with the upper body and the legs. |
 | Face photos by webcam | Real. MediaPipe Face Landmarker tracks the face in the webcam picture, inside the browser. A guide tells the user to move closer or back and to turn the head 45 degrees to each side, and it takes the three photos by itself. A button below the preview takes a photo by hand. |
@@ -58,7 +58,7 @@ In the Auth0 dashboard, under Applications > the app > Settings:
 | Names and tags of uploaded clothes | Real, for signed-in users. An OpenAI model looks at each photo and gives the garment a name, a description, a category and tags. OpenAI bills every photo. See [Names, tags and the filter](#names-tags-and-the-filter). |
 | Avatar build, clothes upload, try-on | Simulated in the browser. See `USE_MOCK_API` in [`src/services/api.ts`](src/services/api.ts). |
 | Avatar | A placeholder clay mannequin, not the user's face and body. |
-| Wardrobe | In memory only. A page reload brings back the demo wardrobe. |
+| Wardrobe | The demo wardrobe is built in. The clothes a signed-in user uploads are saved with their photos in the SQLite database of the local server: they are there again after a reload and on every device. Uploads in the demo studio are gone after a reload. The outfit the avatar wears is not saved. |
 
 The local server stores the body details, starts voice sessions and names clothing photos. The backend that
 `src/services/api.ts` describes (avatar build, clothes, try-on) does not exist yet. Its paths and message shapes come from the design handoff and are assumptions.
@@ -180,8 +180,8 @@ avatar's head does not follow the avatar: after the user zooms or pans, its arro
 | `src/explainer/` | Explainer bubbles. `explainerBubbles.ts` has every text, `useExplainer.ts` decides which bubble is on screen and for how long, and `ExplainerBubble.tsx` draws it. See [Explainer bubbles](#explainer-bubbles). |
 | `src/assets/soundtracks/` | The three music tracks, one folder per backdrop. `src/studio/useBackdropMusic.ts` plays them in a loop without a break. |
 | `src/auth/` | Auth0. The rest of the app only uses the `useSession` hook. |
-| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo) and `preferences.ts` (what the browser remembers). |
-| `../shared/` | Code that the website and the local server both import: the fixed lists of garment categories and tags. |
+| `src/services/` | `api.ts` (avatar, clothes and try-on calls, mocked), `bodyProfile.ts` (gender, height and weight, saved on the local server), `garmentLabels.ts` (asks the local server to name a clothing photo), `preferences.ts` (what the browser remembers, and the backdrop choice that the local server keeps for a signed-in user), `wardrobe.ts` (the uploaded clothes of a signed-in user, saved on the local server) and `privateFile.ts` (downloads a file that needs the sign-in). `src/studio/useAccountWardrobe.ts` connects `wardrobe.ts` to the studio. |
+| `../shared/` | Code that the website and the local server both import: the fixed lists of garment categories and tags, and of backdrops. |
 | `src/styles/` | The design system's CSS and fonts, and `product.css` with the rules the product added. |
 | `src/types.ts` | Shared data shapes such as `Garment` and `Mood`. |
 

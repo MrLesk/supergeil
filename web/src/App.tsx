@@ -4,7 +4,9 @@ import { Button } from './components/core/Button';
 import { Spinner } from './components/core/Spinner';
 import { TextButton } from './components/core/TextButton';
 import { BodyProfileError, loadBodyProfile, type BodyProfile } from './services/bodyProfile';
+import { loadAccountMood } from './services/preferences';
 import { Studio, type StudioProps } from './studio/Studio';
+import type { Mood } from './types';
 
 /** Full-screen spinner for the moments before the studio can open. */
 function Splash() {
@@ -15,18 +17,19 @@ function Splash() {
   );
 }
 
-/** Where the loading of the saved body details stands. */
+/** Where the loading of the user's saved data stands. */
 type Load =
   | { status: 'loading' }
-  | { status: 'loaded'; profile: BodyProfile | null }
+  | { status: 'loaded'; profile: BodyProfile | null; mood: Mood | null }
   // signedOut: the server did not accept the sign-in. Otherwise the server could not be reached.
   | { status: 'failed'; signedOut: boolean };
 
 /**
- * The studio of a signed-in user. It first asks the server for the user's saved body details, because the studio
- * needs them to decide whether the setup wizard must open.
+ * The studio of a signed-in user. It first asks the server for what the studio needs before it can open:
+ * - the saved body details, which decide whether the setup wizard must open
+ * - the saved backdrop choice, so the mirror does not open with one backdrop and then jump to another
  */
-function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile'>) {
+function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile' | 'savedMood'>) {
   const { getIdToken, onSignIn, onSignOut } = props;
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   // "Try again" raises this number, which runs the effect below again.
@@ -36,10 +39,11 @@ function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile'>) {
     // Set when this run is out of date: "Try again" started a newer one, or the component is gone.
     let outdated = false;
     getIdToken()
-      .then(loadBodyProfile)
+      // Only the body details can fail here. Without a saved backdrop the studio opens with the one this browser remembers.
+      .then(idToken => Promise.all([loadBodyProfile(idToken), loadAccountMood(idToken)]))
       .then(
-        profile => {
-          if (!outdated) setLoad({ status: 'loaded', profile });
+        ([profile, mood]) => {
+          if (!outdated) setLoad({ status: 'loaded', profile, mood });
         },
         (error: unknown) => {
           if (!outdated) setLoad({ status: 'failed', signedOut: error instanceof BodyProfileError && error.reason === 'signed-out' });
@@ -71,7 +75,7 @@ function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile'>) {
       </div>
     );
   }
-  return <Studio {...props} savedBodyProfile={load.profile} />;
+  return <Studio {...props} savedBodyProfile={load.profile} savedMood={load.mood} />;
 }
 
 /** Waits until Auth0 knows who is signed in, then shows the studio for that session. */
@@ -83,5 +87,5 @@ export function App() {
 
   const studioProps = { session, signInError, onSignIn: signIn, onSignOut: signOut, getIdToken };
   // The demo studio has no user, so there is nothing to load from the server.
-  return session.kind === 'user' ? <SignedInStudio {...studioProps} /> : <Studio {...studioProps} savedBodyProfile={null} />;
+  return session.kind === 'user' ? <SignedInStudio {...studioProps} /> : <Studio {...studioProps} savedBodyProfile={null} savedMood={null} />;
 }
