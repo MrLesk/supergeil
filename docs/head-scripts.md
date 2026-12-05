@@ -79,3 +79,15 @@ The script saves front and turned renders from the exported GLB and reports colo
 Give the script an approved front-matched GLB and both of its native 512×512 FLUX turn references. It aligns each turn using facial landmarks, uses the silhouettes to constrain curl depth, and projects the side colors onto a higher-resolution rear texture. Wider turns reuse detail from the outer curl bands. The front texture and the front outline are preserved.
 
 The script compares the original and new GLBs at the saved front camera before writing the result. It also writes a comparison PNG and reports the number of changed front pixels. The two sides guide the shape and color. The back is estimated.
+
+## Add curl detail to the profiles and back
+
+```sh
+.venv/bin/python head_hair_detail.py head-side-refined.glb \
+  --guides hair-detail-guides --style-views flux-left.png flux-right.png flux-front.png \
+  -o head-hair-detail.glb
+```
+
+The script renders the approved head at 60° left, 60° right, and straight back. Local FLUX edits each render with the matching style reference. The script uses the profile outlines to refine curl depth and smooths abrupt changes in neck depth that can stretch the skin when turned. It projects visible curls and exposed side skin onto the rear texture. The rear appearance is estimated from the available photos.
+
+To reuse the generated guides, keep `left-flux.png`, `right-flux.png`, and `back-flux.png` in the guides directory and omit `--style-views`. The output includes a before-and-after comparison and a pixel check at the saved front camera.

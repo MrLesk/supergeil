@@ -59,7 +59,7 @@ def align_turn(path, camera, baseline):
     return Turn(camera, image, classes[1], reference_matte(image, classes) >= .5, transform)
 
 
-def load_approved(path):
+def load_approved(path, *, rear_detail=1):
     with path.open('rb') as file:
         header = file.read(20)
         if len(header) != 20:
@@ -80,11 +80,13 @@ def load_approved(path):
     material = getattr(mesh.visual, 'material', None)
     texture = getattr(material, 'baseColorTexture', None)
     tile = SIZE + 4
-    if texture is None or texture.size != (2 * tile, tile):
+    if texture is None or texture.size != ((1+rear_detail)*tile, tile):
         raise PreviewError('The approved GLB must contain the front and rear texture charts.')
     atlas = np.asarray(texture.convert('RGBA')).copy()
-    rear = mesh.visual.uv[:, 0] > .5
-    chart = (mesh.visual.uv - rear[:, None]*[.5, 0]) * [2 * tile, -tile] + [-2, tile - 2]
+    chart = mesh.visual.uv * [texture.width, -tile] + [0, tile]
+    rear = chart[:, 0] > tile
+    chart[rear, 0] = (chart[rear, 0]-tile)/rear_detail
+    chart -= 2
     expected = mesh.vertices[:, :2] * [scale, -scale] + SIZE/2
     if np.max(np.abs(chart - expected)) > .01:
         raise PreviewError('The GLB no longer has the original front texture layout.')
@@ -92,6 +94,7 @@ def load_approved(path):
 
 
 def masked_blur(values, weight, sigma):
+    weight = np.asarray(weight, dtype=float)
     support = gaussian_filter(weight, sigma)
     return gaussian_filter(values * weight, sigma) / np.maximum(support, 1e-6)
 
