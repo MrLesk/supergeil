@@ -2,6 +2,38 @@
    Keep them in this file: styles.css, tokens/, components/ and kit.css are copies of the design files
    and are replaced after a design update. */
 
+/* The mirror and the setup cards share the same photograph. The horizontal focus
+   keeps the railing, spotlight or fabric in view when a narrow screen crops it. */
+[data-mood="street"] {
+  --backdrop-image: url("../assets/backdrops/street.webp");
+  --backdrop-focus-x: 12%;
+}
+
+[data-mood="club"] {
+  --backdrop-image: url("../assets/backdrops/club.webp");
+  --backdrop-focus-x: 84%;
+}
+
+[data-mood="gala"] {
+  --backdrop-image: url("../assets/backdrops/gala.webp");
+  --backdrop-focus-x: 79%;
+}
+
+.kit-mirror,
+.sg-backdrops--lg .sg-backdrop__paper {
+  background: var(--paper) var(--backdrop-image) var(--backdrop-focus-x) 60% / cover no-repeat;
+}
+
+.kit-mirror {
+  transition-property: background-color;
+}
+
+/* The photograph supplies the floor and light. The build animation still uses the spotlight. */
+.kit-mirror > .sg-mirror__vignette,
+.kit-mirror:not(.sg-mirror--building) > .sg-mirror__spot {
+  display: none;
+}
+
 /* Shown while Auth0 restores the session (App.tsx). */
 .kit-splash {
   position: absolute;
