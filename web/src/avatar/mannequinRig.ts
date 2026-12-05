@@ -34,6 +34,7 @@ const OUTLINES: Record<'torso' | 'coat' | 'skirt' | 'arm' | 'leg', Outline> = {
 
 const BODY_HEIGHT_METRES = 1.8;
 const PEDESTAL_HEIGHT = 0.026;
+const MANNEQUIN_BASE_Y = -0.008; // Metres relative to the pedestal top.
 const HIP_HEIGHT = 0.92;
 const LEG_OFFSET = 0.088;
 
@@ -450,7 +451,8 @@ export function createMannequinRig(host: HTMLElement): MannequinRig {
       keepFootLevel(leg.foot, leg);
     }
     // A bent or spread leg does not reach as far down. The body comes down, so that the lower foot stays on the floor.
-    body.position.y = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH) - (THIGH_LENGTH + SHIN_LENGTH);
+    const reach = footReach(pose.limbs.leftLeg, pose.limbs.rightLeg, THIGH_LENGTH, SHIN_LENGTH);
+    body.position.y = MANNEQUIN_BASE_Y + reach - (THIGH_LENGTH + SHIN_LENGTH);
     // The skirt and the coat follow the new places of the upper body and the thighs.
     for (const cloth of hangingCloths) bendHangingCloth(cloth, clothWearer);
   }
