@@ -130,9 +130,14 @@ export function WardrobeDock({
         ) : null}
         footer={side ? <IconButton icon="video" label="Live movement" size="sm" variant={live ? 'solid' : 'ghost'} aria-pressed={live} onClick={onToggleLive} /> : null}
       >
-        <button type="button" className="kit-add" aria-label="Add clothes" onClick={startAddingClothes}>
-          <span className="kit-add__ring"><Icon name="plus" size={18} /></span>
-          {side ? null : <span>Add clothes</span>}
+        {/* The button has no text under it, because the text takes the room of a garment on a phone. The shirt with
+            the plus stands for "add clothes". The words are still there for screen readers (aria-label) and for a
+            mouse that rests on the button (title). */}
+        <button type="button" className="kit-add" aria-label="Add clothes" title="Add clothes" onClick={startAddingClothes}>
+          <span className="kit-add__ring">
+            <Icon name="shirt" size={20} />
+            <span className="kit-add__plus"><Icon name="plus" size={10} strokeWidth={3} /></span>
+          </span>
         </button>
         {/* Resetting the value lets the user pick the same files again. AddClothesSheet.tsx has the same input for computers. */}
         <input

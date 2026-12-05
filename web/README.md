@@ -207,6 +207,8 @@ Differences from the design prototype:
 - Each garment shows its name under its tile, and a hint with the full name and the description. In the prototype
   the name was only a browser tooltip.
 - The dock has a "Filter" button that opens a sheet with tags. The prototype only has the category tabs.
+- The "Add clothes" button is an icon without a label: a shirt with a small plus. The prototype shows a plus with
+  the label "Add clothes" under it. On a phone the label took the room of a garment.
 - The avatar turns at most 45 degrees to each side, because its back has no high-quality model. In the prototype
   it turned all the way around. The limit is `MAX_ROTATION_DEGREES` in `src/components/mirror/MirrorViewport.tsx`.
 - The three backdrop dots on the mirror show their name in a tooltip. The design system has no tooltip.
