@@ -80,3 +80,11 @@ Generate adjustable 3D mannequins. Use the user's gender, height, and weight to 
 ### Potential tools
 
 - FASHN VTON v1.5
+
+## License and third-party assets
+
+Supergeil’s original source code is available under the [MIT License](LICENSE). Third-party software, model weights, and assets are subject to their own terms, not this repository’s MIT license.
+
+The [head and garment worker](head_worker/README.md#what-it-needs) uses Tencent’s Hunyuan3D-2mini. Its [community license](https://huggingface.co/tencent/Hunyuan3D-2mini/blob/main/LICENSE) does not grant rights in the EU, UK, or South Korea and restricts use, distribution, and display of model outputs outside its permitted territory. This matters for the bundled demo garments, which were generated with Hunyuan3D. Obtain separate permission or replace the model and affected assets before using them in those markets.
+
+The [live body tracking](web/README.md#what-is-real-and-what-is-simulated) runs in the browser with MediaPipe and does not require the Hunyuan worker. It can be demonstrated with independently licensed mannequin and garment assets.
