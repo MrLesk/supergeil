@@ -1,3 +1,5 @@
+import { parseBodyProportions, type BodyProportions } from '../../shared/bodyProportions.ts';
+
 export const GENDERS = ['female', 'male'] as const;
 export type Gender = (typeof GENDERS)[number];
 
@@ -8,6 +10,7 @@ export interface BodyProfile {
   heightCm: number;
   /** Whole kilograms. */
   weightKg: number;
+  proportions?: BodyProportions;
 }
 
 // The website's form uses the same limits (web/src/services/bodyProfile.ts). Change both together.
@@ -23,7 +26,7 @@ const isWholeNumberBetween = (value: unknown, limits: { min: number; max: number
  */
 export function parseBodyProfile(input: unknown): { profile: BodyProfile } | { error: string } {
   if (typeof input !== 'object' || input === null) return { error: 'Send gender, heightCm and weightKg as JSON.' };
-  const { gender, heightCm, weightKg } = input as Record<string, unknown>;
+  const { gender, heightCm, weightKg, proportions } = input as Record<string, unknown>;
 
   const knownGender = GENDERS.find(option => option === gender);
   if (!knownGender) return { error: `gender must be one of: ${GENDERS.join(', ')}.` };
@@ -33,5 +36,11 @@ export function parseBodyProfile(input: unknown): { profile: BodyProfile } | { e
   if (!isWholeNumberBetween(weightKg, WEIGHT_KG)) {
     return { error: `weightKg must be a whole number from ${WEIGHT_KG.min} to ${WEIGHT_KG.max}.` };
   }
-  return { profile: { gender: knownGender, heightCm, weightKg } };
+  const profile: BodyProfile = { gender: knownGender, heightCm, weightKg };
+  if (proportions !== undefined) {
+    const checked = parseBodyProportions(proportions);
+    if (!checked) return { error: 'Invalid body proportions.' };
+    profile.proportions = checked;
+  }
+  return { profile };
 }

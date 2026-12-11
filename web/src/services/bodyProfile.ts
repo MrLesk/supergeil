@@ -1,5 +1,5 @@
-// The body details of the signed-in user: gender, height and weight. They set the shape of the mannequin.
-// The local server in server/ stores them in SQLite, one row per user. This file is the only one that calls it.
+import { parseBodyProportions, type BodyProportions } from '../../../shared/bodyProportions';
+export type { BodyProportions } from '../../../shared/bodyProportions';
 
 export const GENDERS = ['female', 'male'] as const;
 export type Gender = (typeof GENDERS)[number];
@@ -10,6 +10,7 @@ export interface BodyProfile {
   heightCm: number;
   /** Whole kilograms. */
   weightKg: number;
+  proportions?: BodyProportions;
 }
 
 // The server checks the same limits (server/src/bodyProfile.ts). Change both together.
@@ -30,8 +31,9 @@ export class BodyProfileError extends Error {
 
 function isBodyProfile(value: unknown): value is BodyProfile {
   if (typeof value !== 'object' || value === null) return false;
-  const { gender, heightCm, weightKg } = value as Record<string, unknown>;
-  return GENDERS.some(option => option === gender) && typeof heightCm === 'number' && typeof weightKg === 'number';
+  const { gender, heightCm, weightKg, proportions } = value as Record<string, unknown>;
+  return GENDERS.some(option => option === gender) && typeof heightCm === 'number' && typeof weightKg === 'number'
+    && (proportions === undefined || parseBodyProportions(proportions) !== null);
 }
 
 /**

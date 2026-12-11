@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import type { Auth0Settings } from './config.ts';
 
 /** The signed-in user, as proven by a valid Auth0 token. */
 export interface AuthUser {
@@ -19,6 +20,17 @@ export type VerifyToken = (token: string) => Promise<AuthUser | null>;
 export type ForSignedInUser = (
   route: (user: AuthUser, request: Request, response: Response) => void | Promise<void>,
 ) => (request: Request, response: Response) => Promise<void>;
+
+/** Without Auth0, even a request with an authorization header stays anonymous. */
+export function createAuth0Verifier(settings: Auth0Settings | null): VerifyToken {
+  if (!settings) return async () => null;
+  const issuer = `https://${settings.domain}/`;
+  return createTokenVerifier({
+    issuer,
+    audience: settings.clientId,
+    keys: createRemoteJWKSet(new URL('.well-known/jwks.json', issuer)),
+  });
+}
 
 interface VerifierSettings {
   /** Who must have issued the token: "https://<Auth0 domain>/". */

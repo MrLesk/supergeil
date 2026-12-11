@@ -1,81 +1,114 @@
-// Live movement: finds the user's body in the webcam picture and reports the pose for the avatar.
-//
-// MediaPipe Pose Landmarker (a body tracking model from Google) does the finding. poseLandmarker.ts loads it.
-// poseFromLandmarks.ts turns the body points into the avatar's angles.
-
 import { forEachCameraPicture } from '../cameraPictures';
 import type { LivePose } from '../types';
-import { poseFromLandmarks } from './poseFromLandmarks';
-import { loadHeadFaceLandmarker, loadPoseLandmarker } from './poseLandmarker';
-
-// MediaPipe VIDEO mode requires strictly increasing millisecond timestamps across restarts in the same session.
-let lastFrameTimestamp = 0;
+import { createPoseDetector } from './detectPose';
+import type { Picture, PoseMessage } from './pose.worker';
 
 /**
- * Starts to track the person in a camera stream. Returns the function that stops the tracking.
- * Run one of these at a time: the model follows one person.
- *
- * `onPose` gets a pose for each new camera picture, or null when no person is in view.
- * `onError` is called once if the tracking cannot start, for example when the model file does not load.
- *
- * This does not stop the camera. Whoever opened the stream must stop it.
+ * Track one camera locally. Only one picture can be in flight, so a busy device skips frames
+ * instead of showing the user increasingly old movements. The caller owns the stream.
  */
 export function startPoseTracking(stream: MediaStream, onPose: (pose: LivePose | null) => void, onError: () => void): () => void {
   let stopped = false;
   let stopPictures = () => {};
+  let worker: Worker | null = null;
+  let timeout = 0;
 
-  // MediaPipe reads pictures from a <video> element. This one is never added to the page.
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
   video.srcObject = stream;
 
-  const start = async () => {
-    const [landmarker, faceLandmarker] = await Promise.all([
-      loadPoseLandmarker(),
-      loadHeadFaceLandmarker().catch(error => {
-        console.warn('Face head tracking unavailable, falling back to body pose landmarks', error);
-        return null;
-      }),
-    ]);
-    // The user may have stopped Live movement while the model was loading.
-    if (stopped) return;
-    await video.play();
-    if (stopped) return;
+  function stopProcessing() {
+    stopPictures();
+    clearTimeout(timeout);
+    worker?.terminate();
+    worker = null;
+  }
 
+  function stop() {
+    stopped = true;
+    stopProcessing();
+    video.srcObject = null;
+  }
+
+  function fail(error: unknown) {
+    if (stopped) return;
+    console.error('Pose tracking failed', error);
+    stop();
+    onError();
+  }
+
+  async function trackOnPage() {
+    const detect = await createPoseDetector();
+    if (stopped) return;
+    let next = 0;
     stopPictures = forEachCameraPicture(video, () => {
-      const now = Math.max(lastFrameTimestamp + 1, Math.round(performance.now()));
-      lastFrameTimestamp = now;
-      // This call blocks the page for a few milliseconds while the model runs.
-      const result = landmarker.detectForVideo(video, now);
-      // The model looks for one person. Without a person the list is empty.
-      const person = result.worldLandmarks[0];
-      if (!person) {
-        onPose(null);
+      const now = performance.now();
+      if (now < next) return;
+      try {
+        const pose = detect(video, now);
+        // Keep at least half the page's time free for the UI and the 3D mirror.
+        next = now + Math.max(50, (performance.now() - now) * 2);
+        onPose(pose);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  }
+
+  function trackInWorker() {
+    const tracker = new Worker(new URL('./pose.worker.ts', import.meta.url), { type: 'module' });
+    worker = tracker;
+    let busy = false;
+
+    function fallback() {
+      if (worker !== tracker) return;
+      stopProcessing();
+      trackOnPage().catch(fail);
+    }
+
+    timeout = window.setTimeout(fallback, 20000);
+    tracker.onerror = tracker.onmessageerror = fallback;
+    tracker.onmessage = ({ data }: MessageEvent<PoseMessage>) => {
+      if (worker !== tracker) return;
+      clearTimeout(timeout);
+      if (data.type === 'error') return fallback();
+      if (data.type === 'pose') {
+        busy = false;
+        onPose(data.pose);
         return;
       }
-      let faceMatrix: number[] | undefined;
-      if (faceLandmarker) {
+
+      stopPictures = forEachCameraPicture(video, async () => {
+        if (busy) return;
+        busy = true;
+        const timestamp = performance.now();
+        timeout = window.setTimeout(fallback, 5000);
+        let bitmap: ImageBitmap | undefined;
         try {
-          faceMatrix = faceLandmarker.detectForVideo(video, now).facialTransformationMatrixes[0]?.data;
+          bitmap = await createImageBitmap(video);
+          if (worker !== tracker) return bitmap.close();
+          tracker.postMessage({ bitmap, timestamp } satisfies Picture, [bitmap]);
         } catch {
-          faceMatrix = undefined;
+          bitmap?.close();
+          fallback();
         }
-      }
-      onPose(poseFromLandmarks(person, faceMatrix));
-    });
-  };
+      });
+    };
+  }
 
-  start().catch(error => {
-    // Stopping while the video starts makes play() fail. That is not an error.
+  video.play().then(() => {
     if (stopped) return;
-    console.error('Pose tracking could not start', error);
-    onError();
-  });
+    if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') {
+      try {
+        trackInWorker();
+        return;
+      } catch {
+        // A browser or security setting may prevent the page from creating a worker.
+      }
+    }
+    return trackOnPage();
+  }).catch(fail);
 
-  return () => {
-    stopped = true;
-    stopPictures();
-    video.srcObject = null;
-  };
+  return stop;
 }

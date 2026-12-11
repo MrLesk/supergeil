@@ -1,4 +1,4 @@
-// Single-image-to-3D photorealistic garment generation routes (/api/garment-3d/*).
+// Local garment build routes (/api/garment-3d/*).
 //
 //   POST /api/garment-3d/jobs                       <- multipart form with "file" (one clothing photo)
 //                                                   -> 202 { jobId, status }       needs the sign-in header
@@ -7,9 +7,9 @@
 //                                                      cutoutUrl is null until the worker has normalized the photo
 //                                                   -> when it is ready: { jobId, status, step, message, garment: { cutoutUrl, meshUrl, category, color } }
 //   GET  /api/garment-3d/assets/:assetId/cutout.png -> transparent RGBA garment cutout
-//   GET  /api/garment-3d/assets/:assetId/mesh.glb   -> 4K PBR 3D garment .glb (?gender=male|female)
+//   GET  /api/garment-3d/assets/:assetId/mesh.glb   -> Textured 3D garment .glb (?gender=male|female)
 //
-// Starting a build can cost money at OpenAI and keeps the graphics chip busy. So a start needs a sign-in, or it
+// A local build uses shared processing time. A start needs a sign-in, or it
 // comes through the route for visitors. That route begins with /api/demo, and the public tunnel blocks every path
 // under /api/demo (docs/cloudflare-tunnel.md). So only someone at this computer can start a build without sign-in.
 // Do not add a start route outside /api/demo that needs no sign-in.
@@ -20,7 +20,7 @@
 // The build itself runs in the Python worker: ../../head_worker/garment_pipeline.py.
 
 import { randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, Request, Response } from 'express';
 import type { ForSignedInUser } from './auth.ts';
@@ -41,21 +41,19 @@ const GARMENT_BUILD_FAILED = 'The 3D garment build failed. The terminal of the l
 
 interface WorkerGarmentJob {
   jobId: string;
+  kind: string;
+  errorCode?: string;
   status: 'queued' | 'running' | 'ready' | 'failed';
   step: number;
   message: string;
   /**
    * True as soon as the worker has written cutout.png, the normalized clothing. That is early in a build: the 3D
-   * garment takes about 15 seconds more. The worker sets it in report_cutout_ready (head_worker/service.py).
+   * garment is still being fitted. The worker sets it in report_cutout_ready (head_worker/service.py).
    */
   cutoutReady: boolean;
-  error: string | null;
   result: {
     category: 'tops' | 'outerwear' | 'bottoms';
     color: string;
-    cutoutPath: string;
-    maleGlbPath: string;
-    femaleGlbPath: string;
     timings: Record<string, number>;
   } | null;
 }
@@ -76,7 +74,7 @@ function streamDiskFile(filePath: string, contentType: string, response: Respons
   response.setHeader('Content-Length', String(stat.size));
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  createReadStream(filePath).pipe(response);
+  createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
 }
 
 export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSignedInUser, options: Garment3dRouteOptions = {}): void {
@@ -106,7 +104,7 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
 
     const jobId = randomUUID();
     const workDir = join(garmentsDir, jobId);
-    mkdirSync(workDir, { recursive: true });
+    mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const ext = file.type === 'image/png' ? '.png' : file.type === 'image/webp' ? '.webp' : '.jpg';
     const imagePath = join(workDir, `source${ext}`);
     writeFileSync(imagePath, Buffer.from(await file.arrayBuffer()));
@@ -114,7 +112,7 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
     let workerResponse: globalThis.Response;
     try {
       workerResponse = await fetch(`${workerUrl}/jobs/garment`, {
-        method: 'POST',
+        method: 'POST', signal: AbortSignal.timeout(10_000), redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jobId,
@@ -124,18 +122,20 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
         }),
       });
     } catch {
+      rmSync(imagePath, { force: true });
       response.status(503).json({ error: `The local 3D worker does not answer at ${workerUrl}.` });
       return;
     }
 
     if (!workerResponse.ok) {
+      rmSync(imagePath, { force: true });
       response.status(502).json({ error: 'The local 3D worker rejected the garment job.' });
       return;
     }
 
     const payload = (await workerResponse.json()) as WorkerGarmentJob;
     response.status(202).json({
-      jobId: payload.jobId,
+      jobId,
       status: payload.status,
       step: payload.step,
       message: payload.message,
@@ -149,14 +149,14 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
 
   app.get('/api/garment-3d/jobs/:jobId', async (request, response) => {
     const jobId = String(request.params.jobId ?? '');
-    if (!UUID_PATTERN.test(jobId)) {
+    if (!UUID_PATTERN.test(jobId) || !existsSync(join(garmentsDir, jobId))) {
       response.status(404).json({ error: 'Job not found.' });
       return;
     }
 
     let workerResponse: globalThis.Response;
     try {
-      workerResponse = await fetch(`${workerUrl}/jobs/${encodeURIComponent(jobId)}`);
+      workerResponse = await fetch(`${workerUrl}/jobs/${jobId}`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
     } catch {
       response.status(503).json({ error: 'Could not reach the local 3D worker.' });
       return;
@@ -168,8 +168,18 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
     }
 
     const job = (await workerResponse.json()) as WorkerGarmentJob;
+    if (job.jobId !== jobId || job.kind !== 'garment') {
+      response.status(404).json({ error: 'Job not found.' });
+      return;
+    }
     if (job.status === 'ready' && job.result) {
-      const ver = existsSync(job.result.maleGlbPath) ? Math.floor(statSync(job.result.maleGlbPath).mtimeMs) : Date.now();
+      const meshPath = join(garmentsDir, jobId, 'garment_male.glb');
+      if (!existsSync(meshPath) || !existsSync(join(garmentsDir, jobId, 'garment_female.glb')) ||
+          !existsSync(join(garmentsDir, jobId, 'cutout.png'))) {
+        response.status(404).json({ error: 'The garment files are no longer available.' });
+        return;
+      }
+      const ver = Math.floor(statSync(meshPath).mtimeMs);
       response.json({
         jobId: job.jobId,
         status: 'ready',
@@ -193,7 +203,9 @@ export function registerGarment3dRoutes(app: Express, forSignedInUser: ForSigned
       message: job.message,
       // The website shows the normalized clothing and names the garment from it while the 3D garment is still built.
       cutoutUrl: job.cutoutReady ? `/api/garment-3d/assets/${jobId}/cutout.png` : null,
-      error: job.status === 'failed' ? GARMENT_BUILD_FAILED : null,
+      error: job.status === 'failed'
+        ? job.errorCode === 'interrupted' ? 'The worker restarted during the build. Upload the garment again.' : GARMENT_BUILD_FAILED
+        : null,
     });
   });
 

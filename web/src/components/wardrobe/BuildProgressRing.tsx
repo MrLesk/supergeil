@@ -20,10 +20,7 @@ export const BUILD_STAGE_LABELS: Record<GarmentBuild['stage'], string> = {
 // after the seconds below, and then it fills slower and slower. It never gets full by itself. The next stage, or
 // the end of the build, moves the ring on.
 //
-// Measured on 2026-12-05 on the Mac that runs the builds:
-// - normalizing: under 1 second for a photo that is a clean cutout already, about 31 seconds when OpenAI redraws it.
-// - shaping: about 16 seconds.
-const HALF_FULL_SECONDS = { normalizing: 8, shaping: 5 };
+const HALF_FULL_SECONDS = { normalizing: 0.6, shaping: 0.5 };
 
 /** How much of the ring is filled, from 0 to 1, at the time `now` (a Date.now() value). */
 function ringFill(build: GarmentBuild, now: number): number {
@@ -46,11 +43,11 @@ interface BuildProgressRingProps {
  */
 export function BuildProgressRing({ build }: BuildProgressRingProps) {
   const waiting = build.stage === 'waiting';
-  // The current time. It moves on once a second, and only while a stage of the build runs.
+  // The current time. It moves on and only while a stage of the build runs.
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (waiting) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 125);
     return () => window.clearInterval(timer);
   }, [waiting]);
 

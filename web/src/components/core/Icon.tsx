@@ -1,9 +1,18 @@
-import { Camera, Check, Eraser, ImagePlus, Mic, MicOff, PersonStanding, Plus, QrCode, ScanFace, Shirt, SlidersHorizontal, Trash2, UserRound, Video, Volume2, VolumeX, Webcam, X } from 'lucide-react';
+import { Maximize, Minimize, ArrowLeftRight, Undo2, Rotate3D, MessageCircle, Pause, Play, Camera, Check, Eraser, ImagePlus, Mic, MicOff, PersonStanding, Plus, QrCode, ScanFace, Shirt, SlidersHorizontal, Trash2, UserRound, Video, Volume2, VolumeX, Webcam, X } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 // The icons the app uses, under their Lucide names (https://lucide.dev/icons).
 // To use another icon: import it from 'lucide-react' above and add one line here.
 const ICONS = {
+  maximize: Maximize,
+  minimize: Minimize,
+  compare: ArrowLeftRight,
+  undo: Undo2,
+  rotate: Rotate3D,
+  front: ScanFace,
+  message: MessageCircle,
+  play: Play,
+  pause: Pause,
   camera: Camera,
   check: Check,
   eraser: Eraser,

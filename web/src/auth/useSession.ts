@@ -1,5 +1,6 @@
 import { useAuth0 } from '@auth0/auth0-react';
 import { useCallback, useEffect } from 'react';
+import { AUTH0_ENABLED } from '../config';
 
 /** Who is using the mirror: a visitor in the demo studio, or a signed-in user. */
 export type Session =
@@ -10,7 +11,7 @@ export type Session =
  * The only place the app asks Auth0 who is signed in. The rest of the app uses this hook and does not import Auth0.
  * Sign-in and sign-out both leave the page for Auth0 and come back, so the app always restarts with a fresh session.
  */
-export function useSession() {
+function useAuth0Session() {
   const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout, getIdTokenClaims } = useAuth0();
 
   // A failed sign-in leaves "?error=…" in the address bar. Remove it, so a page reload does not show the old error again.
@@ -48,3 +49,21 @@ export function useSession() {
     getIdToken,
   };
 }
+
+async function unavailable(): Promise<never> {
+  throw new Error('Accounts are disabled in this local demo.');
+}
+
+function useLocalSession(): ReturnType<typeof useAuth0Session> {
+  return {
+    isLoading: false,
+    session: { kind: 'demo' },
+    signInError: null,
+    signIn: unavailable,
+    signOut: unavailable,
+    getIdToken: unavailable,
+  };
+}
+
+// The build settings are constant. Demo-only builds never try to restore a cached Auth0 session.
+export const useSession = AUTH0_ENABLED ? useAuth0Session : useLocalSession;

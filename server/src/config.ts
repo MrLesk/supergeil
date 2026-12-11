@@ -48,15 +48,11 @@ function readEnvFile(): Record<string, string | undefined> {
   }
 }
 
-/** Reads the two Auth0 values the server needs from the .env file. Both are public values. */
-export function readAuth0Settings(): Auth0Settings {
-  const env = readEnvFile();
-  const domain = (env.AUTH0_TENANT_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const clientId = env.AUTH0_CLIENT_ID ?? '';
-  if (!domain || !clientId) {
-    throw new Error('Auth0 is not configured. Add AUTH0_TENANT_DOMAIN and AUTH0_CLIENT_ID to the .env file in the repo root.');
-  }
-  return { domain, clientId };
+/** Missing or incomplete settings leave only the public demo available. */
+export function readAuth0Settings(env = readEnvFile()): Auth0Settings | null {
+  const domain = (env.AUTH0_TENANT_DOMAIN ?? '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const clientId = (env.AUTH0_CLIENT_ID ?? '').trim();
+  return domain && clientId ? { domain, clientId } : null;
 }
 
 /**

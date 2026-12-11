@@ -11,7 +11,7 @@ import { BodyDetailsForm, EMPTY_BODY_DETAILS, toBodyProfile } from './BodyDetail
 const STEPS = [
   { title: 'Get in.', description: 'Sign in or sign up. It is the same flow.' },
   { title: 'Set your size.', description: 'Gender, height and weight shape your mannequin.' },
-  { title: 'Build your avatar.', description: 'Three shots of your face, one of your body. You can redo it later.' },
+  { title: 'Build your avatar.', description: 'Add a front photo, a full-body photo or both. You can update them later.' },
   { title: 'Pick your backdrop.', description: 'Change it any time, right on the mirror.' },
 ];
 const SIGN_IN_STEP = 0;

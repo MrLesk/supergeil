@@ -7,6 +7,7 @@ declare const __AUTH0_CLIENT_ID__: string;
 
 export const AUTH0_DOMAIN = __AUTH0_DOMAIN__;
 export const AUTH0_CLIENT_ID = __AUTH0_CLIENT_ID__;
+export const AUTH0_ENABLED = Boolean(AUTH0_DOMAIN && AUTH0_CLIENT_ID);
 
 /**
  * The project's public repository on GitHub. The QR code popup (studio/QrCodeSheet.tsx) draws its code from this

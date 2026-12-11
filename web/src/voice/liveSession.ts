@@ -21,9 +21,11 @@ export interface LiveSession {
 }
 
 interface LiveSessionOptions {
+  /** Cancels setup if the user leaves the mirror or turns off voice. */
+  signal: AbortSignal;
   /** The Auth0 ID token. Our server starts sessions only for signed-in users. */
   idToken: string;
-  /** The wardrobe questions GPT-Live asks the Decisions API for every clothing request. */
+  /** The mirror and wardrobe questions GPT-Live asks the Decisions API for each request. */
   questions: ChoiceQuestion[];
   /** Called for every event GPT-Live sends. */
   onEvent: (event: LiveEvent) => void;
@@ -78,7 +80,8 @@ async function exchangeOffer(idToken: string, offerSdp: string, questions: Choic
  * Asks for the microphone and starts a voice session. Throws a VoiceStartError when that fails.
  * The session is ready for send() once GPT-Live has sent the event "session.started".
  */
-export async function openLiveSession({ idToken, questions, onEvent, onEnded }: LiveSessionOptions): Promise<LiveSession> {
+export async function openLiveSession({ idToken, questions, onEvent, onEnded, signal }: LiveSessionOptions): Promise<LiveSession> {
+  signal.throwIfAborted();
   let microphone: MediaStream;
   try {
     // The mirror also plays music and the voice's own replies. Echo cancellation keeps most of that out of the microphone.
@@ -88,6 +91,12 @@ export async function openLiveSession({ idToken, questions, onEvent, onEnded }: 
     throw new VoiceStartError('No microphone found');
   }
 
+  const stopMicrophone = () => microphone.getTracks().forEach(track => track.stop());
+  // A browser permission prompt can outlive the mirror. Drop late permission before starting a paid session.
+  if (signal.aborted) {
+    stopMicrophone();
+    throw signal.reason;
+  }
   const peer = new RTCPeerConnection();
   // The events travel on a data channel. OpenAI expects it to exist before the offer is made, with this name.
   const channel = peer.createDataChannel('oai-events');
@@ -97,7 +106,7 @@ export async function openLiveSession({ idToken, questions, onEvent, onEnded }: 
   let over = false;
 
   const releaseDevices = () => {
-    microphone.getTracks().forEach(track => track.stop());
+    stopMicrophone();
     speaker.srcObject = null;
   };
   // The session ended without close(): the connection broke, or OpenAI ended it.
@@ -129,12 +138,14 @@ export async function openLiveSession({ idToken, questions, onEvent, onEnded }: 
     if (!over) onEvent(event);
   });
 
+  signal.addEventListener('abort', stopMicrophone, { once: true });
   try {
     await peer.setLocalDescription(await peer.createOffer());
     await addressesFound(peer);
+    signal.throwIfAborted();
     const offerSdp = peer.localDescription?.sdp;
     if (!offerSdp) throw new VoiceStartError('Voice could not connect');
-    // This call starts the session at OpenAI.
+    // If already sent, finish the handshake so the caller can explicitly close the paid session.
     const answerSdp = await exchangeOffer(idToken, offerSdp, questions);
     await peer.setRemoteDescription({ type: 'answer', sdp: answerSdp });
   } catch (error) {
@@ -142,6 +153,8 @@ export async function openLiveSession({ idToken, questions, onEvent, onEnded }: 
     releaseDevices();
     peer.close();
     throw error instanceof VoiceStartError ? error : new VoiceStartError('Voice could not connect');
+  } finally {
+    signal.removeEventListener('abort', stopMicrophone);
   }
 
   return {

@@ -1,61 +1,62 @@
-// Loads MediaPipe Pose Landmarker (a body tracking model from Google). It finds 33 body points in a picture.
-// The model runs inside the browser: the model file and the MediaPipe code are served by this website,
-// and no picture leaves the computer.
-//
-// Two features use it: Live movement (webcamPoseTracker.ts) and the guided body photo (bodyCapture/bodyTracker.ts).
-//
-// MediaPipe guide for the web: https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/web_js
-
+// Both models and the matching MediaPipe WebAssembly engine come from this site.
+// The guided body photo uses the page's copy. Live movement normally runs in its own worker.
 import { FaceLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
-// MediaPipe's engine is a WebAssembly program: a loader script and a binary file. "?url" makes Vite give us the
-// address of each file, so they always match the installed version of the package.
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
+import workerLoader from '@mediapipe/tasks-vision/vision_wasm_module_internal.js?url';
+import workerBinary from '@mediapipe/tasks-vision/vision_wasm_module_internal.wasm?url';
 import faceModelPath from '../assets/face/face_landmarker.task?url';
-// The "full" model. Google also offers "lite" (faster, less exact) and "heavy" (slower, more exact).
-// To change it: put the new file in src/assets/pose/ and change this import.
 import modelPath from '../assets/pose/pose_landmarker_full.task?url';
 
-// Loading MediaPipe and the model takes about a second and downloads over 20 MB from this website.
-// So it happens once, on the first call, and every later call gets the same loaded model.
+let loaderId = 0;
+function engine() {
+  if (typeof document !== 'undefined') return { wasmLoaderPath, wasmBinaryPath };
+  // MediaPipe consumes and removes ModuleFactory on each load. Give each import its own
+  // module identity so the loader runs again for the second model and any CPU retries.
+  return { wasmLoaderPath: workerLoader + '#' + ++loaderId, wasmBinaryPath: workerBinary };
+}
+
+async function loadDetector<T>(create: (delegate: 'GPU' | 'CPU') => Promise<T>) {
+  // Off the main thread, use CPU inference so the mirror and both detectors
+  // don't compete for the same graphics queue. This also handles software WebGL.
+  // On the main page prefer hardware acceleration to keep inputs responsive.
+  const worker = typeof document === 'undefined';
+  try {
+    return await create(worker ? 'CPU' : 'GPU');
+  } catch {
+    return create(worker ? 'GPU' : 'CPU');
+  }
+}
+
 let loadingLandmarker: Promise<PoseLandmarker> | null = null;
 let loadingFaceLandmarker: Promise<FaceLandmarker> | null = null;
 
-/**
- * Gives the loaded model. Everyone gets the same one, and it follows one person.
- *
- * Live movement and the body photo guide may run at the same time. That works, because both look at the same
- * person in front of the same camera. Do not use this model for two different people at once.
- */
 export function loadPoseLandmarker(): Promise<PoseLandmarker> {
-  loadingLandmarker ??= PoseLandmarker.createFromOptions(
-    { wasmLoaderPath, wasmBinaryPath },
-    { baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' }, runningMode: 'VIDEO' },
-  ).catch(error => {
-    // Forget the failed attempt, so the next call tries again.
+  loadingLandmarker ??= loadDetector(delegate => PoseLandmarker.createFromOptions(
+    engine(),
+    { baseOptions: { modelAssetPath: modelPath, delegate }, runningMode: 'VIDEO' },
+  )).catch(error => {
     loadingLandmarker = null;
     throw error;
   });
   return loadingLandmarker;
 }
 
-/**
- * Dedicated FaceLandmarker instance for Live movement head tracking (separate from GuidedFaceCapture so timestamps
- * never collide if both are used in the same session). Gives exact 3D head pitch (nod), yaw (turn), and roll (tilt).
- */
+/** Separate from guided face capture, which has its own video timestamps. */
 export function loadHeadFaceLandmarker(): Promise<FaceLandmarker> {
-  loadingFaceLandmarker ??= FaceLandmarker.createFromOptions(
-    { wasmLoaderPath, wasmBinaryPath },
+  loadingFaceLandmarker ??= loadDetector(delegate => FaceLandmarker.createFromOptions(
+    engine(),
     {
-      baseOptions: { modelAssetPath: faceModelPath, delegate: 'GPU' },
+      baseOptions: { modelAssetPath: faceModelPath, delegate },
       runningMode: 'VIDEO',
       numFaces: 1,
       minFaceDetectionConfidence: 0.4,
       minFacePresenceConfidence: 0.4,
       minTrackingConfidence: 0.4,
       outputFacialTransformationMatrixes: true,
+      outputFaceBlendshapes: true,
     },
-  ).catch(error => {
+  )).catch(error => {
     loadingFaceLandmarker = null;
     throw error;
   });

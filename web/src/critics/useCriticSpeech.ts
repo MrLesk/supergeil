@@ -9,8 +9,9 @@ type Playback =
 export function useCriticSpeech(getIdToken: () => Promise<string>) {
   const [playback, setPlayback] = useState<Playback | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const request = useRef<AbortController | null>(null);
-  const clips = useRef(new Map<CriticId, string>());
+  const clips = useRef(new Map<string, string>());
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -18,6 +19,7 @@ export function useCriticSpeech(getIdToken: () => Promise<string>) {
     return () => {
       request.current?.abort();
       audio?.pause();
+      if (utterance.current) window.speechSynthesis.cancel();
       urls.forEach(url => URL.revokeObjectURL(url));
       urls.clear();
     };
@@ -26,10 +28,30 @@ export function useCriticSpeech(getIdToken: () => Promise<string>) {
   const stop = () => {
     request.current?.abort();
     audioRef.current?.pause();
+    if (utterance.current) {
+      utterance.current = null;
+      window.speechSynthesis.cancel();
+    }
     setPlayback(null);
   };
 
-  const listen = async (critic: CriticId, text: string) => {
+  const speakOnDevice = (critic: CriticId, text: string) => {
+    const unavailable = () => setPlayback({ critic, status: 'error', message: 'Speech is unavailable on this device.' });
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return unavailable();
+    const line = new SpeechSynthesisUtterance(text);
+    line.lang = 'en-US';
+    line.onend = line.onerror = (event: SpeechSynthesisEvent) => {
+      if (utterance.current !== line) return;
+      utterance.current = null;
+      if (event.type === 'error') unavailable();
+      else setPlayback(null);
+    };
+    utterance.current = line;
+    setPlayback({ critic, status: 'playing' });
+    window.speechSynthesis.speak(line);
+  };
+
+  const listen = async (critic: CriticId, text: string, signedIn: boolean) => {
     const audio = audioRef.current;
     if (!audio) return;
     stop();
@@ -37,11 +59,14 @@ export function useCriticSpeech(getIdToken: () => Promise<string>) {
       return;
     }
 
+    if (!signedIn) return speakOnDevice(critic, text);
+
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
     try {
-      let url = clips.current.get(critic);
+      const key = `${critic}:${text}`;
+      let url = clips.current.get(key);
       if (!url) {
         setPlayback({ critic, status: 'loading' });
         const idToken = await getIdToken();
@@ -52,25 +77,21 @@ export function useCriticSpeech(getIdToken: () => Promise<string>) {
           body: JSON.stringify({ critic, text }),
           signal,
         });
-        if (!response.ok) {
-          const answer = await response.json().catch(() => null) as { error?: string } | null;
-          throw new Error(answer?.error || 'Audio is unavailable. Try again.');
-        }
+        if (!response.ok) throw new Error('Voice unavailable.');
         const clip = await response.blob();
         if (signal.aborted) return;
         if (!clip.size || !clip.type.startsWith('audio/')) throw new Error('Audio is unavailable. Try again.');
         url = URL.createObjectURL(clip);
-        clips.current.set(critic, url);
+        clips.current.set(key, url);
       }
       audio.src = url;
       await audio.play();
       if (!signal.aborted && !audio.ended) setPlayback({ critic, status: 'playing' });
     } catch (error) {
       if (signal.aborted) return;
-      const message = error instanceof Error && error.name === 'NotAllowedError'
-        ? 'Audio is ready. Select Listen again to play it.'
-        : error instanceof Error ? error.message : 'Audio is unavailable. Try again.';
-      setPlayback({ critic, status: 'error', message });
+      if (error instanceof Error && error.name === 'NotAllowedError') {
+        setPlayback({ critic, status: 'error', message: 'Audio is ready. Select Listen again to play it.' });
+      } else speakOnDevice(critic, text);
     }
   };
 

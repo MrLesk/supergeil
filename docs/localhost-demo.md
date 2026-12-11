@@ -1,5 +1,7 @@
 # Supergeil localhost demo
 
+> This is the original project plan. See the [2.0 guide](../README.md) for the current implementation and setup.
+
 Build the mirror around one full-body 3D avatar per user. Prepare the mannequin, head materials, eyes, hair options, and clothing shapes in Blender. During setup, generate the user's face once, attach it to the sized mannequin, and save the avatar. Reuse it for each clothing upload and when the user returns.
 
 The first milestone on the 32 GB M5 Mac is to upload a real clothing photo and see the item on the saved avatar. For the one-time head generation, prioritize likeness and use a high-quality MetaHuman render as the visual reference. Epic's own identity workflow starts from a mesh or footage and uses Unreal plugins and a backend service. [Epic’s identity workflow](https://dev.epicgames.com/documentation/metahuman/mesh-to-metahuman?application_version=5.8) · [Epic’s hardware guidance](https://dev.epicgames.com/documentation/metahuman/metahuman-hardware-requirements-in-unreal-engine)

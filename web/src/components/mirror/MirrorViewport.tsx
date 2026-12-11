@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import type { Garment, LivePose, Mood } from '../../types';
-import { Eyebrow } from '../core/Eyebrow';
 import { Icon } from '../core/Icon';
 import { Spinner } from '../core/Spinner';
 import { StatusCaption } from './StatusCaption';
@@ -8,13 +7,11 @@ import { StatusCaption } from './StatusCaption';
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 const ROTATION_DEGREES_PER_PIXEL = 0.45;
-// The avatar turns at most this far to each side. Its back has no high-quality model, so it must never face the user.
-const MAX_ROTATION_DEGREES = 45;
 const BUILD_STATUS_LINES = [
-  'Normalizing studio lighting',
-  'Sculpting 3D head mesh',
-  'Unwrapping UV topology',
-  'Baking 4K skin & hair PBR',
+  'Finding facial features',
+  'Shaping your head',
+  'Matching skin and hair',
+  'Saving your 3D head',
 ];
 
 // Size in px of the icon before each build status line.
@@ -34,11 +31,12 @@ function buildStepIcon(index: number, buildStep: number) {
 
 /** What the avatar viewer receives on every render. */
 export interface AvatarRenderContext {
+  mood: Mood;
   /** Worn garments, bottom layer first. */
   equippedGarments: Garment[];
   /** Null while Live movement is off. */
   livePose: LivePose | null;
-  /** In degrees. 0 faces the user; dragging to the right raises it. Always between -45 and 45 (MAX_ROTATION_DEGREES). */
+  /** In degrees. 0 faces the user; dragging to the right raises it. */
   rotation: number;
   /** 1 to 3. The mirror already scales the avatar layer; use this only to render more pixels. */
   zoom: number;
@@ -49,8 +47,8 @@ interface MirrorViewportProps {
   mood: Mood;
   /** Worn garments, bottom layer first. */
   equippedGarments: Garment[];
-  /** A garment is being fitted: shows a soft sheen and the "Fitting…" caption. */
-  isFitting: boolean;
+  /** A fresh reference requests a turn or a return to the front, even after a manual drag. */
+  cameraMove: { angle: 0 | 180 } | null;
   /** Index of the build status line in progress, or null when no avatar is being built. */
   buildStep: number | null;
   /** Null while Live movement is off. */
@@ -68,10 +66,10 @@ interface MirrorViewportProps {
 
 /**
  * The fitting-mirror stage: studio paper, spotlight, avatar layer and feedback captions.
- * Gestures: drag sideways to turn the avatar up to 45 degrees to each side, wheel or pinch to zoom,
+ * Gestures: drag sideways to turn the avatar freely, wheel or pinch to zoom,
  * drag up and down to pan while zoomed, double-click to reset zoom and pan.
  */
-export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, livePose, renderAvatar, onDropFiles, className = '', style, children }: MirrorViewportProps) {
+export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, livePose, renderAvatar, onDropFiles, className = '', style, children }: MirrorViewportProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<HTMLDivElement>(null);
   // Fingers or mouse buttons that are down right now, by pointer id, with their last position.
@@ -81,6 +79,13 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
   // dragenter and dragleave also fire for every child element, so count them to know when the drag really left.
   const dragDepth = useRef(0);
   const [view, setView] = useState({ rotation: 0, zoom: 1, x: 0, y: 0 });
+  useEffect(() => {
+    if (!cameraMove) return;
+    setView(current => ({
+      rotation: Math.round((current.rotation - cameraMove.angle) / 360) * 360 + cameraMove.angle,
+      x: 0, y: 0, zoom: 1,
+    }));
+  }, [cameraMove]);
   const [dragging, setDragging] = useState(false);
   const [dropping, setDropping] = useState(false);
   const isBuilding = buildStep !== null;
@@ -153,7 +158,7 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
       const panLimit = ((current.zoom - 1) / 2) * stageHeight;
       return {
         ...current,
-        rotation: clamp(current.rotation + deltaX * ROTATION_DEGREES_PER_PIXEL, -MAX_ROTATION_DEGREES, MAX_ROTATION_DEGREES),
+        rotation: current.rotation + deltaX * ROTATION_DEGREES_PER_PIXEL,
         y: clamp(current.y + deltaY, -panLimit, panLimit),
       };
     });
@@ -191,7 +196,6 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
 
   const classes = [
     'sg-mirror',
-    isFitting && !isBuilding && 'sg-mirror--fitting',
     isBuilding && 'sg-mirror--building',
     dragging && 'sg-mirror--dragging',
     className,
@@ -202,26 +206,31 @@ export function MirrorViewport({ mood, equippedGarments, isFitting, buildStep, l
     <div ref={rootRef} className={classes} style={style} data-mood={mood} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <div className="sg-mirror__spot" />
       <div className="sg-mirror__avatar" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
-        <div className="sg-mirror__fill">{renderAvatar({ equippedGarments, livePose, rotation: view.rotation, zoom: view.zoom })}</div>
+        <div className="sg-mirror__fill">{renderAvatar({ mood, equippedGarments, livePose, rotation: view.rotation, zoom: view.zoom })}</div>
       </div>
-      <div className="sg-mirror__sheen" />
       <div className="sg-mirror__vignette" />
       <div
         ref={gestureRef} className="sg-mirror__gesture"
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-        onDoubleClick={() => setView(current => ({ ...current, zoom: 1, x: 0, y: 0 }))}
+        role="slider" tabIndex={0} aria-label="Rotate avatar" aria-valuemin={0} aria-valuemax={359}
+        aria-valuenow={((Math.round(view.rotation) % 360) + 360) % 360}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
+          event.preventDefault();
+          setView(current => ({ ...current, rotation: event.key === 'Home' ? Math.round(current.rotation / 360) * 360 :
+            current.rotation + (event.key === 'ArrowRight' ? 30 : -30) }));
+        }}
+        onDoubleClick={() => setView(current => ({ rotation: Math.round(current.rotation / 360) * 360, zoom: 1, x: 0, y: 0 }))}
       />
       {isBuilding ? (
         <div className="sg-mirror__build">
           <div className="sg-mirror__steps">
-            {BUILD_STATUS_LINES.map((line, index) => (
+            {buildStep < 0 ? <StatusCaption shimmer icon={<Spinner size={14} />}>Reading your proportions</StatusCaption> : BUILD_STATUS_LINES.map((line, index) => (
               <StatusCaption key={line} icon={buildStepIcon(index, buildStep)} shimmer={index === buildStep} tone={index < buildStep ? 'primary' : 'secondary'}>{line}</StatusCaption>
             ))}
           </div>
-          <Eyebrow className="sg-mirror__eta">{'~2 min'}</Eyebrow>
         </div>
       ) : null}
-      {isFitting && !isBuilding ? <StatusCaption shimmer className="sg-mirror__fitting">Fitting…</StatusCaption> : null}
       {children}
       {dropping ? <div className="sg-mirror__drop">Drop it here</div> : null}
     </div>

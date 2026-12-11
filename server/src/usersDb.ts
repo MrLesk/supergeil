@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { AuthUser } from './auth.ts';
 import type { BodyProfile, Gender } from './bodyProfile.ts';
 import type { Preferences } from './preferences.ts';
+import { parseBodyProportions } from '../../shared/bodyProportions.ts';
 import type { Mood } from '../../shared/moods.ts';
 
 /** What the server knows about a saved 3D head, without the file itself. */
@@ -112,15 +113,21 @@ export function openUsersDb(file: string): UsersDb {
     ) STRICT;
   `);
 
+  // Keep existing accounts and their head and clothing files when updating an older database.
+  if (!database.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'proportions_json')) {
+    database.exec('ALTER TABLE users ADD COLUMN proportions_json TEXT');
+  }
+
   // The "?" marks are filled in by SQLite itself. Never build SQL text from user input.
-  const selectProfile = database.prepare('SELECT gender, height_cm, weight_kg FROM users WHERE auth0_user_id = ?');
+  const selectProfile = database.prepare('SELECT gender, height_cm, weight_kg, proportions_json FROM users WHERE auth0_user_id = ?');
   const saveProfile = database.prepare(`
-    INSERT INTO users (auth0_user_id, email, gender, height_cm, weight_kg) VALUES (?, ?, ?, ?, ?)
+    INSERT INTO users (auth0_user_id, email, gender, height_cm, weight_kg, proportions_json) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (auth0_user_id) DO UPDATE SET
       email = excluded.email,
       gender = excluded.gender,
       height_cm = excluded.height_cm,
       weight_kg = excluded.weight_kg,
+      proportions_json = excluded.proportions_json,
       updated_at = datetime('now')
   `);
 
@@ -165,10 +172,16 @@ export function openUsersDb(file: string): UsersDb {
       const row = selectProfile.get(userId);
       if (!row) return null;
       // Only saveProfile writes these columns, and it only gets data that parseBodyProfile has checked.
-      return { gender: row.gender as Gender, heightCm: Number(row.height_cm), weightKg: Number(row.weight_kg) };
+      const profile: BodyProfile = { gender: row.gender as Gender, heightCm: Number(row.height_cm), weightKg: Number(row.weight_kg) };
+      if (typeof row.proportions_json === 'string') {
+        const proportions = parseBodyProportions(JSON.parse(row.proportions_json));
+        if (proportions) profile.proportions = proportions;
+      }
+      return profile;
     },
     saveProfile(user, profile) {
-      saveProfile.run(user.userId, user.email, profile.gender, profile.heightCm, profile.weightKg);
+      const proportions = profile.proportions ? JSON.stringify(profile.proportions) : null;
+      saveProfile.run(user.userId, user.email, profile.gender, profile.heightCm, profile.weightKg, proportions);
     },
 
     getAvatar(userId) {

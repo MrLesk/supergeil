@@ -29,78 +29,69 @@ export interface ExplainerBubbleText {
 }
 
 export const EXPLAINER_BUBBLES = {
-  // --- Head build. The steps, models and tools are in head_worker/service.py (execute_head_job). ---
   headNormalize: {
-    title: 'Normalizing your photos',
-    text: 'The GPT image API redraws each photo as a studio headshot: flat light, no background. It is told to keep your face exactly as it is.',
+    title: 'Reading your photos',
+    text: 'Finding your eyes, nose, jaw and mouth on this computer.',
     place: 'build',
     kind: 'step',
   },
-  // Studio.tsx shows the normalized photos in this bubble, between the title and the text.
   headShape: {
-    title: 'Your photos are normalized',
-    text: 'This is how they look. Hunyuan3D-2mini Turbo now turns the front one into a 3D mesh, on this Mac. The GPT image API draws the views that are missing: both sides and the back.',
+    title: 'Shaping your head',
+    text: 'Your facial features guide the shape of the model.',
     place: 'build',
     kind: 'step',
   },
   headUnwrap: {
-    title: 'Unwrapping the mesh',
-    text: 'Blender cleans the mesh and unfolds its surface into a flat map (a UV map). The texture is painted on this map.',
+    title: 'Matching skin and hair',
+    text: 'The clearest views supply the colour and detail. Unseen areas are estimated.',
     place: 'build',
     kind: 'step',
   },
   headPaint: {
-    title: 'Painting the texture',
-    text: 'All six pictures are projected onto the mesh and blended into one 4K texture: colour, fine relief and shine (PBR maps).',
+    title: 'Saving your head',
+    text: 'Preparing your 3D model for the mirror.',
     place: 'build',
     kind: 'step',
   },
-  // The viewer is in avatar/mannequinRig.ts (setHead).
   headReady: {
     title: 'Head ready',
-    text: 'The head is a GLB model with a 4K texture, drawn with three.js. The mannequin takes its skin colour from the face.',
+    text: 'Drag to turn. Pinch or scroll to get closer.',
     place: 'avatar',
     kind: 'result',
   },
-
-  // --- Body. The sizing is in avatar/mannequinRig.ts (setBodyProfile). No code reads the body photo yet. ---
   bodySized: {
-    title: 'Body sized',
-    text: 'Your gender picks the male or the female mannequin. Your height and weight make it wider or slimmer. The body photo is not used yet.',
+    title: 'Body updated',
+    text: 'Using your profile. Add a full-body photo to refine the proportions.',
     place: 'avatar',
     kind: 'result',
   },
-
-  // --- Clothes. The naming is in server/src/garmentLabels.ts, only for signed-in users. The 3D garment is built ---
-  // --- by head_worker/garment_pipeline.py, which server/src/garment3dRoutes.ts starts for every upload. A photo ---
-  // --- that is not a clean cutout yet goes to the GPT image API first (normalize_clothing_cutout_if_needed). ---
-  // --- The steps of an upload, and when each bubble comes, are in addClothes (studio/Studio.tsx). ---
-  // Step 1, shown when the upload starts.
+  bodyCalibrated: {
+    title: 'Proportions updated',
+    text: 'The mirror used your photo to estimate your shape. Actual clothing sizes may vary.',
+    place: 'avatar',
+    kind: 'result',
+  },
   clothesNormalizing: {
-    title: 'Normalizing the photos',
-    text: 'The GPT image API redraws each photo as a clean cutout: only the garment, with no background. A photo that is a clean cutout already skips this.',
+    title: 'Finding the garment',
+    text: 'Separating each piece from its background.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // Step 2, shown when the first cutout is there. Studio.tsx shows that cutout in the bubble, between the title and
-  // the text. For a signed-in user: the 3D build and the naming start together, and both read the cutout.
   clothesShapingAndNaming: {
-    title: 'Photo normalized',
-    text: 'This is the clean cutout. Two things now run at the same time: Hunyuan3D-2mini Turbo shapes it into a 3D mesh on this Mac, and an OpenAI vision model names and tags it for voice control.',
+    title: 'Fitting the pattern',
+    text: 'Building the 3D garment and finding its name and tags.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // Step 2 for the demo studio: nobody is signed in there, so no garment is named. The 3D garment is built in the same way.
   clothesShapingOnly: {
-    title: 'Photo normalized',
-    text: 'This is the clean cutout. Hunyuan3D-2mini Turbo now shapes it into a 3D mesh, on this Mac. Sign in so an OpenAI vision model names and tags it at the same time.',
+    title: 'Fitting the pattern',
+    text: 'Using the outline and print to build a wearable 3D piece.',
     place: 'wardrobe',
     kind: 'step',
   },
-  // The 3D garments are rigged to the mannequin skeleton in avatar/mannequinRig.ts.
   clothesReady: {
-    title: '3D clothes ready',
-    text: 'Tap a garment to put it on. Each piece is a 4K PBR 3D mesh fitted over the mannequin and rigged to follow its pose.',
+    title: 'Ready to try',
+    text: 'Pick a piece to wear it. The cut and back are estimates.',
     place: 'wardrobe',
     kind: 'result',
   },

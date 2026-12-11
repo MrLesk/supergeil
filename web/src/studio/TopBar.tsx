@@ -1,3 +1,4 @@
+import { AUTH0_ENABLED } from '../config';
 import { Button } from '../components/core/Button';
 import { Logo } from '../components/core/Logo';
 import { TextButton } from '../components/core/TextButton';
@@ -24,7 +25,7 @@ export function TopBar({ signedIn, avatarHead, onEditAvatar, onAccount, onSignIn
         <TextButton onClick={onEditAvatar}>Edit avatar</TextButton>
         {signedIn
           ? <AccountButton avatarHead={avatarHead} onClick={onAccount} />
-          : <Button variant="solid" size="sm" onClick={onSignIn}>Sign in</Button>}
+          : AUTH0_ENABLED ? <Button variant="solid" size="sm" onClick={onSignIn}>Sign in</Button> : null}
       </div>
     </header>
   );

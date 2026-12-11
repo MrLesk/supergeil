@@ -4,7 +4,7 @@ import type { AuthUser, VerifyToken } from './auth.ts';
 import { registerAvatarRoutes, type AvatarRouteOptions } from './avatarRoutes.ts';
 import { parseBodyProfile } from './bodyProfile.ts';
 import { parseSpeechRequest, speakCritiqueAtElevenLabs, type SpeakCritique } from './criticSpeech.ts';
-import { isOutfitJpeg, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
+import { parseReviewBody, MAX_OUTFIT_IMAGE_BYTES, reviewOutfitAtOpenAi, type ReviewOutfit } from './critics.ts';
 import { registerGarment3dRoutes, type Garment3dRouteOptions } from './garment3dRoutes.ts';
 import { labelGarmentAtOpenAi, MAX_PHOTO_BYTES, PHOTO_TYPES, type LabelGarment } from './garmentLabels.ts';
 import { parsePreferences } from './preferences.ts';
@@ -35,15 +35,15 @@ function bearerToken(request: Request): string | null {
 /**
  * Builds the HTTP API for the mirror.
  *
- *   GET /api/profile   -> { profile: { gender, heightCm, weightKg } }, or { profile: null } when nothing is saved yet
- *   PUT /api/profile   <- { gender, heightCm, weightKg }   -> { profile: ... }
+ *   GET /api/profile   -> { profile: { gender, heightCm, weightKg, proportions? } }, or { profile: null } when nothing is saved yet
+ *   PUT /api/profile   <- { gender, heightCm, weightKg, proportions? }   -> { profile: ... }
  *   GET /api/preferences   -> { preferences: { mood } }, or { preferences: null } when nothing is saved yet
  *   PUT /api/preferences   <- { mood }   -> { preferences: ... }
  *   /api/garments...   the user's uploaded clothes, see wardrobeRoutes.ts
  *   /api/avatar...   the user's 3D head, see avatarRoutes.ts
  *   POST /api/voice/session   <- { sdp, questions }   -> { sdp }   starts a voice session at OpenAI, see voice.ts
  *   POST /api/garments/labels   <- one photo as the body   -> { labels: { name, description, category, tags } }   see garmentLabels.ts
- *   POST /api/critics/review  <- JPEG frame         -> { critiques }   see critics.ts
+ *   POST /api/critics/review  <- JPEG frame or { jpeg, wardrobe } -> { critiques, suggestions? }   see critics.ts
  *   POST /api/critics/speech  <- { critic, text }    -> MP3 audio       see criticSpeech.ts
  *
  * Every request in this list needs the header "Authorization: Bearer <Auth0 ID token>".
@@ -56,6 +56,8 @@ export function createApp({
   labelGarment = labelGarmentAtOpenAi, reviewOutfit = reviewOutfitAtOpenAi, speakCritique = speakCritiqueAtElevenLabs,
 }: AppParts) {
   const app = express();
+  // The review can include a 512 KiB JPEG encoded as base64 alongside wardrobe labels.
+  app.post('/api/critics/review', express.json({ limit: '768kb' }));
   app.use(express.json());
 
   /**
@@ -138,17 +140,20 @@ export function createApp({
 
   const readOutfitFrame = express.raw({ type: 'image/jpeg', limit: MAX_OUTFIT_IMAGE_BYTES });
   app.post('/api/critics/review', readOutfitFrame, forSignedInUser(async (_user, request, response) => {
-    if (!isOutfitJpeg(request.body)) {
-      response.status(400).json({ error: 'Send a JPEG image of the mirror outfit.' });
+    const frame = parseReviewBody(request.body);
+    if (!frame) {
+      response.status(400).json({ error: 'Send a JPEG of the mirror outfit and valid wardrobe choices.' });
       return;
     }
-    const selected = (request.get('X-Outfit-Layers') ?? '').split(',');
+    const selected = frame.wardrobe.length
+      ? frame.wardrobe.filter(piece => piece.worn).map(piece => piece.category)
+      : (request.get('X-Outfit-Layers') ?? '').split(',');
     const layers = CATEGORIES.filter(category => selected.includes(category));
     const controller = new AbortController();
     const abortReview = () => controller.abort();
     response.once('close', abortReview);
     try {
-      const result = await reviewOutfit(request.body, controller.signal, layers);
+      const result = await reviewOutfit(frame.image, controller.signal, layers, frame.wardrobe);
       if (controller.signal.aborted) return;
       if ('error' in result) response.status(result.status).json({ error: result.error });
       else response.json(result);

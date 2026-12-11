@@ -31,7 +31,7 @@ let stopAll = () => {};
 const startedBuilds: string[] = [];
 
 /** What the stand-in worker answers when it is asked how far a build is. A test sets the fields it needs. */
-const workerBuildState = { status: 'running', step: 1, cutoutReady: false };
+const workerBuildState = { kind: 'garment', status: 'running', step: 1, cutoutReady: false };
 
 before(async () => {
   // The stand-in worker accepts every build and remembers its id.
@@ -149,4 +149,15 @@ test('gives the address of the cutout as soon as the worker has it, before the g
 
   workerBuildState.cutoutReady = true;
   assert.deepEqual(await askHowFar().then(job => [job.status, job.cutoutUrl]), ['running', `/api/garment-3d/assets/${jobId}/cutout.png`]);
+});
+
+test('never returns head progress through a public garment endpoint', async () => {
+  const start = await startBuild('/api/demo/garment-3d/jobs', null);
+  const { jobId } = (await start.json()) as { jobId: string };
+  workerBuildState.kind = 'head';
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/garment-3d/jobs/${jobId}`)).status, 404);
+  } finally {
+    workerBuildState.kind = 'garment';
+  }
 });

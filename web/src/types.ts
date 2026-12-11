@@ -27,6 +27,8 @@ export interface GarmentBuild {
 }
 
 export interface Garment {
+  /** Optional account labels are still loading, but the garment can already be worn. */
+  labeling?: boolean;
   id: string;
   /** Shown under the tile and read by screen readers. */
   name: string;
@@ -86,6 +88,13 @@ export interface LimbPose {
   lower: Direction;
 }
 
+/** Strengths from 0 (rest) to 1 (fully closed or smiling). Left and right are the avatar's own sides. */
+export interface FaceExpression {
+  blinkLeft: number;
+  blinkRight: number;
+  smile: number;
+}
+
 /**
  * One frame of body tracking while Live movement is on. src/pose/ measures it from the webcam, and the avatar applies it.
  *
@@ -105,6 +114,8 @@ export interface LivePose {
   headTurn: number;
   /** The head nods, as for "yes". Positive: up. */
   headNod: number;
+  /** Absent when the face is out of view or only body tracking is available. */
+  face?: FaceExpression;
   // The arms and legs. "Left" and "right" are the avatar's own sides.
   // null: the camera does not see this limb, so the avatar moves it to its rest position.
   leftArm: LimbPose | null;

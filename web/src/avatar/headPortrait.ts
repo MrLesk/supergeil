@@ -16,7 +16,7 @@ const HALF_TURN_DISTANCE_PX = 300;
 const TURN_EASING = 0.15;
 // Below this difference, in radians, the head has arrived and the drawing stops.
 const ARRIVED = 0.001;
-// Width and height of the colour texture in px. The icon is tiny, so the 4K original would only waste graphics memory.
+// Width and height of the colour texture in px. The icon is tiny, so the full texture would only waste graphics memory.
 const TEXTURE_SIZE_PX = 512;
 // A narrow lens far away, like a portrait photo. A wide lens close to the face would make the nose look big.
 const CAMERA_ANGLE_DEGREES = 20;
@@ -58,7 +58,7 @@ function freeModel(model: Object3D): void {
   });
 }
 
-/** Swap the 4K material of the head for a light one: only the colour texture, made small. */
+/** Swap the full material of the head for a light one: only the colour texture, made small. */
 function useLightMaterial(mesh: Mesh): void {
   const original = mesh.material as MeshStandardMaterial;
   if (!original.map) return;

@@ -65,7 +65,7 @@ export function useAccountWardrobe({ signedIn, getIdToken, garments, setGarments
   // category and tags are final (addClothes in Studio.tsx).
   useEffect(() => {
     for (const garment of garments) {
-      if (!unsavedUploads.current.has(garment.id) || garment.status !== 'ready') continue;
+      if (!unsavedUploads.current.has(garment.id) || garment.status !== 'ready' || garment.labeling) continue;
       unsavedUploads.current.delete(garment.id);
       inOrder(garment.id, `Could not save "${garment.name}" in the account`, idToken => saveGarment(idToken, garment));
     }
@@ -78,6 +78,7 @@ export function useAccountWardrobe({ signedIn, getIdToken, garments, setGarments
     },
     /** Call when the user removes a garment from the wardrobe. */
     removeFromAccount(garment: Garment) {
+      unsavedUploads.current.delete(garment.id);
       if (!signedIn) return;
       // The demo garments are not in the account. The server ignores a delete for a garment it does not have.
       inOrder(garment.id, `Could not remove "${garment.name}" from the account`, idToken => deleteSavedGarment(idToken, garment.id));

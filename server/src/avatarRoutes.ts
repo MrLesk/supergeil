@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, Request, Response } from 'express';
 import type { ForSignedInUser } from './auth.ts';
@@ -12,13 +12,12 @@ type FaceAngle = (typeof FACE_ANGLES)[number];
 
 interface WorkerJobResponse {
   jobId: string;
+  kind: string;
+  errorCode?: string;
   status: 'queued' | 'running' | 'ready' | 'failed';
   step: number;
   message: string;
-  error: string | null;
   result: {
-    headGlbPath: string;
-    frontCutoutPath: string;
     neckSkinHex: string;
     timings: Record<string, number>;
   } | null;
@@ -35,25 +34,30 @@ function userFolderName(userId: string): string {
 
 /**
  * Where the head worker saves the normalized photo of one face angle: in the owner's folder, under this name
- * (head_worker/service.py, normalize_three_angles). The worker writes all three photos during its first step.
+ * (head_worker/head_pipeline.py). The worker writes all three photos during its first step.
  */
 function normalizedFaceFile(workDir: string, angle: FaceAngle): string {
   return join(workDir, `selfie_${angle}_normalized.png`);
 }
 
-/**
- * What the website gets when a build has failed. The worker's own error text (job.error) stays on this computer,
- * because it can hold file paths with the name of the computer's user. The worker prints the full error in the
- * terminal of the server.
- */
-const HEAD_BUILD_FAILED = 'The 3D head build failed. The terminal of the local server shows why.';
+// Only these messages can reach the browser. Exceptions can contain private paths.
+const BUILD_ERRORS = new Map([
+  ['no_face', 'No face found. Try a clear photo in good light.'],
+  ['multiple_faces', 'Use a photo with only your face in it.'],
+  ['invalid_photo', 'This photo could not be read. Try a JPEG or PNG.'],
+  ['face_too_small', 'Move closer so your face fills more of the photo.'],
+  ['need_front', 'Include a clear photo looking toward the camera.'],
+  ['missing_models', 'The local face models are missing. See the worker setup guide.'],
+  ['interrupted', 'The worker restarted during your build. Please upload your photos again.'],
+]);
+const JOB_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 /** The worker counts its steps from 0. Step 0 normalizes the photos, so from step 1 on the three files exist. */
 const FIRST_STEP_WITH_NORMALIZED_FACES = 1;
 
 /** The addresses of the three normalized photos of one job, for the website. The routes are at the end of this file. */
-function normalizedFaceUrls(ownerKey: string, jobId: string): Record<FaceAngle, string> {
-  const jobUrl = `${ownerKey === 'demo' ? '/api/demo/avatar' : '/api/avatar'}/jobs/${encodeURIComponent(jobId)}`;
+function normalizedFaceUrls(ownerKey: string | null, jobId: string): Record<FaceAngle, string> {
+  const jobUrl = `${ownerKey === null ? '/api/demo/avatar' : '/api/avatar'}/jobs/${encodeURIComponent(jobId)}`;
   return { front: `${jobUrl}/faces/front`, left: `${jobUrl}/faces/left`, right: `${jobUrl}/faces/right` };
 }
 
@@ -61,7 +65,7 @@ const GLB_CONTENT_TYPE = 'model/gltf-binary';
 
 /**
  * Sends one file from the disk, or status 404 when it does not exist.
- * "no-store" tells the browser to keep no copy, because the next build writes a new file under the same name.
+ * "no-store" prevents reuse of an old preview after a different user signs in.
  */
 function streamFile(filePath: string, contentType: string, response: Response): void {
   if (!existsSync(filePath)) {
@@ -73,7 +77,8 @@ function streamFile(filePath: string, contentType: string, response: Response): 
   response.setHeader('Content-Type', contentType);
   response.setHeader('Content-Length', String(stat.size));
   response.setHeader('Cache-Control', 'no-store');
-  createReadStream(filePath).pipe(response);
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
 }
 
 /** The largest upload of face photos. Three phone photos have 2 to 6 MB each. */
@@ -82,7 +87,7 @@ const MAX_FACE_UPLOAD_BYTES = 40 * 1024 * 1024;
 /** Saves the uploaded face photos in uploadDir and returns their paths. Throws an UploadError for a bad upload. */
 async function parseUploadedFaceFiles(request: Request, uploadDir: string): Promise<Partial<Record<FaceAngle, string>>> {
   const form = await readMultipartForm(request, MAX_FACE_UPLOAD_BYTES);
-  mkdirSync(uploadDir, { recursive: true });
+  mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
 
   const saved: Partial<Record<FaceAngle, string>> = {};
   for (const angle of FACE_ANGLES) {
@@ -110,25 +115,14 @@ export function registerAvatarRoutes(
   const avatarsDir = options.avatarsDir ?? AVATARS_DIR;
   const workerUrl = options.workerUrl ?? HEAD_WORKER_URL;
 
-  // Maps jobId -> owner key ('demo' or Auth0 userId) so users can only inspect their own jobs.
-  const jobOwners = new Map<string, string>();
+  // Every job gets an isolated folder. Only the authenticated user's hash or the demo
+  // namespace can select it, so ownership checks survive a restart without storing a user id.
+  const ownerDir = (ownerKey: string | null) => join(avatarsDir, ownerKey === null ? 'demo' : userFolderName(ownerKey));
+  const jobWorkDir = (ownerKey: string | null, jobId: string) => join(ownerDir(ownerKey), jobId);
+  const ownsJob = (ownerKey: string | null, jobId: string) => JOB_ID.test(jobId) && existsSync(join(jobWorkDir(ownerKey, jobId), 'submitted'));
+  const currentBuild = (ownerKey: string | null) => join(ownerDir(ownerKey), 'current-build');
 
-  // PRIVACY: a head is a person's face. It must only reach the person it belongs to.
-  // The head of a signed-in user is saved for the account. A Demo Studio visitor has no account, so the server keeps
-  // no head for them. It only remembers which file each finished demo job made (jobId -> head file). Only the browser
-  // that started a job knows its jobId, so only that browser can download the head.
-  // Do not add a route that gives one head to every visitor.
-  const demoHeadFiles = new Map<string, string>();
-
-  /**
-   * The folder with the uploads and the build results of one job.
-   * A signed-in user has one folder for all their jobs. Every demo job has its own folder: all demo visitors share
-   * the owner key 'demo', so in one shared folder two visitors could get each other's photos and head.
-   */
-  const jobWorkDir = (ownerKey: string, jobId: string) =>
-    (ownerKey === 'demo' ? join(avatarsDir, 'demo', jobId) : join(avatarsDir, userFolderName(ownerKey)));
-
-  async function startJobForOwner(ownerKey: string, request: Request, response: Response): Promise<void> {
+  async function startJobForOwner(ownerKey: string | null, request: Request, response: Response): Promise<void> {
     const jobId = randomUUID();
     const workDir = jobWorkDir(ownerKey, jobId);
     const uploadDir = join(workDir, 'uploads');
@@ -136,50 +130,51 @@ export function registerAvatarRoutes(
     try {
       faces = await parseUploadedFaceFiles(request, uploadDir);
     } catch (error: unknown) {
-      const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status: number }).status) : 400;
-      response.status(status).json({ error: error instanceof Error ? error.message : 'Invalid upload.' });
+      rmSync(workDir, { recursive: true, force: true });
+      const status = error instanceof UploadError ? error.status : 400;
+      response.status(status).json({ error: error instanceof UploadError ? error.message : 'Invalid upload.' });
       return;
     }
-
-    jobOwners.set(jobId, ownerKey);
 
     let workerResponse: globalThis.Response;
     try {
       workerResponse = await fetch(`${workerUrl}/jobs/head`, {
-        method: 'POST',
+        method: 'POST', signal: AbortSignal.timeout(10_000), redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jobId, userDir: workDir, faces }),
       });
     } catch {
-      jobOwners.delete(jobId);
+      rmSync(uploadDir, { recursive: true, force: true });
       response.status(503).json({ error: `The local 3D head worker does not answer at ${workerUrl}.` });
       return;
     }
 
     if (!workerResponse.ok) {
-      jobOwners.delete(jobId);
+      rmSync(uploadDir, { recursive: true, force: true });
       response.status(502).json({ error: 'The local 3D head worker rejected the job.' });
       return;
     }
 
     const payload = (await workerResponse.json()) as WorkerJobResponse;
+    writeFileSync(join(workDir, 'submitted'), '');
+    if (ownerKey !== null) writeFileSync(currentBuild(ownerKey), jobId);
     response.status(202).json({
-      jobId: payload.jobId,
+      jobId,
       status: payload.status,
       step: payload.step,
       message: payload.message,
     });
   }
 
-  async function pollJobForOwner(ownerKey: string, jobId: string, response: Response): Promise<void> {
-    if (jobOwners.get(jobId) !== ownerKey) {
+  async function pollJobForOwner(ownerKey: string | null, jobId: string, response: Response): Promise<void> {
+    if (!ownsJob(ownerKey, jobId)) {
       response.status(404).json({ error: 'Job not found.' });
       return;
     }
 
     let workerResponse: globalThis.Response;
     try {
-      workerResponse = await fetch(`${workerUrl}/jobs/${encodeURIComponent(jobId)}`);
+      workerResponse = await fetch(`${workerUrl}/jobs/${jobId}`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
     } catch {
       response.status(503).json({ error: 'Could not reach the local 3D head worker.' });
       return;
@@ -191,9 +186,19 @@ export function registerAvatarRoutes(
     }
 
     const job = (await workerResponse.json()) as WorkerJobResponse;
+    if (job.jobId !== jobId || job.kind !== 'head') {
+      response.status(404).json({ error: 'Job not found.' });
+      return;
+    }
     if (job.status === 'ready' && job.result) {
-      if (ownerKey === 'demo') {
-        demoHeadFiles.set(jobId, job.result.headGlbPath);
+      // Only read our own fixed path. Never follow a path supplied in a status response.
+      const headFile = join(jobWorkDir(ownerKey, jobId), 'head.glb');
+      if (ownerKey === null) {
+        if (!existsSync(headFile)) {
+          response.status(404).json({ error: 'The build file is no longer available.' });
+          return;
+        }
+        writeFileSync(join(jobWorkDir(null, jobId), 'submitted'), 'ready');
         response.json({
           jobId: job.jobId,
           status: 'ready',
@@ -208,12 +213,26 @@ export function registerAvatarRoutes(
         return;
       }
 
-      // The finished head file moves into the database, where everything of a signed-in user is kept (usersDb.ts).
-      // The file in the work folder is only what the worker left behind. Nothing reads it after this line.
-      const stored = users.saveAvatar(ownerKey, {
-        headGlb: readFileSync(job.result.headGlbPath),
-        neckSkinHex: job.result.neckSkinHex,
-      });
+      // A late poll for a superseded build must never overwrite a newer head.
+      const marker = currentBuild(ownerKey);
+      const current = existsSync(marker) && readFileSync(marker, 'utf8');
+      if (current !== jobId && current !== `saved:${jobId}`) {
+        response.status(409).json({ error: 'A newer build has started.' });
+        return;
+      }
+      let stored = users.getAvatar(ownerKey);
+      if (current === jobId || !stored) {
+        if (!existsSync(headFile)) {
+          response.status(404).json({ error: 'The build file is no longer available.' });
+          return;
+        }
+        stored = users.saveAvatar(ownerKey, {
+          headGlb: readFileSync(headFile),
+          neckSkinHex: job.result.neckSkinHex,
+        });
+        writeFileSync(marker, `saved:${jobId}`);
+        rmSync(headFile, { force: true });
+      }
       response.json({
         jobId: job.jobId,
         status: 'ready',
@@ -233,22 +252,21 @@ export function registerAvatarRoutes(
       status: job.status,
       step: job.step,
       message: job.message,
-      error: job.status === 'failed' ? HEAD_BUILD_FAILED : null,
+      error: job.status === 'failed' ? BUILD_ERRORS.get(job.errorCode ?? '') ?? 'The head build failed. Try another photo.' : null,
       // The website shows these photos while the later steps run. Null while the worker still normalizes them.
       normalizedFaceUrls: job.step >= FIRST_STEP_WITH_NORMALIZED_FACES ? normalizedFaceUrls(ownerKey, jobId) : null,
     });
   }
 
   /** Sends one normalized face photo of a job to the owner of that job. Anyone else gets status 404. */
-  function sendNormalizedFace(ownerKey: string, request: Request, response: Response): void {
+  function sendNormalizedFace(ownerKey: string | null, request: Request, response: Response): void {
     const jobId = String(request.params.jobId ?? '');
     // The angle comes from the URL. Only the three known names are accepted, so it can never point to another file.
     const angle = FACE_ANGLES.find(known => known === request.params.angle);
-    if (jobOwners.get(jobId) !== ownerKey || !angle) {
+    if (!ownsJob(ownerKey, jobId) || !angle) {
       response.status(404).json({ error: 'Photo not found.' });
       return;
     }
-    // The check above found this jobId in our own list, so it is one of our ids and safe to use in a folder name.
     streamFile(normalizedFaceFile(jobWorkDir(ownerKey, jobId), angle), 'image/png', response);
   }
 
@@ -290,23 +308,23 @@ export function registerAvatarRoutes(
   // --- Local Demo Studio endpoints (used only when visiting without signing in) ---
   // A visitor can build a head from their own photos and gets it for the current visit. The server has no saved and
   // no ready-made demo head: a visitor who has built nothing sees the plain mannequin head.
-  app.post('/api/demo/avatar/face', (request, response) => startJobForOwner('demo', request, response));
+  app.post('/api/demo/avatar/face', (request, response) => startJobForOwner(null, request, response));
 
   app.get('/api/demo/avatar/jobs/:jobId', (request, response) => {
     const jobId = String(request.params.jobId ?? '');
-    return pollJobForOwner('demo', jobId, response);
+    return pollJobForOwner(null, jobId, response);
   });
 
   app.get('/api/demo/avatar/jobs/:jobId/faces/:angle', (request, response) => {
-    sendNormalizedFace('demo', request, response);
+    sendNormalizedFace(null, request, response);
   });
 
   app.get('/api/demo/avatar/jobs/:jobId/head.glb', (request, response) => {
-    const headFile = demoHeadFiles.get(String(request.params.jobId ?? ''));
-    if (!headFile) {
+    const jobId = String(request.params.jobId ?? '');
+    if (!ownsJob(null, jobId) || readFileSync(join(jobWorkDir(null, jobId), 'submitted'), 'utf8') !== 'ready') {
       response.status(404).json({ error: 'Head model not found.' });
       return;
     }
-    streamFile(headFile, GLB_CONTENT_TYPE, response);
+    streamFile(join(jobWorkDir(null, jobId), 'head.glb'), GLB_CONTENT_TYPE, response);
   });
 }

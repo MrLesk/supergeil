@@ -15,11 +15,8 @@ const API_SERVER = 'http://127.0.0.1:8787';
 export default defineConfig(({ mode }) => {
   // Every value that is read from .env here is listed in ../.env.example. When you read a new value, add it there too.
   const env = loadEnv(mode, REPO_ROOT, ['AUTH0_', 'SUPERGEIL_TUNNEL_HOST']);
-  const auth0Domain = (env.AUTH0_TENANT_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const auth0ClientId = env.AUTH0_CLIENT_ID ?? '';
-  if (!auth0Domain || !auth0ClientId) {
-    throw new Error('Auth0 is not configured. Add AUTH0_TENANT_DOMAIN and AUTH0_CLIENT_ID to the .env file in the repo root.');
-  }
+  const auth0Domain = (env.AUTH0_TENANT_DOMAIN ?? '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const auth0ClientId = (env.AUTH0_CLIENT_ID ?? '').trim();
 
   const tunnelHost = env.SUPERGEIL_TUNNEL_HOST?.trim().toLowerCase();
   if (tunnelHost && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(tunnelHost)) {

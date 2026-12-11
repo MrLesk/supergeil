@@ -18,9 +18,9 @@ const FACE_SLOTS: { angle: FaceAngle; label: string }[] = [
 // because the user first has to find the right distance to the camera.
 const WEBCAM_ORDER: FaceAngle[] = ['front', 'left', 'right'];
 
-/** True when the user has given at least one photo. */
+/** Side photos supplement a front photo. The body can be updated independently. */
 export function hasPhotos(face: FacePhotos, body: Photo | null): boolean {
-  return Boolean(face.front || face.left || face.right || body);
+  return Boolean(face.front || (body && !face.left && !face.right));
 }
 
 /** The files to send to the backend, without the local preview URLs. */
@@ -152,6 +152,7 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
               {faceCamera ? 'Stop webcam' : emptyFaceSlots.length > 0 ? 'Use webcam' : 'Retake with webcam'}
             </TextButton>
           </div>
+          {showSlots ? <p className="fit-guidance">Start with a front photo. Side views are optional.</p> : null}
           {!faceCamera ? null
             : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
             : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
@@ -178,12 +179,13 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
               {bodyCamera ? 'Stop webcam' : body ? 'Retake with webcam' : 'Use webcam'}
             </TextButton>
           </div>
+          {showSlots ? <p className="fit-guidance">Wear fitted clothes. Your browser estimates proportions from this photo. Only the proportions are saved when signed in.</p> : null}
           {!bodyCamera ? null
             : bodyCamera.error ? <StatusCaption>{bodyCamera.error}. Upload a photo instead.</StatusCaption>
             : !bodyCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
             : <GuidedBodyCapture stream={bodyCamera.stream} onCapture={addWebcamBodyPhoto} />}
           {showSlots ? (
-            <UploadSlot label="Full-body photo" hint="Standing, arms relaxed" icon="person-standing" shape="wide" photo={body} onChange={setBody} />
+            <UploadSlot label="Full-body photo" hint="Face forward, feet visible, arms slightly out" icon="person-standing" shape="wide" photo={body} onChange={setBody} />
           ) : null}
         </section>
       ) : null}

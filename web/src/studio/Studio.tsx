@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Session } from '../auth/useSession';
 import { MannequinAvatar, type AvatarCaptureHandle } from '../avatar/MannequinAvatar';
 import { Button } from '../components/core/Button';
@@ -7,8 +7,12 @@ import { MirrorViewport } from '../components/mirror/MirrorViewport';
 import { PipPreview } from '../components/mirror/PipPreview';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
+import { MOODS } from '../../../shared/moods';
+import type { CriticSuggestions, CriticId } from '../critics/critics';
+import { useMirrorFocus } from './useMirrorFocus';
+import { useLooks } from './useLooks';
 import { CriticsSheet } from '../critics/CriticsSheet';
-import { DEMO_OUTFIT, DEMO_WARDROBE } from '../data/demoWardrobe';
+import { DEMO_WARDROBE } from '../data/demoWardrobe';
 import { ExplainerBubble } from '../explainer/ExplainerBubble';
 import { bubbleForHeadBuildStep } from '../explainer/explainerBubbles';
 import { useExplainer } from '../explainer/useExplainer';
@@ -18,8 +22,8 @@ import { buildAvatarHead, loadSavedAvatarHead, type HeadBuildProgress, type Load
 import { saveBodyProfile, type BodyProfile } from '../services/bodyProfile';
 import { requestGarmentLabels, type GarmentLabels } from '../services/garmentLabels';
 import { loadPreferences, saveAccountMood, savePreferences } from '../services/preferences';
-import type { AvatarFiles, Category, Filter, Garment, GarmentTag, LivePose, Mood, Outfit } from '../types';
-import { useVoiceControl } from '../voice/useVoiceControl';
+import type { AvatarFiles, Category, Filter, Garment, GarmentTag, Mood, Outfit } from '../types';
+import { useVoiceControl, type StudioAction } from '../voice/useVoiceControl';
 import { AccountSheet } from './AccountSheet';
 import { AddClothesSheet } from './AddClothesSheet';
 import { EditAvatarSheet } from './EditAvatarSheet';
@@ -34,6 +38,8 @@ import { useAvatarReadySound } from './useAvatarReadySound';
 import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
 
+const DEMO_PROFILE: BodyProfile = { gender: 'male', heightCm: 180, weightKg: 71 };
+const STUDIO_MODEL: LoadedAvatarHead = { blobUrl: '/mannequins/demo-portrait.glb', neckSkinHex: '#b7744e' };
 const EMPTY_OUTFIT: Outfit = { tops: null, outerwear: null, bottoms: null };
 // The order in which garments are layered on the avatar, bottom layer first.
 const LAYER_ORDER: Category[] = ['bottoms', 'tops', 'outerwear'];
@@ -70,7 +76,15 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const avatarRef = useRef<AvatarCaptureHandle>(null);
   const layout = useStageLayout(stageRef);
   const side = layout === 'side';
-  const inset = useDockInset(dockRef, side);
+  const dockInset = useDockInset(dockRef, side);
+  const [cameraMove, moveCamera] = useState<{ angle: 0 | 180 } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const advice = useRef<{ suggestions: CriticSuggestions; focused: CriticId } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 6500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   // The browser remembers the preferences per user. For a signed-in user, the backdrop that the server has wins
   // (App.tsx loads it before the studio opens), so the backdrop is the same on every device.
@@ -85,7 +99,6 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // The garment whose × the user pressed, while the popup asks whether to remove it. Null when that popup is closed.
   const [garmentToRemove, setGarmentToRemove] = useState<Garment | null>(null);
   const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
-  const { musicOn, toggleMusic } = useBackdropMusic(preferences.mood);
   const prepareAvatarReadySound = useAvatarReadySound();
   // Explainer bubbles tell the audience of the demo what the app is doing. Their texts are in explainer/explainerBubbles.ts.
   const explainer = useExplainer();
@@ -94,12 +107,11 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // visits and keeps new uploads in the account. In the demo studio, uploads are gone after a page reload.
   const [garments, setGarments] = useState<Garment[]>(DEMO_WARDROBE);
   const accountWardrobe = useAccountWardrobe({ signedIn, getIdToken, garments, setGarments });
-  const [outfit, setOutfit] = useState<Outfit>(DEMO_OUTFIT);
+  const looks = useLooks();
+  const { outfit, livePose, setLivePose, clearReplay, comparison } = looks;
   // The wardrobe filter has two parts: the category tab above the rail, and the tags chosen in the filter sheet.
   const [filter, setFilter] = useState<Filter>('all');
   const [tagFilter, setTagFilter] = useState<GarmentTag[]>([]);
-  // How many "put on" requests are still running. The fitting feedback shows while this is above zero.
-  const [fittingCount, setFittingCount] = useState(0);
   // Index of the avatar build step in progress, or null when no avatar is being built.
   const [buildStep, setBuildStep] = useState<number | null>(null);
   const [avatarReady, setAvatarReady] = useState(false);
@@ -108,18 +120,22 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     : !avatarReady ? 'The critics need a visible avatar to review your outfit.'
     : null;
   const showMirrorFeedback = !wizardOpen && (signedIn || reviewUnavailable === null);
-  const [avatarHead, setAvatarHead] = useState<LoadedAvatarHead | null>(null);
+  const [avatarHead, setAvatarHead] = useState<LoadedAvatarHead | null>(signedIn ? null : STUDIO_MODEL);
+  useEffect(() => {
+    const url = avatarHead?.blobUrl;
+    if (url?.startsWith('blob:')) return () => URL.revokeObjectURL(url);
+  }, [avatarHead]);
+
   const [bodyProfile, setBodyProfile] = useState<BodyProfile | null>(savedBodyProfile);
 
   useEffect(() => {
     setBodyProfile(savedBodyProfile);
   }, [savedBodyProfile]);
 
-  // A saved 3D head belongs to an account. The demo studio has no account, so it starts with the plain mannequin head.
+  // A saved 3D head belongs to an account. The demo uses a synthetic portrait.
   useEffect(() => {
     if (!signedIn) return;
     let cancelled = false;
-    let loadedUrl: string | null = null;
     (async () => {
       try {
         const saved = await loadSavedAvatarHead(await getIdToken());
@@ -127,11 +143,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           if (saved) URL.revokeObjectURL(saved.blobUrl);
           return;
         }
-        loadedUrl = saved?.blobUrl ?? null;
-        setAvatarHead(prev => {
-          if (prev && prev.blobUrl !== loadedUrl) URL.revokeObjectURL(prev.blobUrl);
-          return saved;
-        });
+        setAvatarHead(saved);
       } catch (error) {
         console.warn('Could not load saved 3D head', error);
       }
@@ -142,7 +154,11 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   }, [signedIn, userKey, getIdToken]);
 
   const [liveCamera, setLiveCamera] = useState<LiveCamera>(null);
-  const [livePose, setLivePose] = useState<LivePose | null>(null);
+  const { focus, setFocus } = useMirrorFocus(
+    !!liveCamera?.stream && !!livePose && !sheet && !wizardOpen && !garmentToRemove &&
+    !notice && buildStep === null && !comparison && !garments.some(g => g.status === 'processing'),
+  );
+  const inset = focus ? { bottom: 24, right: 0 } : dockInset;
   // The running Live movement session. A ref, because stopping it must reach the newest one, not the one from an old render.
   // `stream` and `stopTracking` are null until the browser has given us the camera.
   const liveRun = useRef<{ stream: MediaStream | null; stopTracking: (() => void) | null } | null>(null);
@@ -172,26 +188,17 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   ), []);
 
   const openCritics = () => {
+    if (comparison) looks.show(looks.showingPrevious ? 'previous' : 'current');
+    advice.current = null;
     setReviewedOutfit(wornGarments);
     setSheet('critics');
   };
 
-  // --- Try-on ---
-  /**
-   * Changes what the avatar wears. One entry per category that changes: a garment id to put on, or null to wear
-   * nothing there. The garment tiles and voice control both go through this function.
-   */
+  // Voice, the wardrobe and the stylists all apply the same reversible edit.
   const changeOutfit = (changes: Partial<Outfit>) => {
-    // Show the change at once. The backend call only drives the fitting feedback.
-    setOutfit(current => ({ ...current, ...changes }));
-    for (const garmentId of Object.values(changes)) {
-      // No fitting feedback for a category that is taken off, or for a garment the avatar wears already.
-      if (!garmentId || Object.values(outfit).includes(garmentId)) continue;
-      setFittingCount(count => count + 1);
-      api.equipGarment(garmentId, true)
-        .catch(error => console.error('Could not put the garment on', error))
-        .finally(() => setFittingCount(count => count - 1));
-    }
+    if (sheet === 'critics') setSheet(null);
+    if (explainer.shown?.id === 'clothesReady') explainer.clear();
+    looks.change(changes);
   };
 
   const toggleGarment = (garment: Garment) => {
@@ -199,17 +206,75 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     changeOutfit({ [garment.category]: isOn ? null : garment.id });
   };
 
-  /** Removes a garment for good. Call it only after the user has said yes in the popup (RemoveGarmentSheet.tsx). */
   const removeGarment = (garment: Garment) => {
     setGarments(list => list.filter(item => item.id !== garment.id));
-    setOutfit(current => (current[garment.category] === garment.id ? { ...current, [garment.category]: null } : current));
+    advice.current = null;
+    looks.forget(garment.id);
     accountWardrobe.removeFromAccount(garment);
   };
 
-  // --- Voice control ---
-  // The user says what to wear, for example "the blue hoodie and the jeans", and changeOutfit dresses the avatar.
-  // The button for it is only shown to signed-in users, because the server starts voice sessions only for them.
-  const { voiceState, voiceCaption, toggleVoice } = useVoiceControl({ garments, getIdToken, onOutfitChange: changeOutfit });
+  const studioAction = (action: StudioAction) => {
+    if (wizardOpen) return 'Finish setup first.';
+    if (sheet && sheet !== 'critics') return 'Close the open panel first.';
+    if (sheet === 'critics' && action.type !== 'feedback') setSheet(null);
+    switch (action.type) {
+      case 'feedback':
+        openCritics();
+        return 'Here are the stylists.';
+      case 'suggestion': {
+        const review = advice.current;
+        const changes = review?.suggestions[action.critic ?? review.focused];
+        if (!changes) return 'Ask the stylists for a suggestion first.';
+        changeOutfit(changes);
+        return 'Trying that suggestion.';
+      }
+      case 'undo':
+        if (!looks.canUndo) return 'No previous look yet.';
+        looks.undo();
+        return 'Back to your previous outfit.';
+      case 'compare':
+        if (!looks.canUndo) return 'Try another garment first.';
+        looks.show(comparison ? null : 'auto');
+        return comparison ? 'Back to the current look.' : 'Showing both looks in turn.';
+      case 'turn':
+        moveCamera({ angle: 180 });
+        return 'Showing the back.';
+      case 'front':
+        moveCamera({ angle: 0 });
+        return 'Facing front.';
+      case 'showWardrobe':
+      case 'hideWardrobe':
+        setFocus(action.type === 'hideWardrobe');
+        return action.type === 'hideWardrobe' ? 'Wardrobe hidden.' : 'Wardrobe open.';
+      case 'backdrop': {
+        const mood = action.mood ?? MOODS[(MOODS.indexOf(preferences.mood) + 1) % MOODS.length];
+        chooseMood(mood);
+        return 'Switched to ' + mood + '.';
+      }
+    }
+  };
+
+  const { voiceState, voiceCaption, toggleVoice } = useVoiceControl({
+    garments, getIdToken, onOutfitChange: changeOutfit, onStudioAction: studioAction,
+  });
+
+  const { musicOn, toggleMusic, playSignature } = useBackdropMusic(preferences.mood, sheet === 'critics' || voiceState !== 'off');
+
+  const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (sheet || wizardOpen || garmentToRemove) return;
+    if (event.key === 'Escape') {
+      if (comparison) looks.show(null);
+      else setFocus(false);
+    } else if (event.key.toLowerCase() === 'z' && (event.metaKey || event.ctrlKey) && looks.canUndo) {
+      event.preventDefault();
+      looks.undo();
+    }
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleKey(event);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // --- Clothes upload ---
   /**
@@ -228,6 +293,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const addClothes = (files: File[]) => {
     const images = files.filter(file => file.type.startsWith('image/')).slice(0, MAX_FILES_PER_UPLOAD);
     if (!images.length) return;
+    setFocus(false);
     const batch = Date.now();
     const uploads: api.ClothesUpload[] = images.map((file, index) => ({
       id: `upload-${batch}-${index}`,
@@ -259,7 +325,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     // 1. The server normalizes the photo: it makes a clean cutout of the garment.
     // 2. Two things start together and both read the cutout: the server builds the 3D garment, and (only for a
     //    signed-in user) an OpenAI model names and tags the garment.
-    // 3. The garment turns ready when both have ended.
+    // 3. The fitted piece is wearable immediately. Optional labels arrive independently.
     explainer.show('clothesNormalizing');
     const stop = api.batchUploadClothes(uploads, {
       onBuildStarted: id => updateUpload(id, { build: { stage: 'normalizing', stageStartedAt: Date.now() } }),
@@ -271,12 +337,13 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         // The server names pictures only for signed-in users. In the demo studio a garment keeps its file name.
         if (signedIn) naming.set(id, labelsOrNull(pictureUrl));
       },
-      onReady: async (id, ready) => {
-        // Wait for the naming. It has often ended by now, because it is faster than the 3D build.
-        // An upload whose photo was never normalized has no naming, and keeps its file name.
-        const labels = (await naming.get(id)) ?? null;
-        // The garment turns ready here, after its naming has ended. So its category is final before it can be worn.
-        updateUpload(id, { ...ready, ...labels, status: 'ready', build: undefined });
+      onReady: (id, ready) => {
+        const labels = naming.get(id);
+        // Keep the worker's category so a garment already worn cannot change slots.
+        updateUpload(id, { ...ready, status: 'ready', build: undefined, labeling: !!labels });
+        void labels?.then(value => {
+          updateUpload(id, { ...value, ...(ready.category ? { category: ready.category } : {}), labeling: false });
+        });
         // A garment without a 3D file is the simple shape of a failed build (ReadyGarment in services/api.ts).
         if (!ready.meshUrl) aBuildFailed = true;
         stillProcessing -= 1;
@@ -296,31 +363,37 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     if (bubble) explainer.show(bubble, bubble === 'headShape' ? progress.normalizedFaceUrls : []);
   };
 
-  const buildAvatar = async (files: AvatarFiles, preparedSound?: () => void) => {
+  const buildAvatar = async (files: AvatarFiles, preparedSound?: () => void, demoProfile?: BodyProfile) => {
     if (buildStep !== null) return;
     setSheet(null);
+    setNotice(null);
     const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right);
     const playReadySound = preparedSound ?? (hasFaceAngles || files.body ? prepareAvatarReadySound() : undefined);
     let headIsNew = false;
     try {
-      setBuildStep(0);
+      if (files.body) {
+        setBuildStep(-1);
+        const proportions = await api.measureBodyPhoto(files.body);
+        const next: BodyProfile = { ...(demoProfile ?? bodyProfile ?? DEMO_PROFILE), proportions };
+        if (signedIn) await saveBodyProfile(await getIdToken(), next);
+        setBodyProfile(next);
+      } else if (demoProfile) {
+        setBodyProfile(demoProfile);
+      }
+      if (!hasFaceAngles && demoProfile?.gender === 'female' && avatarHead === STUDIO_MODEL) setAvatarHead(null);
       if (hasFaceAngles) {
+        setBuildStep(0);
         const token = signedIn ? await getIdToken() : null;
         const nextHead = await buildAvatarHead(files.face, token, showHeadBuildProgress);
         if (nextHead) {
-          setAvatarHead(prev => {
-            if (prev) URL.revokeObjectURL(prev.blobUrl);
-            return nextHead;
-          });
+          setAvatarHead(nextHead);
           headIsNew = true;
         }
       }
-      if (files.body) {
-        await api.uploadBodyPhoto(files.body);
-      }
       if (headIsNew || files.body) playReadySound?.();
     } catch (error) {
-      console.error('Avatar build failed', error);
+      setNotice(error instanceof Error ? error.message : 'Avatar build failed. Try another photo.');
+      return;
     } finally {
       setBuildStep(null);
       // The build is over, however it ended. The bubbles of its steps must go now, also the ones that still wait:
@@ -328,6 +401,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       explainer.clear();
     }
     if (headIsNew) explainer.show('headReady');
+    else if (files.body || demoProfile?.proportions) explainer.show('bodyCalibrated');
+    else if (demoProfile) explainer.show('bodySized');
   };
 
   // --- Live movement ---
@@ -336,7 +411,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     liveRun.current?.stream?.getTracks().forEach(track => track.stop());
     liveRun.current = null;
     setLiveCamera(null);
-    setLivePose(null);
+    clearReplay();
   };
 
   const toggleLive = async () => {
@@ -359,6 +434,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         // The tracking did not start. Turn the camera off and say so in the small preview.
         stream.getTracks().forEach(track => track.stop());
         run.stream = null;
+        clearReplay();
         setLiveCamera({ stream: null, error: 'Tracking failed' });
       });
       setLiveCamera({ stream, error: null });
@@ -379,22 +455,29 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const finishSetup = async (result: SetupResult) => {
     const playReadySound = result.avatarFiles ? prepareAvatarReadySound() : undefined;
     // This throws when the server did not save. The wizard then stays open and shows the error.
-    await saveBodyProfile(await getIdToken(), result.bodyProfile);
-    setBodyProfile(result.bodyProfile);
+    const body = result.avatarFiles?.body;
+    const profile = body ? { ...result.bodyProfile, proportions: await api.measureBodyPhoto(body) } : result.bodyProfile;
+    await saveBodyProfile(await getIdToken(), profile);
+    setBodyProfile(profile);
     chooseMood(result.mood);
     setWizardOpen(false);
     // The avatar is hidden while it is built. So the bubble about the body comes after the build.
-    if (result.avatarFiles) await buildAvatar(result.avatarFiles, playReadySound);
-    explainer.show('bodySized');
+    if (result.avatarFiles && Object.values(result.avatarFiles.face).some(Boolean)) {
+      await buildAvatar({ face: result.avatarFiles.face }, playReadySound);
+    } else {
+      playReadySound?.();
+      explainer.show(body ? 'bodyCalibrated' : 'bodySized');
+    }
   };
 
   const updateBodyProfile = async (nextProfile: BodyProfile) => {
     // This throws when the server did not save. The Account sheet then stays open and shows the error.
+    if (bodyProfile?.proportions) nextProfile = { ...nextProfile, proportions: bodyProfile.proportions };
     await saveBodyProfile(await getIdToken(), nextProfile);
     setBodyProfile(nextProfile);
     setSheet(current => (current === 'account' ? null : current));
     // Skip the bubble while a head build is running, so it does not replace the build-step bubble.
-    if (buildStep === null) explainer.show('bodySized');
+    if (buildStep === null) explainer.show(nextProfile.proportions ? 'bodyCalibrated' : 'bodySized');
   };
 
   // Outfit feedback and webcam preview on the left, mirror controls on the right.
@@ -404,7 +487,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {liveCamera
           ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
           : null}
-        {showMirrorFeedback ? <Button size="sm" aria-haspopup="dialog" onClick={openCritics}>Get outfit feedback</Button> : null}
+        {showMirrorFeedback ? <Button size="sm" aria-haspopup="dialog" icon="message" onClick={openCritics}>Ask stylists</Button> : null}
       </div>
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={chooseMood} />
@@ -415,23 +498,23 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             aria-pressed={voiceState !== 'off'} onClick={toggleVoice}
           />
         ) : null}
-        {wornGarments.length ? <IconButton icon="eraser" label="Clear outfit" variant="chrome" size="sm" onClick={() => setOutfit(EMPTY_OUTFIT)} /> : null}
+        {wornGarments.length ? <IconButton icon="eraser" label="Clear outfit" variant="chrome" size="sm" onClick={() => changeOutfit(EMPTY_OUTFIT)} /> : null}
       </div>
     </div>
   );
 
   return (
-    <div className="kit-stage" ref={stageRef} data-layout={layout} style={{ '--kit-side': inset.right + 'px' } as CSSProperties}>
+    <div className="kit-stage" ref={stageRef} data-layout={layout} data-focus={focus} style={{ '--kit-side': inset.right + 'px' } as CSSProperties}>
       <MirrorViewport
         className="kit-mirror" mood={preferences.mood}
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
-        equippedGarments={wornGarments} isFitting={fittingCount > 0} buildStep={buildStep} livePose={livePose}
+        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={buildStep} livePose={livePose}
         renderAvatar={context => (
           <MannequinAvatar
             ref={avatarRef}
             onReadyChange={setAvatarReady}
             {...context}
-            insetTop={side ? 52 : 64}
+            insetTop={focus ? 22 : side ? 52 : 64}
             insetBottom={inset.bottom}
             insetRight={inset.right}
             avatarHead={avatarHead}
@@ -444,7 +527,31 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           signedIn={signedIn} avatarHead={avatarHead}
           onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)}
         />
-        {voiceCaption ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{voiceCaption}</StatusCaption> : null}
+        {(notice || voiceCaption) ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{notice ?? voiceCaption}</StatusCaption> : null}
+        <div className="mirror-tools sg-chrome" role="group" aria-label="Mirror controls">
+          <IconButton icon={focus ? 'minimize' : 'maximize'} label={focus ? 'Show wardrobe' : 'Hide wardrobe'} variant="ghost" size="sm" onClick={() => setFocus(!focus)} />
+          <IconButton icon="rotate" label="Turn around" variant="ghost" size="sm" onClick={() => moveCamera({ angle: 180 })} />
+          <IconButton icon="front" label="Face front" variant="ghost" size="sm" onClick={() => moveCamera({ angle: 0 })} />
+          {looks.canUndo ? <>
+            <span className="mirror-tools__divider" />
+            <IconButton icon="undo" label="Undo outfit change" variant="ghost" size="sm" onClick={looks.undo} />
+            <IconButton icon="compare" label="Compare looks" aria-pressed={!!comparison} variant="ghost" size="sm"
+              onClick={() => looks.show(comparison ? null : 'auto')} />
+          </> : null}
+          {looks.canReplay ? <IconButton icon={looks.replaying ? 'pause' : 'play'} label={looks.replaying ? 'Return to live movement' : 'Replay last movement'}
+            aria-pressed={looks.replaying} variant="ghost" size="sm" onClick={looks.toggleReplay} /> : null}
+          {focus && liveCamera ? <IconButton icon="video" label="Stop live movement" aria-pressed variant="ghost" size="sm" onClick={stopLive} /> : null}
+          {focus && signedIn ? <IconButton icon="mic" label="Voice control" aria-pressed={voiceState !== 'off'} variant="ghost" size="sm" onClick={toggleVoice} /> : null}
+        </div>
+        {comparison ? (
+          <div className="look-compare sg-chrome" role="group" aria-label="Compare outfits">
+            <Button size="sm" variant="quiet" aria-pressed={looks.showingPrevious} onClick={() => looks.show('previous')}>Before</Button>
+            <Button size="sm" variant="quiet" aria-pressed={!looks.showingPrevious} onClick={() => looks.show('current')}>Now</Button>
+            <IconButton size="sm" variant="ghost" icon={comparison === 'auto' ? 'pause' : 'play'} label={comparison === 'auto' ? 'Pause comparison' : 'Play comparison'}
+              onClick={() => looks.show(comparison === 'auto' ? (looks.showingPrevious ? 'previous' : 'current') : 'auto')} />
+            <IconButton size="sm" variant="ghost" icon="x" label="End comparison" onClick={() => looks.show(null)} />
+          </div>
+        ) : null}
         {side ? floaters : null}
         <div className="kit-bottom" ref={dockRef}>
           {side ? null : floaters}
@@ -468,13 +575,24 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             onClose={() => setSheet(null)} onSignOut={onSignOut}
           />
         ) : null}
-        {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={buildAvatar} /> : null}
+        {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={(files, profile) => buildAvatar(files, undefined, profile)}
+          demo={signedIn ? undefined : {
+            profile: bodyProfile ?? DEMO_PROFILE,
+            hasHead: !!avatarHead,
+            toggleModel: () => {
+              setAvatarHead(avatarHead ? null : STUDIO_MODEL);
+              setSheet(null);
+            },
+          }} /> : null}
         {sheet === 'clothes' ? <AddClothesSheet onAddFiles={addClothes} onClose={() => setSheet(null)} /> : null}
         {sheet === 'filter' ? (
           <TagFilterSheet garments={garments} category={filter} selected={tagFilter} onChange={setTagFilter} onClose={() => setSheet(null)} />
         ) : null}
         {sheet === 'critics' ? (
-          <CriticsSheet outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
+          <CriticsSheet playSignature={playSignature} garments={garments} onTry={changeOutfit}
+            onSuggestions={(suggestions, focused) => { advice.current = { suggestions, focused }; }}
+            voice={signedIn ? { state: voiceState, toggle: toggleVoice, caption: voiceCaption } : undefined}
+            outfit={reviewedOutfit} signedIn={signedIn} captureOutfit={captureOutfit}
             unavailableReason={reviewUnavailable} getIdToken={getIdToken} onSignIn={onSignIn} onClose={() => setSheet(null)} />
         ) : null}
         {sheet === 'qr' ? <QrCodeSheet onClose={() => setSheet(null)} /> : null}

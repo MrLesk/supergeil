@@ -14,7 +14,7 @@ interface MannequinAvatarProps extends AvatarRenderContext {
   insetBottom: number;
   /** Space in px that the dock covers on the right (side layout). */
   insetRight: number;
-  /** Photorealistic 4K PBR head (.glb) and sampled neck skin tone, or null while using the clay placeholder. */
+  /** Textured head (.glb) and sampled neck skin tone, or null while using the clay placeholder. */
   avatarHead: LoadedAvatarHead | null;
   /** Gender, height and weight used to proportion the mannequin. */
   bodyProfile: BodyProfile | null;
@@ -23,12 +23,13 @@ interface MannequinAvatarProps extends AvatarRenderContext {
 export type AvatarCaptureHandle = Pick<MannequinRig, 'captureOutfit'>;
 
 /**
- * Full-body 3D mirror viewer: mounts the user's photorealistic v9 head onto the skin-matched mannequin
+ * Full-body 3D mirror viewer: mounts the user's textured head onto the skin-matched mannequin
  * and drives rotation, zoom, wardrobe garments, and live webcam pose tracking.
  */
 export function MannequinAvatar({
   ref,
   onReadyChange,
+  mood,
   rotation,
   zoom,
   equippedGarments,
@@ -40,39 +41,53 @@ export function MannequinAvatar({
   bodyProfile,
 }: MannequinAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const rigRef = useRef<MannequinRig | null>(null);
+  const [rig, setRig] = useState<MannequinRig | null>(null);
+  const [forceWebGL, setForceWebGL] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useImperativeHandle(ref, () => ({
-    captureOutfit: signal => rigRef.current?.captureOutfit(signal) ?? Promise.resolve(null),
-  }), []);
+    captureOutfit: signal => rig?.captureOutfit(signal) ?? Promise.resolve(null),
+  }), [rig]);
 
-  // Create the rig once. The effects below run after this one and pass the current props to the rig.
   useEffect(() => {
-    let rig: MannequinRig;
-    try {
-      rig = createMannequinRig(hostRef.current!);
-    } catch (error) {
-      console.warn('Mannequin: WebGL is not available', error);
-      setFailed(true);
-      return;
-    }
-    rigRef.current = rig;
-    onReadyChange(true);
+    const controller = new AbortController();
+    const { signal } = controller;
+    let active: MannequinRig | undefined;
+    const retry = () => {
+      if (!signal.aborted) {
+        setRig(null);
+        setForceWebGL(true);
+      }
+    };
+    createMannequinRig(hostRef.current!, { signal, forceWebGL, onDeviceLost: retry }).then(next => {
+      if (signal.aborted) {
+        next.dispose();
+        return;
+      }
+      active = next;
+      setRig(next);
+      onReadyChange(true);
+    }).catch(error => {
+      if (signal.aborted) return;
+      console.warn('Could not start the 3D mirror', error);
+      if (!forceWebGL) retry();
+      else setFailed(true);
+    });
     return () => {
-      rig.dispose();
-      rigRef.current = null;
+      controller.abort();
+      active?.dispose();
       onReadyChange(false);
     };
-  }, [onReadyChange]);
+  }, [onReadyChange, forceWebGL]);
 
-  useEffect(() => rigRef.current?.setInsets(insetTop, insetBottom), [insetTop, insetBottom]);
-  useEffect(() => rigRef.current?.setRotation(rotation), [rotation]);
-  useEffect(() => rigRef.current?.setZoom(zoom), [zoom]);
-  useEffect(() => rigRef.current?.setGarments(equippedGarments), [equippedGarments]);
-  useEffect(() => rigRef.current?.setPose(livePose), [livePose]);
-  useEffect(() => rigRef.current?.setHead(avatarHead), [avatarHead]);
-  useEffect(() => rigRef.current?.setBodyProfile(bodyProfile), [bodyProfile]);
+  useEffect(() => rig?.setMood(mood), [rig, mood]);
+  useEffect(() => rig?.setInsets(insetTop, insetBottom), [rig, insetTop, insetBottom]);
+  useEffect(() => rig?.setRotation(rotation), [rig, rotation]);
+  useEffect(() => rig?.setZoom(zoom), [rig, zoom]);
+  useEffect(() => rig?.setBodyProfile(bodyProfile), [rig, bodyProfile]);
+  useEffect(() => rig?.setGarments(equippedGarments), [rig, equippedGarments]);
+  useEffect(() => rig?.setPose(livePose), [rig, livePose]);
+  useEffect(() => rig?.setHead(avatarHead), [rig, avatarHead]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', top: 0, left: 0, bottom: 0, right: insetRight }}>

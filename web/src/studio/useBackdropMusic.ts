@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clubTrack from '../assets/soundtracks/club/concrete-pulse.mp3';
 import galaTrack from '../assets/soundtracks/gala/satin-afterglow.mp3';
 import streetTrack from '../assets/soundtracks/street/tramline-shuffle.mp3';
+import type { CriticId } from '../critics/critics';
 import type { Mood } from '../types';
+import { createMusicPlayer } from './musicPlayer';
 
 // One instrumental loop per backdrop. To change a track: put the new file in src/assets/soundtracks/ and change its import above.
 // A track must be cut to a whole number of bars, with no silence at its start or end, or the loop will have a break.
@@ -12,66 +14,50 @@ const TRACKS: Record<Mood, string> = {
   gala: galaTrack,
 };
 
-// 0 is silent, 1 is the full volume of the file.
-const MUSIC_VOLUME = 0.5;
-
-/**
- * Plays one track in an endless loop. Returns the function that stops it.
- *
- * This uses the Web Audio API and not an <audio> element. An <audio loop> leaves a short silence each time an MP3 file
- * starts again. Here the whole file is decoded into memory first, and the browser repeats the sound without a break.
- */
-function playLoop(url: string, onError: (error: unknown) => void): () => void {
-  // The browser allows the sound, because this runs right after the user's click on the music button or on a backdrop.
-  const context = new AudioContext();
-  const volume = context.createGain();
-  volume.gain.value = MUSIC_VOLUME;
-  volume.connect(context.destination);
-  let stopped = false;
-
-  fetch(url)
-    .then(response => {
-      if (!response.ok) throw new Error(`Could not load ${url}: ${response.status}`);
-      return response.arrayBuffer();
-    })
-    .then(file => context.decodeAudioData(file))
-    .then(sound => {
-      // The user may have stopped the music while the file was loading.
-      if (stopped) return;
-      const source = context.createBufferSource();
-      source.buffer = sound;
-      source.loop = true;
-      source.connect(volume);
-      source.start();
-    })
-    .catch((error: unknown) => {
-      // After a stop, a failure only means that the loading was cut short.
-      if (!stopped) onError(error);
-    });
-
-  return () => {
-    stopped = true;
-    // Closing the context stops the sound and frees the decoded file.
-    void context.close();
-  };
-}
-
-/**
- * Background music for the mirror: while it is on, the track of the current backdrop plays in a loop.
- * The music starts off and is not saved. Browsers only allow sound after a click, so it cannot start by itself after a page reload.
- */
-export function useBackdropMusic(mood: Mood) {
+// Music always starts off. The button click enables audio for both the backdrop and the stylists.
+export function useBackdropMusic(mood: Mood, quiet = false) {
   const [musicOn, setMusicOn] = useState(false);
+  const player = useRef<{ context: AudioContext; mixer: ReturnType<typeof createMusicPlayer> } | null>(null);
 
-  // Runs when the music is switched on and when the backdrop changes. The cleanup stops the old track first.
   useEffect(() => {
     if (!musicOn) return;
-    return playLoop(TRACKS[mood], error => {
-      // The file did not load, or the browser could not decode it. Switch the button back to off, so it does not lie.
+    const context = new AudioContext();
+    player.current = { context, mixer: createMusicPlayer(context) };
+    return () => {
+      player.current = null;
+      void context.close();
+    };
+  }, [musicOn]);
+
+  useEffect(() => {
+    player.current?.mixer.setQuiet(quiet);
+  }, [musicOn, quiet]);
+
+  useEffect(() => {
+    const active = player.current;
+    if (!active) return;
+    const { context, mixer } = active;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function loadTrack() {
+      const response = await fetch(TRACKS[mood], { signal });
+      if (!response.ok) throw new Error(`Could not load music: ${response.status}`);
+      const sound = await context.decodeAudioData(await response.arrayBuffer());
+      // An earlier backdrop can finish decoding after the next one.
+      if (!signal.aborted) mixer.changeTrack(sound);
+    }
+
+    void loadTrack().catch(error => {
+      if (signal.aborted) return;
       console.error('Could not play the backdrop music', error);
       setMusicOn(false);
     });
+    return () => controller.abort();
   }, [mood, musicOn]);
 
-  return { musicOn, toggleMusic: () => setMusicOn(on => !on) };
+  const playSignature = (id: CriticId) => {
+    if (musicOn) player.current?.mixer.playSignature(id);
+  };
+  return { musicOn, toggleMusic: () => setMusicOn(on => !on), playSignature };
 }

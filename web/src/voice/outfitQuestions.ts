@@ -33,8 +33,8 @@ const UNCLEAR_SHARE = 0.5;
 /** One "pick one" question, in the format of the Decisions API. */
 export interface ChoiceQuestion {
   type: 'choice';
-  /** The category the question is about. The answer comes back under the same name. */
-  name: Category;
+  /** The answer comes back under the same name. */
+  name: Category | 'studio';
   instructions: string;
   choices: Array<{ value: string; description: string }>;
 }

@@ -165,7 +165,7 @@ export function AddClothesSheet({ onAddFiles, onClose }: AddClothesSheetProps) {
     'no-camera': uploadButton,
   }[step];
 
-  const description = step === 'choice' ? 'Upload photos, or take one with the webcam.'
+  const description = step === 'choice' ? 'Use one piece per photo, front and centre on a plain background. The cut and back are estimated.'
     : `Hold one garment up to the camera. The photo is taken ${COUNTDOWN_SECONDS} seconds after you press the button.`;
 
   return (

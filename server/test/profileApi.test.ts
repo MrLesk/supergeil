@@ -156,3 +156,52 @@ test('refuses body details that are missing or out of range', async () => {
   }
   assert.deepEqual((await callProfile('GET', anna)).body, before, 'a refused save must not change the row');
 });
+
+test('keeps only checked body proportions for the signed-in user and supports a profile without them', async () => {
+  const anna = await tokenFor(ANNA);
+  const ben = await tokenFor(BEN);
+  const details = { gender: 'female', heightCm: 169, weightKg: 63 };
+  const proportions = { shoulderWidth: 0.23, waistWidth: 0.17, hipWidth: 0.21, torsoLength: 0.3, legLength: 0.52 };
+  const profile = { ...details, proportions };
+  await callProfile('PUT', anna, { ...details, proportions: { ...proportions, photo: 'drop me' } });
+  assert.deepEqual((await callProfile('GET', anna)).body, { profile });
+  assert.equal((await callProfile('GET', ben)).body.profile.proportions, undefined);
+  for (const bad of [null, {}, { ...proportions, waistWidth: -1 }, { ...proportions, legLength: '0.5' },
+    { ...proportions, torsoLength: 0.4, legLength: 0.63 }]) {
+    assert.equal((await callProfile('PUT', anna, { ...details, proportions: bad })).status, 400);
+  }
+  assert.deepEqual((await callProfile('GET', anna)).body, { profile });
+  await callProfile('PUT', anna, details);
+  assert.deepEqual((await callProfile('GET', anna)).body, { profile: details });
+});
+
+test('opens old accounts without losing body details and keeps proportions across a restart', () => {
+  const path = join(folder, 'older.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE users (
+      auth0_user_id TEXT PRIMARY KEY, email TEXT, gender TEXT NOT NULL, height_cm INTEGER NOT NULL,
+      weight_kg INTEGER NOT NULL, created_at TEXT, updated_at TEXT
+    ) STRICT;
+    INSERT INTO users (auth0_user_id, gender, height_cm, weight_kg) VALUES ('old', 'male', 180, 75);
+  `);
+  db.close();
+  const details = { gender: 'male' as const, heightCm: 180, weightKg: 75 };
+  const expected = {
+    ...details,
+    proportions: { shoulderWidth: 0.26, waistWidth: 0.18, hipWidth: 0.2, torsoLength: 0.29, legLength: 0.51 },
+  };
+  const migrated = openUsersDb(path);
+  try {
+    assert.deepEqual(migrated.getProfile('old'), details);
+    migrated.saveProfile({ userId: 'old', email: 'old@example.com' }, expected);
+  } finally {
+    migrated.close();
+  }
+  const reopened = openUsersDb(path);
+  try {
+    assert.deepEqual(reopened.getProfile('old'), expected);
+  } finally {
+    reopened.close();
+  }
+});

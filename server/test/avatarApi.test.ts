@@ -27,11 +27,14 @@ writeFileSync(fakeBuiltGlb, Buffer.from('glTF-anna-v9-binary'));
 const trusted = await generateKeyPair('RS256');
 
 let baseUrl = '';
+let restartApi: () => Promise<void>;
 let stopAll = () => {};
 
 /** What the stub worker answers for one job. */
 interface StubWorkerJob {
   jobId: string;
+  kind: string;
+  errorCode?: string;
   status: string;
   step: number;
   message: string;
@@ -50,7 +53,9 @@ before(async () => {
       req.on('data', chunk => { raw += chunk; });
       req.on('end', () => {
         const body = JSON.parse(raw) as { jobId: string; userDir: string };
+        writeFileSync(join(body.userDir, 'head.glb'), readFileSync(fakeBuiltGlb));
         workerJobs.set(body.jobId, {
+          kind: 'head',
           jobId: body.jobId,
           userDir: body.userDir,
           status: 'ready',
@@ -83,13 +88,18 @@ before(async () => {
   const publicKey = { ...(await exportJWK(trusted.publicKey)), kid: KEY_ID, alg: 'RS256' };
   const verifyToken = createTokenVerifier({ issuer: ISSUER, audience: AUDIENCE, keys: createLocalJWKSet({ keys: [publicKey] }) });
   const users = openUsersDb(databaseFile);
-  const server = createApp({
-    verifyToken,
-    users,
-    avatarOptions: { avatarsDir, workerUrl },
-  }).listen(0, '127.0.0.1');
-  await new Promise(resolve => server.once('listening', resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const listen = () => createApp({ verifyToken, users, avatarOptions: { avatarsDir, workerUrl } }).listen(0, '127.0.0.1');
+  let server = listen();
+  async function ready() {
+    await new Promise(resolve => server.once('listening', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  await ready();
+  restartApi = async () => {
+    server.close();
+    server = listen();
+    await ready();
+  };
 
   stopAll = () => {
     server.close();
@@ -275,4 +285,37 @@ test('sends the normalized face photos of a demo studio build without a token', 
   const photo = await fetch(baseUrl + normalizedFaceUrls!.front);
   assert.equal(photo.status, 200);
   assert.equal(await photo.text(), 'png-front');
+});
+
+test('keeps build ownership across restarts and prevents older polls replacing a newer head', async () => {
+  const token = await tokenFor(ANNA);
+  const headers = { Authorization: 'Bearer ' + token };
+  const old = await startBuild(token);
+  const current = await startBuild(token);
+  const demo = await startBuild(null);
+  const folder = workerJobs.get(current)!.userDir;
+  assert.notEqual(workerJobs.get(old)!.userDir, folder);
+  writeFileSync(join(folder, 'head.glb'), 'new head');
+  const poll = (id: string) => fetch(`${baseUrl}/api/avatar/jobs/${id}`, { headers });
+  await restartApi();
+  assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${current}`)).status, 404);
+  assert.equal((await poll(demo)).status, 404);
+  assert.equal((await poll(current)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${demo}`)).status, 200);
+  await restartApi();
+  assert.equal((await poll(current)).status, 200);
+  assert.equal((await poll(old)).status, 409);
+  assert.equal(await (await fetch(baseUrl + '/api/avatar/head.glb', { headers })).text(), 'new head');
+  assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${demo}/head.glb`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${current}/head.glb`)).status, 404);
+});
+
+test('explains invalid photos without exposing worker paths', async () => {
+  const jobId = await startBuild(null);
+  const job = workerJobs.get(jobId)!;
+  workerJobs.set(jobId, { ...job, status: 'failed', errorCode: 'multiple_faces', result: null });
+  const reply = await fetch(`${baseUrl}/api/demo/avatar/jobs/${jobId}`);
+  const body = await reply.text();
+  assert.match(body, /only your face/);
+  assert.equal(body.includes(job.userDir), false);
 });

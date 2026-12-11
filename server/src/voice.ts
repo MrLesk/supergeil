@@ -23,18 +23,18 @@ const DECISION_MODEL = 'gpt-6-luna';
 /** After this many quiet seconds the session goes to standby. Speech wakes it up again. OpenAI allows 5 to 60. */
 const STANDBY_AFTER_SECONDS = 20;
 
-// Limits for what the browser may send. A normal offer has about 3,000 characters, and the website sends 3 questions.
+// Limits for what the browser may send. A normal offer has about 3,000 characters, and the website sends 4 questions.
 const MAX_SDP_LENGTH = 20_000;
 const MAX_QUESTIONS = 10;
 
 // How the voice behaves. The headings "Backchannel policy", "Interruption policy" and "Delegation policy" are the ones
 // OpenAI's prompting guide asks for (https://developers.openai.com/api/docs/guides/live-prompting). Keep them.
-// "Backend" in this text is the website: it changes the outfit and reports back what happened.
-// This wording was tested with a real session. Without the "stay silent until the backend reports" part, the voice
+// "Backend" in this text is the website: it controls the mirror and reports back what happened.
+// In a real session without the "stay silent until the backend reports" part, the voice
 // said "the red dress is on now" for a dress that is not in the wardrobe.
-const INSTRUCTIONS = `You are the voice of Supergeil, a fitting mirror. The user stands in front of the mirror and tells you which clothes their avatar should wear.
+const INSTRUCTIONS = `You are the voice of Supergeil, a fitting mirror. The user stands in front of the mirror and controls it by voice.
 
-You do one thing only: you pass clothing requests to the backend and report its result. You are not a chat partner.
+Pass mirror requests to the backend and report its result. Do not give your own styling advice or chat.
 
 Speak in one short sentence. Be calm and friendly.
 
@@ -45,24 +45,29 @@ Interruption policy: Stop speaking when the user interrupts.
 Delegation policy:
 Backend tools:
 - Wardrobe: knows the clothes in the user's wardrobe, puts them on the avatar and takes them off.
+- Studio: asks stylists for feedback, tries their suggestions, undoes outfit changes, compares looks and controls the mirror view.
 
 Delegate to the backend when:
-- The user asks to wear, try, change or take off clothes.
+- The user asks to wear, try, change or take off clothes, including just naming clothes.
+- The user asks about their look or requests advice, for example "How do I look?" or "What do the stylists think?"
+- The user wants to try a suggestion, including "show me", "try that" and "try Anna's suggestion". Preserve any stylist name.
+- The user says "go back", asks to undo a change or wants to compare both looks.
+- The user asks to turn around, face front, change the backdrop or hide or show the wardrobe. Preserve any backdrop name.
 
 Do not delegate when:
-- The user is not asking for a change of the avatar's clothes.
+- The user is not making a mirror request.
 
 After you delegate, stay silent until the backend reports what happened. Then tell the user that result in one short sentence.
-Never say that clothes were changed before the backend reports it. You do not know what is in the wardrobe.
+Never claim a change before the backend reports it. You do not know the wardrobe or the stylists' feedback.
 
-Respond only when the user asks to change the avatar's clothes. When the user says anything else, say nothing and keep listening.
+When the user says anything else, say nothing and keep listening.
 Do not treat a cough, music, or nearby conversation as a new request.`;
 
 /** What the browser sends to start a voice session. */
 export interface VoiceSessionRequest {
   /** The browser's SDP offer. */
   sdp: string;
-  /** The wardrobe questions for the Decisions API. The website builds them in web/src/voice/outfitQuestions.ts. */
+  /** The mirror and wardrobe questions built by the website in web/src/voice/. */
   questions: object[];
 }
 
@@ -112,7 +117,7 @@ export const startVoiceSessionAtOpenAi: StartVoiceSession = async ({ sdp, questi
     // Wait for speech before the model starts to work, and go back to standby when it is quiet.
     wake_policy: { type: 'speech' },
     idle_timeout_s: STANDBY_AFTER_SECONDS,
-    // "decisions": GPT-Live hands every clothing request to the Decisions API, which answers the wardrobe questions.
+    // "decisions": GPT-Live hands every mirror request to the Decisions API.
     // The answers arrive in the browser as "decision.event".
     delegation: { type: 'decisions', decisions: { model: DECISION_MODEL, questions } },
   };

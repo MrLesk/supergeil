@@ -1,0 +1,123 @@
+"""Offline geometry and privacy checks. All test pixels and landmarks are synthetic."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+from PIL import Image
+import trimesh
+
+if __package__:
+    from . import head_pipeline as head, service
+else:
+    import head_pipeline as head
+    import service
+
+
+def sample_view():
+    # Project the reference landmark positions into a synthetic portrait.
+    points = np.zeros((478, 3))
+    points[:] = [180, 180, 0]
+    points[head.IDS] = head.NEUTRAL * [1, -1, -1] + [180, 310, 175]
+    labels = np.zeros((360, 360), np.uint8)
+    labels[50:280, 100:260] = 3
+    labels[25:80, 110:250] = 1
+    skin = np.array([146, 104, 85])
+    rgb = np.zeros((360, 360, 3), np.uint8)
+    rgb[labels == 3] = skin
+    rgb[labels == 1] = [48, 34, 25]
+    return head.View(rgb, labels, points, np.eye(3), skin)
+
+
+class HeadTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+
+    def test_bad_image_does_not_fall_back_to_an_existing_preview(self):
+        Image.new("RGB", (200, 200)).save(self.folder / "selfie_front_normalized.png")
+        source = self.folder / "invalid.jpg"
+        source.write_bytes(b"bad photo")
+        with self.assertRaises(head.PortraitError) as error:
+            head.build_head(self.folder, {"front": str(source)}, lambda *_: None)
+        self.assertEqual(error.exception.code, "invalid_photo")
+        self.assertFalse((self.folder / "head.glb").exists())
+
+    def test_rejected_view_clears_the_job_upload_and_returns_a_safe_code(self):
+        job_id = str(uuid4())
+        root = self.folder.resolve()
+        folder = root / "avatars" / "demo" / job_id
+        photo = folder / "uploads" / "raw_front.jpg"
+        photo.parent.mkdir(parents=True)
+        photo.write_bytes(b"invalid")
+        queue = service.JobQueue(root, service.execute_head_job, service.execute_garment_job)
+        self.addCleanup(queue.db.close)
+        payload = {"jobId": job_id, "userDir": str(folder), "faces": {"front": str(photo)}}
+        with patch.object(service, "jobs", queue, create=True), service.app.test_client() as client:
+            response = client.post("/jobs/head", json=payload)
+            self.assertEqual(response.status_code, 202)
+            self.assertTrue(queue.run_next())
+            state = client.get(f"/jobs/{job_id}").get_json()
+        self.assertEqual(state["errorCode"], "invalid_photo")
+        self.assertIsNone(state["error"])
+        self.assertNotIn(str(root), str(state))
+        self.assertFalse(photo.exists())
+
+    def test_require_a_front_view_before_creating_previews(self):
+        view = sample_view()
+        view.rotation = np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]])
+        with patch.object(head, "_read_view", return_value=view):
+            with self.assertRaises(head.PortraitError) as error:
+                head.build_head(self.folder, {"left": "only"}, lambda *_: None)
+        self.assertEqual(error.exception.code, "need_front")
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_one_view_exports_neck_texture_and_animation_points(self):
+        steps = []
+        with patch.object(head, "_read_view", return_value=sample_view()) as read:
+            result = head.build_head(self.folder, {"front": "only"}, lambda step, _: steps.append(step))
+        read.assert_called_once_with("only")
+        self.assertEqual(steps, [0, 1, 2, 3])
+        self.assertEqual(result["neckSkinHex"], "#926855")
+        for role in head.ROLES:
+            with Image.open(self.folder / f"selfie_{role}_normalized.png") as preview:
+                self.assertEqual(preview.mode, "RGBA")
+        scene = trimesh.load(result["headGlbPath"], process=False)
+        mesh = scene.geometry["Portrait"]
+        self.assertTrue(np.isfinite(mesh.vertices).all())
+        self.assertTrue(np.all((mesh.visual.uv >= 0) & (mesh.visual.uv <= 1)))
+        self.assertIsNotNone(mesh.visual.material.baseColorTexture)
+        self.assertGreater(np.ptp(mesh.vertices[:, 1]), .24)
+        self.assertGreater(np.sum(mesh.vertices[:, 1] < .012), 36)
+        features = mesh.metadata["features"]
+        distance = np.linalg.norm(np.subtract(features["leftEye"], features["rightEye"]))
+        self.assertTrue(.035 < distance < .095)
+        self.assertGreater(features["leftLip"][0], features["rightLip"][0])
+
+    def test_measured_features_change_the_face_and_keep_the_rim_fixed(self):
+        view = sample_view()
+        hair = head._hair(view)
+        before = head._fit([view], hair)[2]
+        view.points[1, 0] += 9
+        after = head._fit([view], hair)[2]
+        self.assertGreater(np.max(abs(before - after)), 1)
+        rim = before[:, 1] < 7
+        np.testing.assert_allclose(before[rim], after[rim])
+
+    def test_hair_layer_stays_above_the_neck_seam(self):
+        view = sample_view()
+        view.labels[75:300, 30:100] = 1
+        view.rgb[view.labels == 1] = [42, 33, 25]
+        hair = head._hair(view)
+        self.assertGreater(hair.width, 0)
+        layer = head._long_hair(hair)
+        self.assertGreater(layer.bounds[0, 1], .01)
+        self.assertTrue(np.isfinite(layer.vertex_normals).all())
+
+
+if __name__ == "__main__":
+    unittest.main()

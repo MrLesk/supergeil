@@ -1,8 +1,9 @@
-// Loads and builds the user's 4K PBR 3D head asset via the local Supergeil server.
+// Loads and builds the user's 3D head via the local Supergeil server.
 // A saved head belongs to an account (/api/avatar). A visitor in the demo studio is not signed in: they can build a head
-// for the current visit (/api/demo/avatar), but the server keeps none for them. After a reload the plain mannequin head is back.
+// for the current visit (/api/demo/avatar). The worker removes these temporary heads after a day.
 
 import type { AvatarFiles, FaceAngle } from '../types';
+import { pollBuild } from './pollBuild';
 import { fetchAsBlobUrl } from './privateFile';
 
 export interface LoadedAvatarHead {
@@ -90,8 +91,8 @@ export async function loadSavedAvatarHead(idToken: string): Promise<LoadedAvatar
 }
 
 /**
- * Uploads 1 to 3 face photos to start a v9 3D head build, polls step progress, and downloads the finished .glb.
- * onProgress runs after every look at the job, about once a second, also when nothing has changed.
+ * Uploads 1 to 3 face photos to start a local 3D head build, polls step progress, and downloads the finished .glb.
+ * onProgress runs after every look at the job, about twice a second, also when nothing has changed.
  */
 export async function buildAvatarHead(
   face: AvatarFiles['face'],
@@ -127,11 +128,11 @@ export async function buildAvatarHead(
     : `/api/demo/avatar/jobs/${encodeURIComponent(started.jobId)}`;
 
   for (;;) {
-    await wait(1200);
-    const pollRes = await fetch(pollUrl, { headers: authHeaders(idToken) });
+    await wait(400);
+    const pollRes = await pollBuild(pollUrl, authHeaders(idToken));
     if (!pollRes.ok) throw new Error(`Lost connection to avatar build job (${pollRes.status})`);
     const job = (await pollRes.json()) as JobPollResponse;
-    if (job.normalizedFaceUrls && !askedForNormalizedFaces) {
+    if (job.status === 'running' && job.normalizedFaceUrls && !askedForNormalizedFaces) {
       askedForNormalizedFaces = true;
       normalizedFaceUrls = await downloadNormalizedFaces(job.normalizedFaceUrls, idToken);
     }
