@@ -5,8 +5,8 @@ import type { Mood } from '../types';
 const sets = {
   street: { sky: 0xdde8fd, floor: 0xc3b4a3, bounce: .78, environment: .31,
     key: [0xfff4e3, 1.74, -3.8, 3.4, 3.75], fill: [0xe1eaff, .69, 1.75, 1.4, 3.3], rim: [0xfff7f0, 1.96, 2.6, 3.1, -3] },
-  club: { sky: 0x98a5e4, floor: 0x625276, bounce: .34, environment: .17,
-    key: [0xf8faff, 2.85, 2.5, 5, 1.9], fill: [0xd4e1ff, .42, -2, 1, 3], rim: [0xc4cdff, 3.8, -3, 1, -4] },
+  club: { sky: 0x98a5e4, floor: 0x625276, bounce: .51, environment: .17,
+    key: [0xf8faff, 2.65, 2.5, 4.7, 2.2], fill: [0xe3eaff, .81, -1.6, .5, 3], rim: [0xc4cdff, 3.8, -3, 1, -4] },
   gala: { sky: 0xfff3e5, floor: 0xd9bda4, bounce: .72, environment: .5,
     key: [0xffebdc, 1.6, -2, 2.5, 3], fill: [0xf6f7ff, .78, 3, 2, 3], rim: [0xffdfb8, 1.75, 2, 2, -3] },
 } as const;

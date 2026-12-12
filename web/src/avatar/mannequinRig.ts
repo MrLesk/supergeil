@@ -4,7 +4,7 @@
 // - Matches the body to the neck colour and fits the head and clothing to the same skeleton.
 
 import {
-  Bone, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, ShadowMaterial,
+  Bone, BufferAttribute, BufferGeometry, CanvasTexture, Color, ShadowMaterial,
   DoubleSide, Euler, Float32BufferAttribute, Group, Matrix4, Mesh,
   MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry,
   Quaternion, RepeatWrapping, Scene, Skeleton, SkinnedMesh, SRGBColorSpace,
@@ -13,6 +13,7 @@ import {
 import { createStudioRenderer, type StudioRenderer, type StudioRendererOptions } from './studioRenderer';
 import { createStudioLights } from './studioLights';
 import { createFabricMotion } from './fabricMotion';
+import { bindPortraitNeck, fitNeckRim, measurePortrait, smoothNeckNormals } from './portraitFit';
 import { fitBodySkeleton } from './fitBodySkeleton';
 import { bindFaceExpressions, applyFaceExpressions } from '../pose/faceRig';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -26,8 +27,6 @@ import { levelOnFloor, measureSoles, type SoleLine } from './standingFeet';
 
 const FIGURE_TOTAL_HEIGHT = 1.84;
 
-const TARGET_HEAD_HEIGHT = 0.288;
-const TARGET_CROWN_Y = 1.820;
 const DEFAULT_SKIN_COLOR = '#E2D8CE';
 const FALLBACK_FABRIC_COLOR = '#9C958B';
 const FADE_MS = 150;
@@ -253,23 +252,13 @@ interface HeadSkinSample {
 }
 
 function sampleSkinProfileFromHead(templateRoot: Object3D): HeadSkinSample | null {
-  templateRoot.updateMatrixWorld(true);
-  const box = new Box3().setFromObject(templateRoot);
+  const { box, scale, neckCx, neckCz, skin } = measurePortrait(templateRoot);
   const minY = box.min.y;
   const spanY = Math.max(box.max.y - minY, 0.05);
   const maxZ = box.max.z;
-  const unit = spanY / TARGET_HEAD_HEIGHT;
-  const boxMidX = (box.min.x + box.max.x) * 0.5;
-
-  let foundMesh: Mesh | null = null;
-  templateRoot.traverse(node => {
-    if (!foundMesh && (node as Mesh).isMesh && ((node as Mesh).material as MeshStandardMaterial | undefined)?.map?.image) {
-      foundMesh = node as Mesh;
-    }
-  });
-  if (!foundMesh) return null;
-
-  const mesh = foundMesh as Mesh;
+  const unit = 1 / scale;
+  const mesh = skin.find(node => (node.material as MeshStandardMaterial)?.map?.image);
+  if (!mesh) return null;
   const map = (mesh.material as MeshStandardMaterial).map!;
   const imgSrc = map.image as CanvasImageSource | undefined;
   if (!imgSrc) return null;
@@ -290,30 +279,7 @@ function sampleSkinProfileFromHead(templateRoot: Object3D): HeadSkinSample | nul
   const uv = mesh.geometry.getAttribute('uv');
   if (!pos || !uv) return null;
 
-  // Estimate unbiased neck center from the bottom slice so we can isolate the bare neck cylinder
-  const neckXs: number[] = [];
-  const neckZs: number[] = [];
   const vTmp = new Vector3();
-  const yLo = minY + 0.002 * spanY;
-  const yHi = minY + 0.032 * spanY;
-  for (let i = 0; i < pos.count; i += 1) {
-    vTmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-    if (vTmp.y >= yLo && vTmp.y <= yHi && Math.abs(vTmp.x - boxMidX) < 0.25 * spanY) {
-      neckXs.push(vTmp.x);
-      neckZs.push(vTmp.z);
-    }
-  }
-  let neckCx = boxMidX;
-  let neckCz = (box.min.z + box.max.z) * 0.5;
-  if (neckXs.length > 16) {
-    neckXs.sort((a, b) => a - b);
-    neckZs.sort((a, b) => a - b);
-    const i05 = Math.floor(neckXs.length * 0.05);
-    const i95 = Math.min(neckXs.length - 1, Math.floor(neckXs.length * 0.95));
-    neckCx = (neckXs[i05] + neckXs[i95]) * 0.5;
-    neckCz = (neckZs[i05] + neckZs[i95]) * 0.5;
-  }
-
   const faceSamples: Array<{ luma: number; r: number; g: number; b: number }> = [];
   const rawNeckSamples: Array<{ luma: number; r: number; g: number; b: number; isFrontJaw: boolean }> = [];
 
@@ -496,45 +462,9 @@ function applyHeadSkinSSS(mesh: Mesh, bodySkinUniform: { value: Color }, maxAnis
   mesh.material = phys;
 }
 
-function stripBottomCapTriangles(geom: BufferGeometry, maxCapY: number) {
-  const pos = geom.getAttribute('position');
-  if (!pos) return;
-  const idxAttr = geom.getIndex();
-  const srcIdx = idxAttr
-    ? (idxAttr.array as ArrayLike<number>)
-    : Uint32Array.from({ length: pos.count }, (_, i) => i);
-  const nTris = Math.floor(srcIdx.length / 3);
-  const kept: number[] = [];
-
-  for (let t = 0; t < nTris; t += 1) {
-    const i0 = srcIdx[t * 3];
-    const i1 = srcIdx[t * 3 + 1];
-    const i2 = srcIdx[t * 3 + 2];
-    const y0 = pos.getY(i0);
-    const y1 = pos.getY(i1);
-    const y2 = pos.getY(i2);
-    if (Math.max(y0, y1, y2) < maxCapY) {
-      const ax = pos.getX(i1) - pos.getX(i0);
-      const ay = y1 - y0;
-      const az = pos.getZ(i1) - pos.getZ(i0);
-      const bx = pos.getX(i2) - pos.getX(i0);
-      const by = y2 - y0;
-      const bz = pos.getZ(i2) - pos.getZ(i0);
-      const nx = ay * bz - az * by;
-      const ny = az * bx - ax * bz;
-      const nz = ax * by - ay * bx;
-      const len = Math.hypot(nx, ny, nz);
-      if (len > 1e-10 && ny / len < -0.65) {
-        continue;
-      }
-    }
-    kept.push(i0, i1, i2);
-  }
-  geom.setIndex(new Uint32BufferAttribute(kept, 1));
-}
-
 interface BuiltWeldedHead {
   group: Group;
+  face: Group;
   neckProfile: number[];
 }
 
@@ -597,29 +527,7 @@ function adaptMannequinNeckToProfile(gm: GenderMannequin, userProfile: number[] 
 
   pos.needsUpdate = true;
   geom.computeVertexNormals();
-  // Smooth mannequin neck normals right along yJoin to match the head's outward cylinder normals
-  const nrm = geom.getAttribute('normal');
-  if (nrm) {
-    for (let i = 0; i < count; i += 1) {
-      const y = pos.getY(i);
-      const ady = Math.abs(y - yJoin);
-      if (ady < 0.009) {
-        const dx = pos.getX(i) - tcx;
-        const dz = pos.getZ(i) - tcz;
-        const r = Math.hypot(dx, dz);
-        if (r > 1e-4 && r < rOuter) {
-          const tn = 1 - ady / 0.009;
-          const wn = tn * tn * (3 - 2 * tn) * 0.85;
-          const nx = nrm.getX(i) * (1 - wn) + (dx / r) * wn;
-          const ny = nrm.getY(i) * (1 - wn) + 0.04 * wn;
-          const nz = nrm.getZ(i) * (1 - wn) + (dz / r) * wn;
-          const nLen = Math.hypot(nx, ny, nz) || 1;
-          nrm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
-        }
-      }
-    }
-    nrm.needsUpdate = true;
-  }
+  smoothNeckNormals(geom, meta, 1);
 }
 
 function buildWeldedHeadForGender(
@@ -633,64 +541,40 @@ function buildWeldedHeadForGender(
   const meta = MANNEQUIN_NECK_META[gender];
   const group = new Group();
 
-  templateRoot.updateMatrixWorld(true);
-  const rawBox = new Box3().setFromObject(templateRoot);
-  const rawH = Math.max(rawBox.max.y - rawBox.min.y, 0.05);
-  const scale = TARGET_HEAD_HEIGHT / rawH;
-  const weldBaseY = TARGET_CROWN_Y - TARGET_HEAD_HEIGHT;
-
-  // Use 5th-to-95th percentile midpoint on the bottom neck slice so dense facial/beard triangles never bias neckCz
-  const boxMidX = (rawBox.min.x + rawBox.max.x) * 0.5;
-  const yLo = rawBox.min.y + 0.002 * rawH;
-  const yHi = rawBox.min.y + 0.030 * rawH;
-  const sampleXs: number[] = [];
-  const sampleZs: number[] = [];
-  const vTmp = new Vector3();
-
-  templateRoot.traverse(node => {
-    if (!(node as Mesh).isMesh) return;
-    const pos = (node as Mesh).geometry.getAttribute('position');
-    if (!pos) return;
-    for (let i = 0; i < pos.count; i += 1) {
-      vTmp.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld);
-      if (vTmp.y >= yLo && vTmp.y <= yHi && Math.abs(vTmp.x - boxMidX) < 0.25 * rawH) {
-        sampleXs.push(vTmp.x);
-        sampleZs.push(vTmp.z);
-      }
-    }
-  });
-
-  let neckCx = boxMidX;
-  let neckCz = (rawBox.min.z + rawBox.max.z) * 0.5;
-  if (sampleXs.length > 16) {
-    sampleXs.sort((a, b) => a - b);
-    sampleZs.sort((a, b) => a - b);
-    const i05 = Math.floor(sampleXs.length * 0.05);
-    const i95 = Math.min(sampleXs.length - 1, Math.floor(sampleXs.length * 0.95));
-    neckCx = (sampleXs[i05] + sampleXs[i95]) * 0.5;
-    neckCz = (sampleZs[i05] + sampleZs[i95]) * 0.5;
-  }
+  const face = new Group();
+  group.add(face);
+  const { box: rawBox, scale, neckCx, neckCz, skin, hair } = measurePortrait(templateRoot);
+  const weldBaseY = meta.neckWeldY - 0.002;
 
   const worldCx = meta.neckCenterX * bodyGirth;
   const worldCz = meta.neckCenterZ * bodyGirth;
   const yJoin = meta.neckWeldY;
 
-  const clonedMeshes: Mesh[] = [];
+  const clonedMeshes: SkinnedMesh[] = [];
   const nAng = 36;
   const userBins: number[][] = Array.from({ length: nAng }, () => []);
   const rCap = gender === 'female' ? 0.068 : 0.076;
 
-  templateRoot.traverse(node => {
-    if (!(node as Mesh).isMesh) return;
-    const srcMesh = node as Mesh;
+  const fit = new Matrix4().makeScale(scale, scale, scale).setPosition(
+    worldCx - neckCx * scale, weldBaseY - rawBox.min.y * scale, worldCz - neckCz * scale,
+  );
+  for (const source of hair) {
+    // Hair keeps its own material and rigid shape, independent of neck fitting and expressions.
+    const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld).applyMatrix4(fit);
+    const material = Array.isArray(source.material) ? source.material.map(m => m.clone()) : source.material.clone();
+    const clone = new Mesh(geometry, material);
+    clone.name = source.name;
+    clone.castShadow = clone.receiveShadow = true;
+    group.add(clone);
+  }
+  for (const srcMesh of skin) {
     const geom = srcMesh.geometry.clone();
-    geom.applyMatrix4(srcMesh.matrixWorld);
+    geom.applyMatrix4(srcMesh.matrixWorld).applyMatrix4(fit);
     const pos = geom.getAttribute('position');
     for (let i = 0; i < pos.count; i += 1) {
-      const xw = (pos.getX(i) - neckCx) * scale + worldCx;
-      const yw = (pos.getY(i) - rawBox.min.y) * scale + weldBaseY;
-      const zw = (pos.getZ(i) - neckCz) * scale + worldCz;
-      pos.setXYZ(i, xw, yw, zw);
+      const xw = pos.getX(i);
+      const yw = pos.getY(i);
+      const zw = pos.getZ(i);
 
       if (yw >= yJoin + 0.001 && yw <= yJoin + 0.016) {
         const dx = xw - worldCx;
@@ -703,14 +587,13 @@ function buildWeldedHeadForGender(
         }
       }
     }
-    stripBottomCapTriangles(geom, weldBaseY + 0.0035);
-    const clone = new Mesh(geom, srcMesh.material);
+    const clone = new SkinnedMesh(geom, srcMesh.material);
     clone.castShadow = clone.receiveShadow = true;
     clone.userData = srcMesh.userData;
     bindFaceExpressions(clone, srcMesh, scale, neckCx, neckCz, rawBox.min.y, worldCx, worldCz, weldBaseY);
     clonedMeshes.push(clone);
-    group.add(clone);
-  });
+    face.add(clone);
+  }
 
   // Compute smoothed 36-angle natural neck profile for this user, clamped gently around mannequin anatomy
   const metaTopRow = meta.profileRadii[meta.profileRadii.length - 1];
@@ -729,88 +612,15 @@ function buildWeldedHeadForGender(
   }
   const neckProfile = smoothCircularProfile(rawProfile, 4);
 
-  const blendBand = 0.016;
   for (const mesh of clonedMeshes) {
     const geom = mesh.geometry;
-    const pos = geom.getAttribute('position');
-    const rimDist = new Float32Array(pos.count);
-
-    for (let i = 0; i < pos.count; i += 1) {
-      let xw = pos.getX(i);
-      let yw = pos.getY(i);
-      let zw = pos.getZ(i);
-      const dx = xw - worldCx;
-      const dz = zw - worldCz;
-      const r = Math.hypot(dx, dz);
-      const ang = Math.atan2(dz, dx);
-
-      // Keep wide hanging hair strands outside the neck cylinder untouched in both geometry and color
-      const rEdge = lookupPolarProfile(neckProfile, ang);
-      const rHairStart = rEdge + (gender === 'female' ? 0.005 : 0.008);
-      const tr = Math.max(0, Math.min(1, (r - rHairStart) / 0.012));
-      const sr = tr * tr * (3 - 2 * tr);
-
-      const dyJoin = yw - yJoin;
-      if (dyJoin < blendBand && sr < 0.999) {
-        if (dyJoin < 0) {
-          const tSub = Math.max(0, Math.min(1, -dyJoin / Math.max(yJoin - weldBaseY, 0.004)));
-          const yComp = yJoin - 0.005 * tSub;
-          yw = yComp * (1 - sr) + yw * sr;
-          const rBody = rEdge * (1.0005 - 0.012 * tSub);
-          const tx = worldCx + rBody * Math.cos(ang);
-          const tz = worldCz + rBody * Math.sin(ang);
-          xw = tx + (xw - tx) * sr;
-          zw = tz + (zw - tz) * sr;
-        } else {
-          // Micro-seal onto the already-adapted user neck profile so the chin and beard are never pinched
-          const ty = Math.max(0, Math.min(1, dyJoin / blendBand));
-          const sy = ty * ty * (3 - 2 * ty);
-          const keepOrig = 1 - (1 - sy) * (1 - sr);
-          const rBody = rEdge * 1.0005;
-          const tx = worldCx + rBody * Math.cos(ang);
-          const tz = worldCz + rBody * Math.sin(ang);
-          xw = tx + (xw - tx) * keepOrig;
-          zw = tz + (zw - tz) * keepOrig;
-        }
-        pos.setXYZ(i, xw, yw, zw);
-      }
-
-      rimDist[i] = Math.max(0, yw - yJoin) + sr * 0.06;
-    }
-
-    pos.needsUpdate = true;
-    // The source mesh was centred at the origin. Recalculate its bounds at neck
-    // height so the portrait camera and shadow pass include the whole head.
-    geom.computeBoundingBox();
-    geom.computeBoundingSphere();
-    geom.setAttribute('aNeckRimDist', new BufferAttribute(rimDist, 1));
+    fitNeckRim(geom, meta, bodyGirth, angle => lookupPolarProfile(neckProfile, angle));
     if (!(geom.userData.features || mesh.userData.features) || !geom.getAttribute('normal')) geom.computeVertexNormals();
-    const nrm = geom.getAttribute('normal');
-    if (nrm) {
-      for (let i = 0; i < pos.count; i += 1) {
-        const yw = pos.getY(i);
-        const ady = Math.abs(yw - yJoin);
-        if (ady < 0.009) {
-          const dx = pos.getX(i) - worldCx;
-          const dz = pos.getZ(i) - worldCz;
-          const r = Math.hypot(dx, dz);
-          if (r > 1e-4 && r < 0.082 * bodyGirth) {
-            const tn = 1 - ady / 0.009;
-            const wn = tn * tn * (3 - 2 * tn) * 0.85;
-            const nx = nrm.getX(i) * (1 - wn) + (dx / r) * wn;
-            const ny = nrm.getY(i) * (1 - wn) + 0.04 * wn;
-            const nz = nrm.getZ(i) * (1 - wn) + (dz / r) * wn;
-            const nLen = Math.hypot(nx, ny, nz) || 1;
-            nrm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
-          }
-        }
-      }
-      nrm.needsUpdate = true;
-    }
+    smoothNeckNormals(geom, meta, bodyGirth);
     applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy, renderer);
   }
 
-  return { group, neckProfile };
+  return { group, face, neckProfile };
 }
 
 const BODY_SLICE_MIN_Y = 0.84;
@@ -1614,8 +1424,8 @@ function buildContrappostoQuats(
   setBoneArmatureDelta(rig, 'FootL', IDENTITY_QUAT);
 
   // Bias the gaze towards the camera at the initial three-quarter angle.
-  setDelta('Neck', 1.5, 2, -1);
-  setDelta('Head', 4, 6, -2);
+  setDelta('Neck', .5, 1.5, .1);
+  setDelta('Head', 1, 4, .6);
   // Keep the elbows clear of the jacket. Relax the wrists back towards the thighs.
   setDelta('UpperArmR', 5, 0, -3);
   setDelta('LowerArmR', -12, 9, 5);
@@ -1955,7 +1765,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   const headCounterScaleGroup = new Group();
   girthGroup.add(headCounterScaleGroup);
 
-  const headPoseGroup = new Group();
+  const headPoseGroup = new Bone();
   headPoseGroup.matrixAutoUpdate = false;
   headCounterScaleGroup.add(headPoseGroup);
 
@@ -1969,7 +1779,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   let bodyProfile: BodyProfile | null = null;
 
   let templateHeadRoot: Object3D | null = null;
-  let mountedHeadGroup: Group | null = null;
+  let mountedHead: BuiltWeldedHead | null = null;
   let headLoadToken = 0;
   let garmentLoadCounter = 0;
 
@@ -2001,16 +1811,17 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   let zoomTimer = 0;
 
   function disposeMountedHead() {
-    if (!mountedHeadGroup) return;
-    mountedHeadGroup.traverse(node => {
+    if (!mountedHead) return;
+    mountedHead.group.traverse(node => {
+      if (node instanceof SkinnedMesh) node.skeleton.dispose();
       if ((node as Mesh).isMesh) {
         const m = node as Mesh;
         m.geometry.dispose();
-        (m.material as MeshPhysicalMaterial | undefined)?.dispose();
+        for (const material of Array.isArray(m.material) ? m.material : [m.material]) material.dispose();
       }
     });
-    mountedHeadGroup.removeFromParent();
-    mountedHeadGroup = null;
+    mountedHead.group.removeFromParent();
+    mountedHead = null;
   }
 
   function disposeTemplateHead() {
@@ -2067,9 +1878,14 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     jawNeckCenterZUniform.value = MANNEQUIN_NECK_META[activeGender].neckCenterZ;
     if (templateHeadRoot && activeRig) {
       const built = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy, bodyGirth, renderer);
-      mountedHeadGroup = built.group;
+      mountedHead = built;
       adaptMannequinNeckToProfile(activeRig, built.neckProfile, bodyGirth);
-      headPoseGroup.add(mountedHeadGroup);
+      for (const mesh of built.face.children) {
+        if (mesh instanceof SkinnedMesh) {
+          bindPortraitNeck(mesh, activeRig.bodyMesh, headPoseGroup, MANNEQUIN_NECK_META[activeGender], bodyGirth);
+        }
+      }
+      headPoseGroup.add(built.group);
     } else if (activeRig) {
       adaptMannequinNeckToProfile(activeRig, null, bodyGirth);
     }
@@ -2714,7 +2530,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
       frameFigure();
     },
     setPose(nextPose) {
-      applyFaceExpressions(mountedHeadGroup, nextPose?.face);
+      applyFaceExpressions(mountedHead?.face ?? null, nextPose?.face);
       hasLivePose = nextPose !== null;
       poseTarget = toRigPose(nextPose);
       needsRender = true;

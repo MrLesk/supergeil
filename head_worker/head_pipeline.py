@@ -21,6 +21,13 @@ import trimesh
 from trimesh.visual.material import PBRMaterial
 from trimesh.visual.texture import TextureVisuals
 
+if __package__:
+    from .portrait_camera import solve_camera, triangulate
+    from .short_hair import build_short_hair
+else:
+    from portrait_camera import solve_camera, triangulate
+    from short_hair import build_short_hair
+
 register_heif_opener()
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_DIR = ROOT / "models"
@@ -82,10 +89,20 @@ class View:
     points: np.ndarray
     rotation: np.ndarray
     skin: np.ndarray
+    focal_mm: float | None = None
 
     @property
     def facing(self):
         return self.rotation[2, 2]
+
+
+def _focal_length(source):
+    """Use only the 35 mm equivalent focal length. Discard all other metadata."""
+    try:
+        value = float(source.getexif().get_ifd(34665).get(41989, 0))
+        return value if 16 <= value <= 150 else None
+    except (OSError, ValueError, TypeError, SyntaxError, OverflowError):
+        return None
 
 
 def _read_view(path):
@@ -93,6 +110,7 @@ def _read_view(path):
         with Image.open(path) as source:
             if source.width * source.height > 60_000_000:
                 raise PortraitError("invalid_photo", "Please use a smaller photo.")
+            focal_mm = _focal_length(source)
             source.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
             rgb = np.array(ImageOps.exif_transpose(source).convert("RGB"))
     except (OSError, ValueError, Image.DecompressionBombError) as error:
@@ -113,7 +131,7 @@ def _read_view(path):
     if len(face) < 100:
         raise PortraitError("no_face", "The face is obscured. Try even lighting.")
     return View(rgb, labels, points, detected.facial_transformation_matrixes[0][:3, :3],
-                np.percentile(face, 64, axis=0))
+                np.percentile(face, 64, axis=0), focal_mm)
 
 
 def _preview(view):
@@ -303,11 +321,14 @@ def _long_hair(hair):
 
 
 def _fit(views, hair):
-    # The front image carries the most reliable facial widths. Average measured
-    # depths with angled views and regularize towards the reference anatomy.
     measured = _canonical(views[0])
-    measured[:, 2] = np.mean([_canonical(v)[:, 2] for v in views], axis=0)
-    shift = np.clip(measured - NEUTRAL, [-12, -12, -14], [12, 12, 14]) * [.88, .85, .44]
+    measured[:, 2] = np.median([_canonical(v)[:, 2] for v in views], axis=0)
+    # Repeated front views do not provide enough parallax to recover depth.
+    multi = np.ptp([v.rotation[2, 0] for v in views]) > .23
+    if multi:
+        measured = triangulate(views, measured, IDS)
+    trust = [.96, .93, .73] if multi else [.88, .85, .44]
+    shift = np.clip(measured - NEUTRAL, [-15, -14, -16], [15, 14, 16]) * trust
     reference = trimesh.load(REFERENCE, process=False).geometry["DefaultHead_male_Mesh"]
     original = (np.asarray(reference.vertices) - [0, 1.532, 0]) * 1000
     original, faces, uv = _eye_surfaces(reference, original)
@@ -330,27 +351,41 @@ def _fit(views, hair):
     fitted[:, 0] -= np.sign(x) * 3.2 * ear * _smooth(78, 95, abs(x))
     fitted[:, 1] += 10.5 * ear
     # Retain the bridge while softening the projecting tip of the reference nose.
-    nose = _smooth(26, 10, abs(x)) * _smooth(148, 169, z)
-    fitted[:, 2] -= 3 * nose
+    nose = _smooth(26, 10, abs(x)) * _smooth(148, 169, z) * _smooth(90, 104, y)
+    fitted[:, 2] -= (.9 if multi else 3) * nose
     # Lift the cheekbones separately from the photographic shading and round
     # off the front of the chin where the mandible meets the neck.
     malar = np.exp(-((abs(x) - 48) / 23)**2 - ((y - 119) / 17)**2)
-    fitted[:, 2] += 3.2 * malar * _smooth(94, 128, z)
+    fitted[:, 2] += 2.2 * malar * _smooth(94, 128, z)
     fitted[:, 2] += 2.5 * _smooth(61, 36, y) * _smooth(105, 150, z)
+    # Keep the nasal tip relative to the measured wings. The template nostrils
+    # turn up much more sharply than the corresponding photo landmarks.
+    wings = measured[[IDS.index(98), IDS.index(327)], 1].mean()
+    tip_height = measured[IDS.index(1), 1] - wings
+    fitted[:, 1] -= np.clip(8 - tip_height, 0, 6) * nose * _smooth(140, 110, y)
+    # The reference lips are slightly parted. Close the gap for a measured
+    # neutral mouth without collapsing the mesh or changing open expressions.
+    points = views[0].points[:, :2]
+    gap = np.linalg.norm(points[13] - points[14]) * 190 / max(1, np.linalg.norm(points[152] - points[10]))
+    seam = 75 - .0015 * x**2
+    lips = _smooth(36, 24, abs(x)) * _smooth(139, 151, z) * _smooth(6, 1.7, abs(y - seam))
+    fitted[:, 1] -= .94 * _smooth(2, 0, gap) * (y - seam) * lips
+    # Follow the observed curve at both corners, including a slight smile.
+    corners = measured[[IDS.index(61), IDS.index(291)], 1] - measured[IDS.index(13), 1]
+    curve = np.where(x < 0, corners[0], corners[1])
+    edge = _smooth(5, 25, abs(x)) * _smooth(38, 29, abs(x))
+    fitted[:, 1] += np.clip(curve + 1, -3, 3) * edge * _smooth(14, 4, abs(y - seam)) * _smooth(134, 150, z)
     return faces, uv, fitted, NEUTRAL + warp(NEUTRAL)
 
 
 def _camera(view, anchors, vertices):
-    # A weak-perspective camera supplies the unseen areas. Fit the remaining
-    # projection error at facial landmarks to keep eyelids and lips registered.
-    rotation = view.rotation.T[:, :2] * [1, -1]
-    projected = anchors @ rotation
+    # Preserve the apparent size of near and far features in close phone photos.
+    # Fit the residual error locally to keep eyelids and lips registered.
+    camera = solve_camera(view, anchors, IDS)
     observed = view.points[IDS, :2]
-    p, q = projected - projected.mean(0), observed - observed.mean(0)
-    scale = (p * q).sum() / (p * p).sum()
-    offset = observed.mean(0) - projected.mean(0) * scale
-    correction = RBFInterpolator(anchors, observed - projected * scale - offset, smoothing=38)
-    xy = vertices @ rotation * scale + offset + correction(vertices)
+    scale = camera.focal / camera.offset[2]
+    correction = RBFInterpolator(anchors, observed - camera.project(anchors), smoothing=38)
+    xy = camera.project(vertices) + correction(vertices)
 
     # At small pitch angles, projecting the nose's depth can copy the nostrils
     # onto the tip as well as the inside of the nose. Use a frontal reprojection
@@ -358,7 +393,8 @@ def _camera(view, anchors, vertices):
     x, y, z = vertices.T
     nose = _smooth(35, 16, abs(x)) * _smooth(84, 99, y) * _smooth(143, 119, y)
     planar = RBFInterpolator(anchors[:, :2], observed, smoothing=9)
-    xy += (planar(vertices[:, :2]) - xy) * (nose * _smooth(.86, .98, view.facing))[:, None]
+    lips = _smooth(43, 26, abs(x)) * _smooth(54, 68, y) * _smooth(99, 83, y)
+    xy += (planar(vertices[:, :2]) - xy) * (np.maximum(nose, lips) * _smooth(.86, .98, view.facing))[:, None]
     # Centre the photographed iris on the curved eye surface. The source and
     # mesh have different lid heights, especially in slight upward camera views.
     for top, bottom, pupil in ((159, 145, 468), (386, 374, 473)):
@@ -419,11 +455,15 @@ def _balance(view):
     rgb = view.rgb.astype(np.float32)
     face = (view.labels == 3).astype(np.float32)
     small = cv2.resize(np.dstack((rgb * face[..., None], face)), (64, 64), interpolation=cv2.INTER_AREA)
-    local = cv2.GaussianBlur(small, (15, 15), 3)
+    local = cv2.GaussianBlur(small, (13, 13), 2.25)
     tone = local[..., :3] / np.maximum(.01, local[..., 3:])
-    light = np.clip((view.skin + 4) / (tone + 4), .76, 1.42)**.45
+    light = np.clip((view.skin + 4) / (tone + 4), .67, 1.62)**.88
     correction = cv2.resize(light.astype(np.float32), face.shape[::-1])
-    return np.clip(rgb * correction, 0, 255).astype(np.uint8)
+    # Compress the remaining bright spots and shadows in the photographed
+    # skin so the studio can illuminate it again from a different direction.
+    detail = rgb * correction - view.skin.astype(np.float32)
+    dark = _smooth(.05, .5, rgb.mean(axis=2) / max(1, view.skin.mean()))
+    return np.clip(rgb * correction - detail * .14 * (dark * face)[..., None], 0, 255).astype(np.uint8)
 
 
 def _surface_detail(view):
@@ -477,7 +517,7 @@ def _ear_colour(view, skin_mask, x, y, z):
         v = (138 - y[ids]) * .84
         px = np.column_stack([root + side * scale * u, centre + v * scale])
         valid = _sample(skin_mask, px)[:, 0] == 1
-        strength = _smooth(.86, .97, view.facing) * valid[:, None] * .79
+        strength = _smooth(.86, .97, view.facing) * valid[:, None] * .22
         colour[ids] += strength * (_sample(view.rgb, px) - colour[ids])
     return colour
 
@@ -557,7 +597,8 @@ def _shade(views, fitted, anchors, faces, uv, hair):
         if scalp is None:
             hair_mix *= 0
         if not hair.width:
-            hair_mix *= .77 + .23 * _smooth(102, 179, y)
+            fade = _smooth(110, 229, y)
+            hair_mix *= .28 + .72 * fade
         base = skin + (hair.tone - skin) * hair_mix[:, None]
         if hair.width:
             base += (hair.tone - base) * _smooth(.68, .38, front)[:, None] * _smooth(35, 85, y)[:, None]
@@ -566,26 +607,28 @@ def _shade(views, fitted, anchors, faces, uv, hair):
         v = y * .042 + .13 * np.sin(angle*15)
         pores = np.where((x < 0)[:, None], _tile(left, u, v), _tile(right, u, v))
         base += pores * .7 * (1 - hair_mix[:, None]) * _smooth(8, 56, y)[:, None]
-        base += _tile(scalp, u, v) * hair_mix[:, None] * .73
+        base += _tile(scalp, u, v) * hair_mix[:, None] * .24
         # Fine, directional variation on the unobserved rear of the scalp.
         strand = angle * 420 + 3 * np.sin(y*.06 + angle*21)
         grain = np.sin(strand) + .5 * np.sin(1.7*strand + .06*y) + np.sin(32*angle + .03*y)
         base *= 1 + .018 * (grain * hair_mix)[:, None]
         total = np.zeros(len(x))
         color = np.zeros_like(base)
+        side = np.where(x < 0, missing[0], missing[1])
         for i, (view, (coords, mask, balance, rgb)) in enumerate(zip(views, cameras)):
             xy = interp(coords)
             coverage = _sample(mask, xy)[:, 0]
             strength = coverage * _smooth(-.05, .72, np.sin(angle)*view.rotation[2, 0] + front*view.facing)
             if i:
                 # The central face always comes from one exposure to avoid ghost eyes.
-                strength *= (1 - _smooth(.28, .72, front)) * _smooth(.08, .35, abs(view.rotation[2, 0]))
+                strength *= (1 - _smooth(.65, .85, front)) * _smooth(.08, .35, abs(view.rotation[2, 0]))
+            else:
+                strength *= 1 - (1 - side) * _smooth(.84, .68, front)
             total += strength
             color += _sample(rgb, xy) * balance * strength[:, None]
-        mix = _smooth(.015, .52, total) * _smooth(36, 104, z)
+        mix = _smooth(.015, .52, total) * _smooth(55, 96, z)
         # A frontal exposure cannot capture the side of the cheek. Fade its
         # contribution before the ear or background gets stretched towards it.
-        side = np.where(x < 0, missing[0], missing[1])
         mix *= 1 - side * _smooth(.85, .58, front) * _smooth(218, 172, y)
         mix *= 1 - side * _smooth(125, 87, z) * _smooth(205, 137, y)
         # Only the two ear islands in the reference atlas receive the visible ear
@@ -594,12 +637,24 @@ def _shade(views, fitted, anchors, faces, uv, hair):
         ear = ((corner[:, 0] * 2) % 1 > .74) & (corner[:, 1] > .75)
         blend = _smooth(68, 79, abs(x[ear]))
         base[ear] += (_ear_colour(views[0], skin_mask, x[ear], y[ear], z[ear]) - base[ear]) * blend[:, None]
+        mix[ear] = 0
         mix *= _smooth(10, 65, y + .65 * np.maximum(z - 100, 0))
         color /= np.maximum(1e-6, total[:, None])
-        # Do not let the interior of a nostril pick up a second, lit patch of
-        # the skin above it when viewed from below.
-        nostrils = _smooth(7, 3, abs(abs(x) - 10)) * _smooth(9, 3, abs(y - 105)) * _smooth(165, 157, z)
-        color *= 1 - .29 * nostrils[:, None]
+        # Eye sockets and the ridge between the eyes tend to receive the
+        # least light in a phone portrait. Lift those shadows before relighting.
+        for top, bottom in [(159, 145), (386, 374)]:
+            cx, cy, _ = anchors[[IDS.index(top), IDS.index(bottom)]].mean(0)
+            eye = np.exp(-((x - cx)/27)**2 - ((y - cy)/16)**2) * _smooth(105, 127, z)
+            # Keep dark pupils distinct, and avoid tinting the whites of the eyes.
+            shade = _smooth(.11, .65, color.mean(axis=1) / max(1, skin.mean()))
+            color += (eye * shade)[:, None] * np.maximum(skin.mean() - color, 0) * .29
+        # A camera does not see inside a nostril or between the lips. Darken
+        # recessed samples relative to the fitted face, including side views.
+        wing = np.where((x < 0)[:, None], anchors[IDS.index(239)], anchors[IDS.index(459)])
+        inside = _smooth(8, 3, abs(x-wing[:, 0])) * _smooth(7, 2, abs(y-wing[:, 1]))
+        color *= 1 - .54 * (inside * _smooth(0, 5, wing[:, 2] - z))[:, None]
+        mouth = (((corner[:, 0] * 2) % 1) > .825) & (corner[:, 1] < .73) & (y < 99)
+        color[mouth] *= [.58, .36, .36]
         # Blend toward the scalp near the outer image silhouette.
         mix *= 1 - .43 * _smooth(202, 274, y) * _smooth(.85, .3, front)
         atlas[iy, ix] = np.clip(base + (color - base) * mix[:, None], 0, 255)
@@ -618,17 +673,22 @@ def _shade(views, fitted, anchors, faces, uv, hair):
     return _skin_material(Image.fromarray(atlas), roughness)
 
 
-def _export(path, faces, fitted, uv, material, anchors, hair):
+def _export(path, faces, fitted, uv, material, anchors, hair_mesh):
     vertices = fitted / 1000
     # Average normals across the original UV seams without losing the UVs.
     unique, inverse = np.unique(vertices, axis=0, return_inverse=True)
     normals = trimesh.Trimesh(unique, inverse[faces], process=False).vertex_normals[inverse]
-    # The photo already contains eyelid shading. Soften the transition between
-    # the reconstructed eye surfaces and the surrounding sculpted lids.
-    eye = (abs(abs(fitted[:, 0]) - 34) < 24) & (abs(fitted[:, 1] - 149) < 22) & (fitted[:, 2] > 120)
-    nearby = cKDTree(vertices[eye]).query(vertices[eye], k=18)[1]
-    soft = normals[eye][nearby].mean(axis=1)
-    normals[eye] = .42 * normals[eye] + .58 * soft
+    # The photo already contains fine eyelid, nose and lip shading. Smooth the
+    # lighting normals locally without softening the silhouette or the texture.
+    x, y, z = fitted.T
+    eyes = _smooth(32, 19, abs(abs(x) - 34)) * _smooth(27, 16, abs(y - 149))
+    mid = _smooth(46, 26, abs(x)) * _smooth(53, 38, abs(y - 92))
+    blend = np.maximum(.92 * eyes, .77 * mid) * _smooth(107, 128, z)
+    ids = blend > 0
+    distance, nearby = cKDTree(fitted).query(fitted[ids], k=64)
+    weights = np.exp(-(distance/8)**2)
+    soft = np.einsum('ij,ijk->ik', weights, normals[nearby]) / weights.sum(axis=1, keepdims=True)
+    normals[ids] += blend[ids, None] * (soft - normals[ids])
     normals /= np.maximum(1e-8, np.linalg.norm(normals, axis=1, keepdims=True))
     mesh = trimesh.Trimesh(vertices, faces, process=False, vertex_normals=normals,
                            visual=TextureVisuals(uv=uv, material=material))
@@ -639,8 +699,8 @@ def _export(path, faces, fitted, uv, material, anchors, hair):
     }
     scene = trimesh.Scene()
     scene.add_geometry(mesh, geom_name="Portrait")
-    if hair.width:
-        scene.add_geometry(_long_hair(hair), geom_name="Hair")
+    if hair_mesh is not None:
+        scene.add_geometry(hair_mesh, geom_name="Hair")
     scene.export(path)
 
 
@@ -660,13 +720,14 @@ def build_head(work_dir: Path, input_faces: dict[str, str], progress):
     progress(1, "Shaping your head")
     hair = _hair(views[0])
     faces, uv, fitted, anchors = _fit(views, hair)
+    hair_mesh = _long_hair(hair) if hair.width else build_short_hair(views, fitted, anchors, hair)
     shaped = time.perf_counter()
     progress(2, "Matching skin and hair")
     material = _shade(views, fitted, anchors, faces, uv, hair)
     baked = time.perf_counter()
     progress(3, "Saving your 3D head")
     path = work_dir / "head.glb"
-    _export(path, faces, fitted, uv, material, anchors, hair)
+    _export(path, faces, fitted, uv, material, anchors, hair_mesh)
     return {
         "headGlbPath": str(path),
         "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),

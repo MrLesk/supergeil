@@ -74,7 +74,10 @@ function useLightMaterial(mesh: Mesh): void {
   // three.js turns canvas pictures upside down by default. The pictures in a .glb file are already the right way up.
   colorTexture.flipY = false;
 
-  mesh.material = new MeshStandardMaterial({ map: colorTexture, roughness: 0.8 });
+  mesh.material = new MeshStandardMaterial({
+    map: colorTexture, roughness: 0.8, side: original.side,
+    transparent: original.transparent, depthWrite: original.depthWrite, alphaTest: original.alphaTest,
+  });
   freeMaterial(original);
 }
 

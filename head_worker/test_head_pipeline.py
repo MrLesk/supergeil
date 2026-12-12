@@ -8,13 +8,16 @@ from uuid import uuid4
 
 import numpy as np
 from PIL import Image
+from scipy.spatial.transform import Rotation
 import trimesh
 
 if __package__:
     from . import head_pipeline as head, service
+    from .portrait_camera import solve_camera, triangulate
 else:
     import head_pipeline as head
     import service
+    from portrait_camera import solve_camera, triangulate
 
 
 def sample_view():
@@ -116,6 +119,43 @@ class HeadTests(unittest.TestCase):
         self.assertGreater(np.max(abs(before - after)), 1)
         rim = before[:, 1] < 7
         np.testing.assert_allclose(before[rim], after[rim])
+
+    def test_phone_perspective_restores_temple_width_and_nose_depth(self):
+        # Generate three perspectives of a known face, then give the fit a
+        # narrow prior with an underestimated nose projection.
+        actual = head.NEUTRAL.copy()
+        actual[:, 0] *= 1.04
+        nose = head.IDS.index(4)
+        actual[nose, 2] += 5
+        views = []
+        for yaw in [0, -42, 37]:
+            view = sample_view()
+            view.rotation = Rotation.from_euler('y', yaw, degrees=True).as_matrix()
+            view.focal_mm = 30
+            focal = np.hypot(360, 360) * view.focal_mm / np.hypot(36, 24)
+            x, y, z = ((actual - [0, 135, 125]) @ view.rotation.T).T
+            pixels = 180 + np.column_stack((x + 2, 3 - y)) * focal / (335 - z[:, None])
+            view.points[head.IDS, :2] = pixels
+            camera = solve_camera(view, actual, head.IDS)
+            np.testing.assert_allclose(camera.project(actual), pixels, atol=.1)
+            views.append(view)
+        prior = actual.copy()
+        prior[:, 0] *= 335 / (335 + (135 - prior[:, 2]).clip(-18, 60))
+        prior[nose, 2] -= 5
+        fitted = triangulate(views, prior, head.IDS)
+        error = np.linalg.norm(fitted - actual, axis=1)
+        self.assertLess(error.mean(), .5)
+        self.assertLess(error[nose], 2)
+        np.testing.assert_allclose(fitted, triangulate([views[0], views[2], views[1]], prior, head.IDS))
+
+    def test_repeated_front_photos_without_metadata_keep_the_single_view_fit(self):
+        view = sample_view()
+        self.assertIsNone(head._focal_length(Image.fromarray(view.rgb)))
+        hair = head._hair(view)
+        _, _, vertices, anchors = head._fit([view], hair)
+        repeated = head._fit([view, view, view], hair)
+        np.testing.assert_allclose(vertices, repeated[2])
+        self.assertTrue(np.isfinite(head._camera(view, anchors, vertices)).all())
 
     def test_ear_texture_does_not_copy_the_background(self):
         view = sample_view()
