@@ -44,7 +44,9 @@ export function measurePortrait(root: Object3D, heightCm = 180) {
     // Allow ~75 mm from nose to chin in the FLAME mesh and keep 30 mm
     // between chin and socket in rig space, regardless of portrait size.
     box.min.y = nose.y - 0.075 - 0.030 / scale;
-    return { skin, hair, box, scale, neckCx: nose.x, neckCz: nose.z - 0.14, flux };
+    // The fitted FLAME neck centre is about 128 mm behind the nose.
+    // Anchor in portrait space so hair volume cannot shift the face.
+    return { skin, hair, box, scale, neckCx: nose.x, neckCz: nose.z - 0.128, flux };
   }
   const scale = 0.275 / Math.max(0.05, box.max.y - box.min.y);
   const rim = new Box3();

@@ -25,16 +25,18 @@ test('a taller or longer Hair mesh cannot move or resize the face', () => {
   assert.ok(Math.abs(fitted.scale * fitted.box.getSize(new Vector3()).y - 0.275) < 1e-6);
 });
 
-test('a FLUX portrait follows profile height while the chin stays clear of the neck joint', () => {
+test('a FLUX portrait follows height while keeping the chin and nose aligned with the neck joint', () => {
   const mesh = new Mesh(new BufferGeometry().setFromPoints([
     new Vector3(0, 0.21, 0), new Vector3(0.008, 0.06, 0.143),
     new Vector3(0.008, -0.015, 0.12), new Vector3(0.12, -0.25, 0.09),
   ]));
   mesh.name = 'Front-matched head';
   for (const [height, expected] of [[100, 1.14], [165, 180 / 165], [180, 1], [250, 0.98]]) {
-    const { box, scale } = measurePortrait(mesh, height);
+    const { box, scale, neckCz } = measurePortrait(mesh, height);
     assert.equal(scale, expected);
     assert.ok(Math.abs((-0.015 - box.min.y) * scale - 0.03) < 1e-6);
+    const noseDepth = (0.143 - neckCz) * scale;
+    assert.ok(noseDepth > 0.125 && noseDepth < 0.147, 'the face should stay over the neck at every height');
   }
   assert.equal(measurePortrait(mesh).scale, 1);
 });
@@ -51,6 +53,7 @@ test('a scaled FLUX neck sits inside the torso while the jaw and long curls stay
   const { flux, box, scale, neckCx, neckCz } = measurePortrait(mesh, 165);
   assert.ok(flux);
   assert.ok(Math.abs(neckCx - 0.008) < 1e-6);
+  assert.ok(Math.abs((0.143 - neckCz) * scale - 0.14) < 0.002, 'saved heads use the same profile depth');
   const socket = MANNEQUIN_NECK_META.female;
   geometry.translate(-neckCx, -box.min.y, -neckCz).scale(scale, scale, scale);
   geometry.translate(0, socket.neckWeldY - 0.002, socket.neckCenterZ);
