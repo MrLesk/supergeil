@@ -2,10 +2,11 @@
 // This file is separate from mannequinRig.ts on purpose. That file draws the whole body in the mirror; this one only fills an icon.
 
 import {
-  ACESFilmicToneMapping, Box3, CanvasTexture, DirectionalLight, Group, HemisphereLight, Mesh, MeshStandardMaterial,
+  ACESFilmicToneMapping, Box3, CanvasTexture, DirectionalLight, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { measurePortrait } from './portraitFit';
 
 // The head turns at most this far, in radians. Further, the sides and the back of the head would show. They look less real.
 const MAX_TURN_SIDEWAYS = 0.6; // about 34 degrees to the left and to the right
@@ -74,7 +75,9 @@ function useLightMaterial(mesh: Mesh): void {
   // three.js turns canvas pictures upside down by default. The pictures in a .glb file are already the right way up.
   colorTexture.flipY = false;
 
-  mesh.material = new MeshStandardMaterial({
+  mesh.material = original instanceof MeshBasicMaterial ? new MeshBasicMaterial({
+    map: colorTexture, side: original.side, toneMapped: false,
+  }) : new MeshStandardMaterial({
     map: colorTexture, roughness: 0.8, side: original.side,
     transparent: original.transparent, depthWrite: original.depthWrite, alphaTest: original.alphaTest,
   });
@@ -181,7 +184,7 @@ export function createHeadPortrait(host: HTMLElement, headUrl: string, onFirstDr
 
       // Put the middle of the face on the centre of the neck group, and the camera so far away that the face fills the icon.
       model.updateMatrixWorld(true);
-      const box = new Box3().setFromObject(model);
+      const box = model.userData.frontMatch ? measurePortrait(model).box : new Box3().setFromObject(model);
       const size = box.getSize(new Vector3());
       const centre = box.getCenter(new Vector3());
       model.position.set(-centre.x, -(box.min.y + size.y * FACE_MIDDLE_SHARE_OF_HEIGHT), -centre.z);

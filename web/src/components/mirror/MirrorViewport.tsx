@@ -13,6 +13,12 @@ const BUILD_STATUS_LINES = [
   'Matching skin and hair',
   'Saving your 3D head',
 ];
+const FLUX_STATUS_LINES = [
+  'Checking all three photos',
+  'Fitting the FLAME head',
+  'Creating the face and curls with FLUX',
+  'Refining the sides and back with FLUX',
+];
 
 // Size in px of the icon before each build status line.
 const BUILD_ICON_SIZE = 14;
@@ -51,6 +57,7 @@ interface MirrorViewportProps {
   cameraMove: { angle?: 0 | 180 } | null;
   /** Index of the build status line in progress, or null when no avatar is being built. */
   buildStep: number | null;
+  buildingFlux?: boolean;
   /** Null while Live movement is off. */
   livePose: LivePose | null;
   /** Draws the avatar. Mount the 3D viewer here. */
@@ -69,7 +76,7 @@ interface MirrorViewportProps {
  * Gestures: drag sideways to turn the avatar freely, wheel or pinch to zoom,
  * drag up and down to pan while zoomed, double-click to reset zoom and pan.
  */
-export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, livePose, renderAvatar, onDropFiles, className = '', style, children }: MirrorViewportProps) {
+export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, buildingFlux, livePose, renderAvatar, onDropFiles, className = '', style, children }: MirrorViewportProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<HTMLDivElement>(null);
   // Fingers or mouse buttons that are down right now, by pointer id, with their last position.
@@ -226,7 +233,7 @@ export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, 
       {isBuilding ? (
         <div className="sg-mirror__build">
           <div className="sg-mirror__steps">
-            {buildStep < 0 ? <StatusCaption shimmer icon={<Spinner size={14} />}>Reading your proportions</StatusCaption> : BUILD_STATUS_LINES.map((line, index) => (
+            {buildStep < 0 ? <StatusCaption shimmer icon={<Spinner size={14} />}>Reading your proportions</StatusCaption> : (buildingFlux ? FLUX_STATUS_LINES : BUILD_STATUS_LINES).map((line, index) => (
               <StatusCaption key={line} icon={buildStepIcon(index, buildStep)} shimmer={index === buildStep} tone={index < buildStep ? 'primary' : 'secondary'}>{line}</StatusCaption>
             ))}
           </div>

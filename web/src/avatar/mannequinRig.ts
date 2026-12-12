@@ -543,7 +543,7 @@ function buildWeldedHeadForGender(
 
   const face = new Group();
   group.add(face);
-  const { box: rawBox, scale, neckCx, neckCz, skin, hair } = measurePortrait(templateRoot);
+  const { box: rawBox, scale, neckCx, neckCz, skin, hair, flux } = measurePortrait(templateRoot);
   const weldBaseY = meta.neckWeldY - 0.002;
 
   const worldCx = meta.neckCenterX * bodyGirth;
@@ -614,10 +614,18 @@ function buildWeldedHeadForGender(
 
   for (const mesh of clonedMeshes) {
     const geom = mesh.geometry;
-    fitNeckRim(geom, meta, bodyGirth, angle => lookupPolarProfile(neckProfile, angle));
+    fitNeckRim(geom, meta, bodyGirth, angle => lookupPolarProfile(neckProfile, angle), flux);
     if (!(geom.userData.features || mesh.userData.features) || !geom.getAttribute('normal')) geom.computeVertexNormals();
     smoothNeckNormals(geom, meta, bodyGirth);
-    applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy, renderer);
+    const material = mesh.material;
+    if (flux && material instanceof MeshBasicMaterial && material.map) {
+      // The export already cut the outline into the geometry. A second alpha
+      // cutoff on the filtered texture opens holes along the curl edges.
+      material.map.anisotropy = maxAnisotropy;
+      mesh.material = renderer.bakedHeadMaterial(material.map, bodySkinUniform);
+    } else {
+      applyHeadSkinSSS(mesh, bodySkinUniform, maxAnisotropy, renderer);
+    }
   }
 
   return { group, face, neckProfile };

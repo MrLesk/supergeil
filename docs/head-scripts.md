@@ -2,6 +2,8 @@
 
 Run the commands from the Supergeil project directory. Start with one front portrait, or add left and right three-quarter portraits of the same person.
 
+The [FLAME + FLUX option in Edit avatar](../head_worker/README.md#flame--flux) runs the full three-photo curl workflow below with the generated front view as its reference. Use **Open .glb** in the same editor to preview a finished front-matched or refined head locally. Use the individual scripts when you want to inspect and approve the reference before continuing.
+
 ## Fit a head from the original photos
 
 ```sh

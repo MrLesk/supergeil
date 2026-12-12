@@ -1,6 +1,6 @@
 import {
-  ACESFilmicToneMapping, PCFShadowMap, MeshPhysicalMaterial, PMREMGenerator, SRGBColorSpace, WebGLRenderer,
-  type Camera, type Color, type MeshPhysicalMaterialParameters, type RenderTarget, type Scene, type Texture,
+  ACESFilmicToneMapping, PCFShadowMap, MeshBasicMaterial, MeshPhysicalMaterial, PMREMGenerator, SRGBColorSpace, WebGLRenderer,
+  type Camera, type Color, type Material, type MeshPhysicalMaterialParameters, type RenderTarget, type Scene, type Texture,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { MeshPhysicalNodeMaterial, PMREMGenerator as WebGPUPMREMGenerator, WebGPURenderer } from 'three/webgpu';
@@ -22,6 +22,7 @@ export interface StudioRenderer {
     params: MeshPhysicalMaterialParameters, jawShadow: { value: number }, neckCenter: { value: number },
   ): SkinMaterial;
   headMaterial(params: MeshPhysicalMaterialParameters, skin: { value: Color }): SkinMaterial;
+  bakedHeadMaterial(map: Texture, skin: { value: Color }): Material;
   setPixelRatio(ratio: number): void;
   setSize(width: number, height: number, updateStyle: boolean): void;
   render(scene: Scene, camera: Camera): void;
@@ -31,7 +32,8 @@ export interface StudioRenderer {
 
 // WebGPU does not run the rig's GLSL onBeforeCompile hooks. Use Three's shading
 // language here so both paths blend the same skin colors over the same distances.
-function skinMaterials({ MeshPhysicalNodeMaterial, TSL }: WebGPU): Pick<StudioRenderer, 'bodyMaterial' | 'headMaterial'> {
+function skinMaterials({ MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, TSL }: WebGPU):
+  Pick<StudioRenderer, 'bodyMaterial' | 'headMaterial' | 'bakedHeadMaterial'> {
   const {
     attribute, materialAO, materialColor, materialNormal, materialRoughness, mix, normalViewGeometry,
     output, positionGeometry, smoothstep, uniform, vec3, vec4,
@@ -50,6 +52,14 @@ function skinMaterials({ MeshPhysicalNodeMaterial, TSL }: WebGPU): Pick<StudioRe
       const base = attribute('aBaseLayer', 'float').greaterThan(0);
       const skin = materialColor.rgb.mul(mix(vec3(1), vec3(0.84, 0.76, 0.71), shade));
       material.colorNode = base.select(vec3(0.022, 0.024, 0.032), skin);
+      return material;
+    },
+    bakedHeadMaterial(map, skin) {
+      const material = new MeshBasicNodeMaterial({ map, toneMapped: false });
+      const fade = smoothstep(0.013, 0.042, attribute('aNeckRimDist', 'float'));
+      // The curls overlap the neck in the same texture. Keep dark strands intact.
+      const bare = smoothstep(0.18, 0.58, materialColor.r.div(uniform(skin.value).r.max(0.01)));
+      material.colorNode = mix(materialColor.rgb, uniform(skin.value).rgb, bare.mul(fade.oneMinus()));
       return material;
     },
     headMaterial(params, skin) {
@@ -122,6 +132,22 @@ function setupStudio(
     ...(gpu ? skinMaterials(gpu) : {
       bodyMaterial: params => new MeshPhysicalMaterial(params),
       headMaterial: params => new MeshPhysicalMaterial(params),
+      bakedHeadMaterial(map, skin) {
+        const material = new MeshBasicMaterial({ map, toneMapped: false });
+        material.onBeforeCompile = shader => {
+          shader.uniforms.uBodySkin = skin;
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nattribute float aNeckRimDist;\nvarying float vNeckRimDist;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeckRimDist = aNeckRimDist;');
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vNeckRimDist;\nuniform vec3 uBodySkin;')
+            .replace('#include <map_fragment>', `#include <map_fragment>
+              float bare = smoothstep(0.18, 0.58, diffuseColor.r / max(0.01, uBodySkin.r));
+              float fade = smoothstep(0.013, 0.042, vNeckRimDist);
+              diffuseColor.rgb = mix(diffuseColor.rgb, uBodySkin, bare * (1.0 - fade));`);
+        };
+        return material;
+      },
     }),
     setPixelRatio: ratio => renderer.setPixelRatio(ratio),
     setSize: (width, height, updateStyle) => renderer.setSize(width, height, updateStyle),

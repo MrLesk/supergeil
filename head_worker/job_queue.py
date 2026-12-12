@@ -62,12 +62,15 @@ class JobQueue:
             if not isinstance(faces, dict) or not faces:
                 raise ValueError("Invalid face upload")
             studio = set(faces) == STUDIO_ROLES
+            flux = inputs.get("flux", False)
+            if not isinstance(flux, bool) or (flux and set(faces) != {"front", "left", "right"}):
+                raise ValueError("Invalid FLUX upload")
             if not studio and set(faces) - {"front", "left", "right"}:
                 raise ValueError("Incomplete studio upload")
             extensions = {".png"} if studio else {".jpg", ".png"}
             paths = {role: str(upload(name, folder / "uploads" / f"raw_{role}", extensions))
                      for role, name in faces.items()}
-            return job_id, folder, paths
+            return job_id, folder, paths, flux
         source = upload(inputs["image"], folder / "source", {".jpg", ".png", ".webp"})
         return job_id, folder, source, inputs["filename"]
 
@@ -78,7 +81,8 @@ class JobQueue:
             faces = payload["faces"]
             if Path(payload["userDir"]) != folder or not isinstance(faces, dict):
                 raise ValueError("Invalid face upload")
-            return {"faces": {role: str(Path(path).relative_to(folder / "uploads"))
+            return {"flux": payload.get("flux", False),
+                    "faces": {role: str(Path(path).relative_to(folder / "uploads"))
                               for role, path in faces.items()}}
         if Path(payload["workDir"]) != folder:
             raise ValueError("Invalid garment upload")
@@ -138,10 +142,9 @@ class JobQueue:
             if row["kind"] == "head":
                 uploads = folder / "uploads"
                 if uploads.is_dir() and not uploads.is_symlink():
-                    # A process killed during a studio build may have left its
-                    # private intermediate meshes alongside this job's inputs.
-                    if set(inputs["faces"]) == STUDIO_ROLES:
-                        for stage in uploads.glob("studio-*"):
+                    # A killed build may leave private meshes and generated views.
+                    if inputs.get("flux") or set(inputs["faces"]) == STUDIO_ROLES:
+                        for stage in uploads.glob("flux-*" if inputs.get("flux") else "studio-*"):
                             if stage.is_dir() and not stage.is_symlink():
                                 shutil.rmtree(stage)
                     for name in inputs["faces"].values():

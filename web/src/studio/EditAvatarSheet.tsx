@@ -4,7 +4,7 @@ import { Button } from '../components/core/Button';
 import { Eyebrow } from '../components/core/Eyebrow';
 import { TextButton } from '../components/core/TextButton';
 import { Sheet } from '../components/overlay/Sheet';
-import { studioAvailable } from '../services/avatar';
+import { headBuildOptions } from '../services/avatar';
 import type { BodyProfile } from '../services/bodyProfile';
 import { isLocalHead } from '../services/localHead';
 import type { AvatarFiles, FacePhotos, Photo } from '../types';
@@ -23,12 +23,13 @@ interface EditAvatarSheetProps {
 export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview }: EditAvatarSheetProps) {
   const picker = useRef<HTMLInputElement>(null);
   const viewsPicker = useRef<HTMLInputElement>(null);
-  const [canBuildStudio, setCanBuildStudio] = useState(false);
+  const [options, setOptions] = useState({ studio: false, flux: false });
+  const [flux, setFlux] = useState(false);
   const [studio, setStudio] = useState<File[]>();
   const [invalidSet, setInvalidSet] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    studioAvailable(controller.signal).then(setCanBuildStudio).catch(() => {});
+    headBuildOptions(controller.signal).then(setOptions).catch(() => {});
     return () => controller.abort();
   }, []);
   const chooseViews = (input: HTMLInputElement) => {
@@ -58,11 +59,13 @@ export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview 
   const next = demo && toBodyProfile(draft);
   const changed = next && (next.gender !== demo?.profile.gender ||
     next.heightCm !== demo?.profile.heightCm || next.weightKg !== demo?.profile.weightKg);
-  const partialFace = !face.front && !!(face.left || face.right);
+  const partialFace = flux ? !(face.front && face.left && face.right) : !face.front && !!(face.left || face.right);
   const ready = !partialFace && (!demo || !!next) && (changed || hasPhotos(face, body) || !!studio);
   const submit = () => {
     if (!ready) return;
-    onBuild(studio ? { face: { studio } } : toAvatarFiles(face, body), next ? { ...demo?.profile, ...next } : undefined);
+    const files: AvatarFiles = studio ? { face: { studio } } : toAvatarFiles(face, body);
+    if (flux) files.face.flux = true;
+    onBuild(files, next ? { ...demo?.profile, ...next } : undefined);
   };
   return (
     <Sheet
@@ -75,8 +78,9 @@ export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview 
           <BodyDetailsForm value={draft} onChange={setDraft} />
         </details>
       )}
-      {!studio && <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />}
-      {canBuildStudio && !hasPhotos(face, body) && !partialFace && (
+      {!studio && <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody}
+        flux={flux} onFluxChange={options.flux ? setFlux : undefined} />}
+      {options.studio && !flux && !hasPhotos(face, body) && !partialFace && (
         <section className="kit-section">
           <div className="kit-section__head">
             <Eyebrow as="h3">4K studio head</Eyebrow>
@@ -101,7 +105,7 @@ export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview 
               {checking ? 'Checking file…' : 'Open .glb'}
             </TextButton>
           </div>
-          <p className="fit-guidance">Try a Supergeil 1 or 2 head for this visit. Your saved avatar stays unchanged.</p>
+          <p className="fit-guidance">Preview a Supergeil or FLAME + FLUX head on this device. Your saved avatar stays unchanged.</p>
           {invalid && <p className="fit-guidance" role="alert">Choose a complete Supergeil head file with embedded textures.</p>}
           {previewing && <Button variant="outline" block onClick={() => onPreview(null)}>Restore previous head</Button>}
         </section>

@@ -33,6 +33,7 @@ let stopAll = () => {};
 /** What the stub worker answers for one job. */
 interface StubWorkerJob {
   jobId: string;
+  flux: boolean;
   kind: string;
   errorCode?: string;
   status: string;
@@ -44,23 +45,25 @@ interface StubWorkerJob {
 }
 // The stub worker reports every job as ready at once. playWorkerStep changes an entry to play a build that still runs.
 const workerJobs = new Map<string, StubWorkerJob>();
+let supportsFlux = true;
 
 before(async () => {
   // Stub local Python worker so we can test multipart upload, job polling, SQLite persistence, and user isolation.
   const workerServer = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ studio: true, modelLoaded: true }));
+      res.end(JSON.stringify({ studio: true, flux: supportsFlux, modelLoaded: true }));
       return;
     }
     if (req.method === 'POST' && req.url === '/jobs/head') {
       let raw = '';
       req.on('data', chunk => { raw += chunk; });
       req.on('end', () => {
-        const body = JSON.parse(raw) as { jobId: string; userDir: string };
+        const body = JSON.parse(raw) as { jobId: string; userDir: string; flux: boolean };
         writeFileSync(join(body.userDir, 'head.glb'), readFileSync(fakeBuiltGlb));
         workerJobs.set(body.jobId, {
           kind: 'head',
+          flux: body.flux,
           jobId: body.jobId,
           userDir: body.userDir,
           status: 'ready',
@@ -155,9 +158,34 @@ test('gives the head of a demo studio build only to the browser that knows the j
   assert.equal((await fetch(baseUrl + '/api/demo/avatar')).status, 404);
 });
 
+test('requires a complete set for FLUX and sends the chosen builder to the worker', async () => {
+  const submit = (body: FormData) => fetch(baseUrl + '/api/demo/avatar/face', { method: 'POST', body });
+  const body = new FormData();
+  body.set('flux', 'true');
+  for (const role of ['front', 'left', 'right']) {
+    body.set(role, new Blob([role], { type: 'image/png' }), role + '.png');
+    if (role !== 'right') assert.equal((await submit(body)).status, 400);
+  }
+  const response = await submit(body);
+  assert.equal(response.status, 202);
+  const { jobId } = await response.json() as { jobId: string };
+  const job = workerJobs.get(jobId)!;
+  assert.equal(job.flux, true);
+  for (const role of ['front', 'left', 'right']) {
+    assert.equal(readFileSync(join(job.userDir, 'uploads', `raw_${role}.png`), 'utf8'), role);
+  }
+  body.append('studio', new Blob(['extra']), 'extra.png');
+  assert.equal((await submit(body)).status, 400);
+  body.delete('studio');
+  body.append('front', new Blob(['duplicate']), 'front.png');
+  assert.equal((await submit(body)).status, 400);
+  body.set('front', new Blob([]), 'empty.png');
+  assert.equal((await submit(body)).status, 400);
+});
+
 test('offers a local studio build and stages each named cutout in its own camera slot', async () => {
   const info = await fetch(baseUrl + '/api/demo/avatar/studio');
-  assert.deepEqual(await info.json(), { available: true });
+  assert.deepEqual(await info.json(), { available: true, flux: true });
   const views = ['back_normalized', 'left_normalized', 'profile_right_90', 'right_normalized', 'profile_left_90', 'front_normalized'];
   const submit = (body: FormData) => fetch(baseUrl + '/api/demo/avatar/face', { method: 'POST', body });
   const body = new FormData();
@@ -330,9 +358,16 @@ test('keeps build ownership across restarts and prevents older polls replacing a
   writeFileSync(join(folder, 'head.glb'), 'new head');
   const poll = (id: string) => fetch(`${baseUrl}/api/avatar/jobs/${id}`, { headers });
   await restartApi();
+  const pending = async (token: string) => {
+    const reply = await fetch(baseUrl + '/api/avatar', { headers: { Authorization: 'Bearer ' + token } });
+    return (await reply.json() as { pending?: { jobId: string; flux: boolean } }).pending;
+  };
+  assert.deepEqual(await pending(token), { jobId: current, flux: false });
+  assert.equal(await pending(await tokenFor(BEN)), undefined);
   assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${current}`)).status, 404);
   assert.equal((await poll(demo)).status, 404);
   assert.equal((await poll(current)).status, 200);
+  assert.equal(await pending(token), undefined);
   assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${demo}`)).status, 200);
   await restartApi();
   assert.equal((await poll(current)).status, 200);
@@ -350,4 +385,39 @@ test('explains invalid photos without exposing worker paths', async () => {
   const body = await reply.text();
   assert.match(body, /only your face/);
   assert.equal(body.includes(job.userDir), false);
+});
+
+test('a signed-in FLUX build can reconnect, and a failure leaves the previous head intact', async () => {
+  const token = await tokenFor({ sub: 'auth0|flux-test', email: 'flux@example.com' });
+  const headers = { Authorization: 'Bearer ' + token };
+  const poll = (id: string) => fetch(`${baseUrl}/api/avatar/jobs/${id}`, { headers });
+  const metadata = async () => (await fetch(baseUrl + '/api/avatar', { headers })).json() as
+    Promise<{ pending?: { jobId: string; flux: boolean }; avatar: unknown }>;
+  await poll(await startBuild(token));
+  const before = await metadata();
+  assert.ok(before.avatar);
+  const body = new FormData();
+  body.set('flux', 'true');
+  for (const role of ['front', 'left', 'right']) body.set(role, new Blob([role]), role + '.jpg');
+  const submit = () => fetch(baseUrl + '/api/avatar/face', { method: 'POST', headers, body });
+  // An older worker must never silently substitute the standard pipeline.
+  try {
+    supportsFlux = false;
+    assert.equal((await submit()).status, 503);
+    assert.deepEqual(await metadata(), before);
+  } finally {
+    supportsFlux = true;
+  }
+  const response = await submit();
+  assert.equal(response.status, 202);
+  const { jobId } = await response.json() as { jobId: string };
+  playWorkerStep(jobId, 2);
+  await restartApi();
+  assert.deepEqual((await metadata()).pending, { jobId, flux: true });
+  const job = workerJobs.get(jobId)!;
+  workerJobs.set(jobId, { ...job, status: 'failed', errorCode: 'flux_failed', result: null });
+  const failed = await (await poll(jobId)).text();
+  assert.match(failed, /FLAME \+ FLUX/);
+  assert.ok(!failed.includes(job.userDir));
+  assert.deepEqual(await metadata(), before);
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { Button } from '../components/core/Button';
 import { Eyebrow } from '../components/core/Eyebrow';
 import { TextButton } from '../components/core/TextButton';
 import { StatusCaption } from '../components/mirror/StatusCaption';
@@ -38,6 +39,8 @@ type CameraUse = 'face' | 'body';
 type Camera = null | { use: CameraUse; stream: MediaStream | null; error: string | null };
 
 interface AvatarCaptureProps {
+  flux?: boolean;
+  onFluxChange?: (enabled: boolean) => void;
   face: FacePhotos;
   setFace: Dispatch<SetStateAction<FacePhotos>>;
   body: Photo | null;
@@ -51,7 +54,7 @@ interface AvatarCaptureProps {
  * With the webcam, GuidedFaceCapture and GuidedBodyCapture tell the user how to stand and take the photos
  * by themselves. While the webcam is on, the form shows only that guide, so it does not grow tall.
  */
-export function AvatarCapture({ face, setFace, body, setBody }: AvatarCaptureProps) {
+export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFluxChange }: AvatarCaptureProps) {
   const [camera, setCamera] = useState<Camera>(null);
   // The camera that is starting or running, or null when the webcam is off. `stream` stays null while the browser
   // is still opening the camera. This is a ref and not state, so that the code below can see at once that the
@@ -152,7 +155,18 @@ export function AvatarCapture({ face, setFace, body, setBody }: AvatarCapturePro
               {faceCamera ? 'Stop webcam' : emptyFaceSlots.length > 0 ? 'Use webcam' : 'Retake with webcam'}
             </TextButton>
           </div>
-          {showSlots ? <p className="fit-guidance">Start with a front photo. Side views are optional.</p> : null}
+          {showSlots && onFluxChange && (
+            <div className="kit-body-form__pair" role="radiogroup" aria-label="Face builder">
+              <Button role="radio" aria-checked={!flux} variant={flux ? 'outline' : 'solid'}
+                onClick={() => onFluxChange(false)}>Standard</Button>
+              <Button role="radio" aria-checked={flux} variant={flux ? 'solid' : 'outline'}
+                onClick={() => onFluxChange(true)}>FLAME + FLUX</Button>
+            </div>
+          )}
+          {showSlots && <p className="fit-guidance">
+            {flux ? 'Show your head and neck in all three views. FLUX adds long brown curls. Allow about 15 minutes on this Mac.'
+              : 'Start with a front photo. Side views are optional.'}
+          </p>}
           {!faceCamera ? null
             : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
             : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>

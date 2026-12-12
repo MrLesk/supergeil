@@ -13,11 +13,12 @@ if __package__:
     from .garment_pipeline import generate_3d_garment_glb
     from .head_pipeline import PortraitError, build_head, model_loaded, preload
     from .job_queue import JobQueue, STUDIO_ROLES
-    from . import studio_head
+    from . import flux_head, studio_head
 else:
     from garment_pipeline import generate_3d_garment_glb
     from head_pipeline import PortraitError, build_head, model_loaded, preload
     from job_queue import JobQueue, STUDIO_ROLES
+    import flux_head
     import studio_head
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,13 +32,18 @@ def set_job_state(job_id: str, **updates):
     jobs.update(job_id, **updates)
 
 
-def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str]):
+def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], flux: bool = False):
     # Rebuild from this job's own uploads even on retries. Never reuse an earlier portrait.
     try:
         def progress(step, message):
             set_job_state(job_id, status="running", step=step, message=message)
 
-        build = studio_head.build_studio_head if set(input_faces) == STUDIO_ROLES else build_head
+        if flux:
+            build = flux_head.build_flux_head
+        elif set(input_faces) == STUDIO_ROLES:
+            build = studio_head.build_studio_head
+        else:
+            build = build_head
         result = build(work_dir, input_faces, progress)
         set_job_state(job_id, status="ready", step=3, message="Avatar ready", result=result)
         print(f"[head_worker] Completed head {job_id} in {result['timings']['totalSeconds']:.2f}s", flush=True)
@@ -72,7 +78,8 @@ def execute_garment_job(job_id: str, work_dir: Path, image_path: Path, filename_
 
 @app.get("/health")
 def health():
-    return jsonify(ok=True, modelLoaded=model_loaded(), protocol=2, studio=studio_head.available())
+    return jsonify(ok=True, modelLoaded=model_loaded(), protocol=2,
+                   studio=studio_head.available(), flux=flux_head.available())
 
 
 @app.post("/jobs/<kind>")

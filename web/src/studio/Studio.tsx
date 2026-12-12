@@ -133,6 +133,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const [tagFilter, setTagFilter] = useState<GarmentTag[]>([]);
   // Index of the avatar build step in progress, or null when no avatar is being built.
   const [buildStep, setBuildStep] = useState<number | null>(null);
+  const [buildingFlux, setBuildingFlux] = useState(false);
   const [avatarReady, setAvatarReady] = useState(false);
   const reviewUnavailable = wizardOpen ? 'Finish setup and open the mirror to review your outfit.'
     : buildStep !== null ? 'Your avatar is still building. The review starts when it is visible.'
@@ -157,23 +158,32 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   }, [savedBodyProfile]);
 
   // A saved 3D head belongs to an account. The demo uses a synthetic portrait.
+  const headRequest = useRef(0);
   useEffect(() => {
     if (!signedIn) return;
-    let cancelled = false;
+    const request = ++headRequest.current;
+    const stopped = () => headRequest.current !== request;
+    let resumed = false;
     (async () => {
       try {
-        const saved = await loadSavedAvatarHead(await getIdToken());
-        if (cancelled) {
+        const saved = await loadSavedAvatarHead(await getIdToken(), (step, flux) => {
+          resumed = true;
+          setBuildingFlux(flux);
+          setBuildStep(step);
+        }, stopped);
+        if (stopped()) {
           if (saved) URL.revokeObjectURL(saved.blobUrl);
           return;
         }
         setBaseHead(saved);
       } catch (error) {
         console.warn('Could not load saved 3D head', error);
+      } finally {
+        if (resumed && !stopped()) setBuildStep(null);
       }
     })();
     return () => {
-      cancelled = true;
+      headRequest.current++;
     };
   }, [signedIn, userKey, getIdToken]);
 
@@ -380,9 +390,9 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   // --- Avatar build ---
   /** Runs about once a second while the head is built: moves the status lines on and shows the bubble of the step. */
-  const showHeadBuildProgress = (progress: HeadBuildProgress) => {
+  const showHeadBuildProgress = (progress: HeadBuildProgress, flux?: boolean) => {
     setBuildStep(progress.step);
-    const bubble = bubbleForHeadBuildStep(progress.step);
+    const bubble = bubbleForHeadBuildStep(progress.step, flux);
     // The normalized photos are ready when the "shape" step starts. Only its bubble shows them.
     if (bubble) explainer.show(bubble, bubble === 'headShape' ? progress.normalizedFaceUrls : []);
   };
@@ -392,6 +402,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     setSheet(null);
     setNotice(null);
     const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right || files.face.studio?.length);
+    if (hasFaceAngles) headRequest.current++;
+    setBuildingFlux(!!files.face.flux);
     const playReadySound = preparedSound ?? (hasFaceAngles || files.body ? prepareAvatarReadySound() : undefined);
     let headIsNew = false;
     try {
@@ -408,7 +420,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       if (hasFaceAngles) {
         setBuildStep(0);
         const token = signedIn ? await getIdToken() : null;
-        const nextHead = await buildAvatarHead(files.face, token, showHeadBuildProgress);
+        const nextHead = await buildAvatarHead(files.face, token, progress => showHeadBuildProgress(progress, files.face.flux));
         if (nextHead) {
           setPreviewHead(null);
           setBaseHead(nextHead);
@@ -534,7 +546,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       <MirrorViewport
         className="kit-mirror" mood={preferences.mood}
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
-        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={buildStep} livePose={livePose}
+        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={buildStep} buildingFlux={buildingFlux} livePose={livePose}
         renderAvatar={context => (
           <MannequinAvatar
             ref={avatarRef}

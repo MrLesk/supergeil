@@ -1,8 +1,9 @@
-// Supergeil 1 and 2 export self-contained binary glTF files. Read just the
+// Supergeil and the FLUX scripts export self-contained binary glTF files. Read just the
 // header and description before handing a file to the studio's model loader.
 const GLTF = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
 const BINARY_CHUNK = 0x004e4942;
+const HEAD_MESHES = new Set(['SupergeilPhotorealHead', 'Portrait', 'Front-matched head and curls']);
 
 export async function isLocalHead(file: Blob): Promise<boolean> {
   if (file.size < 28 || file.size > 128 * 1024 * 1024) return false;
@@ -18,7 +19,11 @@ export async function isLocalHead(file: Blob): Promise<boolean> {
 
     const data = JSON.parse(await file.slice(20, 20 + length).text(), (key, value) => {
       // The studio must never resolve another file or remote texture for this preview.
-      if (key === 'uri' || key === 'extensions') throw new Error('Unsupported asset');
+      if (key === 'uri') throw new Error('Unsupported asset');
+      // The FLUX texture has its lighting baked in. This empty marker needs no other resources.
+      if (key === 'extensions' && JSON.stringify(value) !== '{"KHR_materials_unlit":{}}') {
+        throw new Error('Unsupported extension');
+      }
       return value;
     });
     const size = data.buffers[0].byteLength;
@@ -31,7 +36,7 @@ export async function isLocalHead(file: Blob): Promise<boolean> {
       data.bufferViews[image.bufferView]?.buffer === 0)) return false;
     type Mesh = { name: string; primitives: { attributes: { POSITION: number } }[] };
     return data.meshes.some((mesh: Mesh) => {
-      if (mesh.name !== 'SupergeilPhotorealHead' && mesh.name !== 'Portrait') return false;
+      if (!HEAD_MESHES.has(mesh.name)) return false;
       const position = data.accessors[mesh.primitives[0].attributes.POSITION];
       return position.type === 'VEC3' && position.count >= 3 && !!data.bufferViews[position.bufferView];
     });

@@ -52,6 +52,16 @@ The three-view surface adds individual strands directly to the measured hair. On
 
 The reference landmarks and texture layout are calibrated for `DefaultHead_male_Mesh` in `male_realistic.glb`. When replacing that asset, check the landmarks and texture layout as well as the neck fit. The browser reads the `features` field on the portrait mesh for eye and mouth centres in metres.
 
+## FLAME + FLUX
+
+On an Apple silicon Mac, open **Edit avatar → Face → FLAME + FLUX**. Add one front photo and two photos turned about 30 degrees in opposite directions. Keep your hair, chin and neck in frame. The worker checks which way the face points, so mirrored photos work too. Select **Build avatar** and leave the worker running. A build can take more than ten minutes. Standard remains the default.
+
+This option uses the [curl refinement scripts](../docs/head-scripts.md). FLAME 2023 Open fits the head to the three photos. Local FLUX.2 Klein 4B creates three reference views with **long brown curls**, then estimates the profiles and back. The two refinement stages check that the generated front view stays unchanged. The result can differ from your source photos. The finished mesh rotates with the body and has no separate eye or mouth controls.
+
+Install the standard worker first. Add the FLAME template, landmark mapping, MFLUX environment and local weights listed under [Local model files](../docs/head-scripts.md#local-model-files). Run `uv pip install --python .venv/bin/python 'scikit-image>=0.25,<0.27'`. Restart the server when the worker is idle. Check `curl http://127.0.0.1:7788/health` for `"flux": true`. The worker runs each script inside a private job folder and deletes the intermediate meshes and generated views when it finishes.
+
+To try an existing finished head, use **Edit avatar → Saved 3D head → Open .glb**. Choose a self-contained export from the front match, side refinement or hair detail stage. The browser uses its embedded textures and keeps the file on this device. **Restore previous head** ends the preview. Previewing requires no FLAME or FLUX installation and does not replace the head saved in your account.
+
 ## 4K studio head
 
 Use **Edit avatar → 4K studio head → Choose six PNGs** to rebuild a head from a Supergeil 1 studio session. Select all six prepared cutouts together. Check that they show the same person with a consistent expression. Use square PNGs with a transparent background, 512 to 2048 pixels wide. The first three must have the same dimensions.
@@ -88,8 +98,8 @@ Only the local server should call these routes. Keep the worker bound to the loo
 
 | Request | Purpose |
 | --- | --- |
-| `GET /health` | Check `ok`, `modelLoaded`, `studio` availability and protocol version 2. |
-| `POST /jobs/head` | Queue `jobId`, `userDir` and a `faces` object with the supplied front, left and right file paths. A complete studio set also includes `profile_left`, `profile_right` and `back`. |
+| `GET /health` | Check `ok`, `modelLoaded`, `studio` and `flux` availability and protocol version 2. |
+| `POST /jobs/head` | Queue `jobId`, `userDir` and a `faces` object with the supplied front, left and right file paths. Set `flux` to boolean `true` for a three-photo FLAME + FLUX build. A complete studio set also includes `profile_left`, `profile_right` and `back`. |
 | `POST /jobs/garment` | Queue `jobId`, `workDir`, `imagePath` and optional `filename`. |
 | `GET /jobs/<jobId>` | Read the status, step, message and available results. A failed portrait may include a safe `errorCode`. |
 

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 if __package__:
@@ -54,6 +54,41 @@ class JobQueueTests(unittest.TestCase):
         photo.write_bytes(b"photo")
         return {"jobId": job_id, "workDir": str(folder), "imagePath": str(photo)}
 
+    def flux_head(self):
+        job = {**self.head(), "flux": True}
+        uploads = Path(job["userDir"]) / "uploads"
+        for role in ("left", "right"):
+            path = uploads / f"raw_{role}.jpg"
+            path.write_bytes(b"photo")
+            job["faces"][role] = str(path)
+        return job
+
+    def test_flux_requires_three_views_and_survives_queue_restart(self):
+        job = self.flux_head()
+        with self.assertRaises(ValueError):
+            self.queue.submit("head", {**self.head(), "flux": True})
+        with self.assertRaises(ValueError):
+            self.queue.submit("head", {**job, "flux": "false"})
+        self.queue.submit("head", job)
+        self.restart()
+        build = Mock(wraps=self.queue.handlers["head"])
+        with patch.dict(self.queue.handlers, head=build):
+            self.assertTrue(self.queue.run_next())
+        build.assert_called_once_with(job["jobId"], Path(job["userDir"]), job["faces"], True)
+        self.assertFalse((Path(job["userDir"]) / "uploads").exists())
+
+    def test_interrupted_flux_build_removes_its_private_guides(self):
+        job = self.flux_head()
+        uploads = Path(job["userDir"]) / "uploads"
+        self.queue.submit("head", job)
+        self.queue.update(job["jobId"], status="running", step=2)
+        guides = uploads / "flux-staged" / "views"
+        guides.mkdir(parents=True)
+        (guides / "front-generated.png").write_bytes(b"private")
+        self.restart()
+        self.assertFalse(uploads.exists())
+        self.assertEqual(self.queue.get(job["jobId"])["errorCode"], "interrupted")
+
     def test_six_views_must_stay_together_and_interrupted_studio_data_is_removed(self):
         job = self.head()
         uploads = Path(job["userDir"]) / "uploads"
@@ -63,6 +98,8 @@ class JobQueueTests(unittest.TestCase):
             path.write_bytes(b"cutout")
             job["faces"][role] = str(path)
         incomplete = dict(job["faces"])
+        with self.assertRaises(ValueError):
+            self.queue.submit("head", {**job, "flux": True})
         del incomplete["back"]
         with self.assertRaises(ValueError):
             self.queue.submit("head", {**job, "faces": incomplete})

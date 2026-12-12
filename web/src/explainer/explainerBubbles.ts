@@ -53,6 +53,18 @@ export const EXPLAINER_BUBBLES = {
     place: 'build',
     kind: 'step',
   },
+  fluxFace: {
+    title: 'Creating three views',
+    text: 'Local FLUX adds long brown curls and blends the face edges. This can take several minutes.',
+    place: 'build',
+    kind: 'step',
+  },
+  fluxHair: {
+    title: 'Refining the curls',
+    text: 'FLUX estimates the sides and back. The worker checks that the front stays the same.',
+    place: 'build',
+    kind: 'step',
+  },
   headReady: {
     title: 'Head ready',
     text: 'Drag to turn. Pinch or scroll to get closer.',
@@ -113,8 +125,9 @@ export type BubbleId = keyof typeof EXPLAINER_BUBBLES;
  * components/mirror/MirrorViewport.tsx. A new step in the worker needs a new entry here and there.
  */
 const HEAD_BUILD_STEP_BUBBLES: BubbleId[] = ['headNormalize', 'headShape', 'headUnwrap', 'headPaint'];
+const FLUX_BUILD_STEP_BUBBLES: BubbleId[] = ['headNormalize', 'headShape', 'fluxFace', 'fluxHair'];
 
 /** The bubble that explains the given step of the head build. Null for a step number this file does not know. */
-export function bubbleForHeadBuildStep(step: number): BubbleId | null {
-  return HEAD_BUILD_STEP_BUBBLES[step] ?? null;
+export function bubbleForHeadBuildStep(step: number, flux = false): BubbleId | null {
+  return (flux ? FLUX_BUILD_STEP_BUBBLES : HEAD_BUILD_STEP_BUBBLES)[step] ?? null;
 }

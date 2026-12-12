@@ -144,7 +144,9 @@ The calls of a build, for a signed-in user. A visitor of the demo studio uses th
 | `GET /api/avatar/jobs/:jobId` | How far the build is: `status`, `step` and `message`. From step 1 on also `normalizedFaceUrls`. When the status is `ready`, the answer has `avatar` with `headUrl` and `neckSkinHex`. |
 | `GET /api/avatar/jobs/:jobId/faces/:angle` | A local preview of one face photo. `:angle` is `front`, `left` or `right`. |
 
-The local editor checks `GET /api/demo/avatar/studio` for `{ "available": true }` before offering the six-view build. It accepts either phone photos or a complete studio set in a single job. Only the three face previews are available while building. The profile and back images stay in the private job folder and are removed with the uploads.
+The local editor checks `GET /api/demo/avatar/studio` for two independent flags. `available` enables the six-view studio build. `flux` enables [FLAME + FLUX](../head_worker/README.md#flame--flux). For FLUX, send `flux=true` with exactly one file each for `front`, `left` and `right`. Omit this field for a standard build. A studio set cannot be combined with either photo method. Only the three face previews are available while building. Intermediate views stay in the private job folder and are removed with the uploads.
+
+When a signed-in user reloads the app, `GET /api/avatar` can also return `pending` with the latest uncollected `jobId` and its `flux` flag. The browser resumes polling that account's job and keeps the previous avatar if the build failed. Guests should keep the tab open.
 
 ## 3D clothes
 

@@ -23,6 +23,24 @@ export function measurePortrait(root: Object3D) {
     box.union(geometry.boundingBox!.clone().applyMatrix4(node.matrixWorld));
   });
   if (box.isEmpty()) throw new Error('Portrait is missing its head mesh');
+  // The FLUX export is one surface in metres. Its lowest point is a curl,
+  // and its back is hair. Find the nose on the central front of the fitted
+  // FLAME face and use it to locate the neck independently of the curls.
+  const flux = skin.length === 1 && skin[0].name.replaceAll('_', ' ') === 'Front-matched head and curls';
+  if (flux) {
+    const mesh = skin[0];
+    const pos = mesh.geometry.getAttribute('position');
+    const point = new Vector3();
+    const nose = new Vector3(0, 0, -Infinity);
+    for (let i = 0; i < pos.count; i++) {
+      point.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      if (Math.abs(point.x) < 0.035 && point.y > box.max.y - 0.21 && point.y < box.max.y - 0.09 &&
+          point.z > nose.z) nose.copy(point);
+    }
+    if (!Number.isFinite(nose.z)) throw new Error('Missing FLUX face');
+    box.min.y = nose.y - 0.123;
+    return { skin, hair, box, scale: 1, neckCx: nose.x, neckCz: nose.z - 0.14, flux };
+  }
   const scale = 0.275 / Math.max(0.05, box.max.y - box.min.y);
   const rim = new Box3();
   const point = new Vector3();
@@ -36,12 +54,12 @@ export function measurePortrait(root: Object3D) {
     }
   }
   const center = (rim.isEmpty() ? box : rim).getCenter(point);
-  return { skin, hair, box, scale, neckCx: center.x, neckCz: center.z };
+  return { skin, hair, box, scale, neckCx: center.x, neckCz: center.z, flux };
 }
 
 /** Tuck the complete open rim inside the closed mannequin neck. Keep the
  * transition below the chin and fade both the skin material and bone weights. */
-export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, girth: number, radius: (angle: number) => number) {
+export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, girth: number, radius: (angle: number) => number, flux = false) {
   const pos = geometry.getAttribute('position');
   const distance = new Float32Array(pos.count);
   const cx = socket.neckCenterX * girth;
@@ -53,17 +71,28 @@ export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, gir
     if (dy >= 0.045) continue;
     const dx = pos.getX(i) - cx;
     const dz = pos.getZ(i) - cz;
+    // The matched reference includes a strip of upper chest between the
+    // curls. Fade the tuck out across the hairline and leave the back rigid.
+    const hair = flux ? Math.max(MathUtils.smoothstep(Math.abs(dx), 0.046, 0.072),
+      1 - MathUtils.smoothstep(dz, -0.035, 0.01)) : 0;
+    // Let the front locks fall over the shoulders instead of through them.
+    const drape = 0.055 * hair * MathUtils.smoothstep(dz, 0.02, 0.085) * MathUtils.smoothstep(-dy, 0, 0.12);
+    distance[i] += hair * 0.05;
+    if (hair === 1) {
+      if (drape) pos.setZ(i, cz + dz + drape);
+      continue;
+    }
     const r = Math.hypot(dx, dz);
     if (r < 0.0001) continue;
     const edge = radius(Math.atan2(dz, dx));
     const jaw = MathUtils.smoothstep(dy, 0.005, 0.018) * MathUtils.smoothstep(r - edge, 0.012, 0.035);
     distance[i] += jaw * 0.05;
     const tuck = 1 - MathUtils.smoothstep(dy, -0.002, 0.009);
-    const blend = (1 - jaw) * (1 - MathUtils.smoothstep(dy, 0.003, 0.043));
+    const blend = (1 - hair) * (1 - jaw) * (1 - MathUtils.smoothstep(dy, 0.003, 0.043));
     const depth = dy - 0.009 * tuck;
     const target = edge * (0.82 + 0.18 * MathUtils.smoothstep(depth, -0.011, 0.001));
     const fit = MathUtils.lerp(r, target, blend) / r;
-    pos.setXYZ(i, cx + dx * fit, socket.neckWeldY + depth, cz + dz * fit);
+    pos.setXYZ(i, cx + dx * fit, socket.neckWeldY + MathUtils.lerp(depth, dy, hair), cz + dz * fit + drape);
   }
   pos.needsUpdate = true;
   geometry.setAttribute('aNeckRimDist', new BufferAttribute(distance, 1));

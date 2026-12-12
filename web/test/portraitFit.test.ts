@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Bone, BoxGeometry, Group, Matrix4, Mesh, Ray, SkinnedMesh, Vector3 } from 'three';
+import { Bone, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, Ray, SkinnedMesh, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MANNEQUIN_NECK_META } from '../src/avatar/mannequinNeckMeta.ts';
 import { bindPortraitNeck, fitNeckRim, measurePortrait } from '../src/avatar/portraitFit.ts';
@@ -23,6 +23,31 @@ test('a taller or longer Hair mesh cannot move or resize the face', () => {
   assert.equal(fitted.neckCx, original.neckCx);
   assert.equal(fitted.neckCz, original.neckCz);
   assert.ok(Math.abs(fitted.scale * fitted.box.getSize(new Vector3()).y - 0.275) < 1e-6);
+});
+
+test('a FLUX portrait uses the face for alignment and keeps long curls out of the neck joint', () => {
+  const geometry = new BufferGeometry().setFromPoints([
+    new Vector3(0, 0.21, 0), new Vector3(0.008, 0.06, 0.143), new Vector3(0.008, -0.063, 0.056),
+    new Vector3(0.12, -0.20, 0.09), new Vector3(0, -0.17, -0.15),
+  ]);
+  const mesh = new Mesh(geometry);
+  mesh.name = 'Front-matched_head_and_curls';
+  const { flux, box, scale, neckCx, neckCz } = measurePortrait(mesh);
+  assert.ok(flux);
+  assert.equal(scale, 1);
+  assert.ok(Math.abs(neckCx - 0.008) < 1e-6);
+  assert.ok(Math.abs(box.min.y + 0.063) < 1e-6);
+  const socket = MANNEQUIN_NECK_META.female;
+  geometry.translate(-neckCx, socket.neckWeldY - box.min.y, socket.neckCenterZ - neckCz);
+  const original = geometry.attributes.position.clone();
+  fitNeckRim(geometry, socket, 1, () => 0.055, flux);
+  const { position, aNeckRimDist } = geometry.attributes;
+  assert.equal(position.getX(3), original.getX(3));
+  assert.ok(position.getZ(3) > original.getZ(3));
+  assert.equal(position.getZ(4), original.getZ(4));
+  assert.ok(aNeckRimDist.getX(3) >= 0.045 && aNeckRimDist.getX(4) >= 0.045);
+  assert.ok(position.getY(2) < socket.neckWeldY);
+  assert.ok(position.array.every(Number.isFinite));
 });
 
 for (const gender of ['female', 'male'] as const) {
