@@ -119,22 +119,33 @@ def _measure(views):
 def _texture(sweep, rng, views, anchors, grid, tone):
     """Keep local strand detail, correcting broad light differences between views."""
     rgb = sweep.rgb.astype(np.float32)
-    light = cv2.GaussianBlur(rgb, (0, 0), 16)
-    detail = np.clip(rgb - light, -34, 36)
+    # Keep bright isolated fibres and the broad direction of the combing.
+    # A local exposure adjustment attenuates the photographer's overhead light
+    # without removing the softer changes in colour between clumps.
+    light = cv2.GaussianBlur(rgb, (0, 0), 23)
+    target = sweep.colour * .91
+    balanced = rgb * ((target + 13) / (light + 13))**.55
     height, width = 640, rgb.shape[1]
     t, u = np.mgrid[0:1:complex(height), -1:1:complex(width)]
     # Continue the colour and flow past the visible crest with fine strands.
     grain = np.zeros_like(u)
-    for size, strength in [(14, .09), (93, .12), (385, .16)]:
-        streak = rng.normal(size=(8, size)).astype(np.float32)
+    for size, strength in [(15, .12), (83, .12), (426, .18)]:
+        streak = rng.normal(size=(6, size)).astype(np.float32)
         grain += strength * cv2.resize(streak, (width, height), interpolation=cv2.INTER_CUBIC)
-    uv = np.stack([(u+1)*.5*(width-1), np.clip(t/.24, 0, 1)*255], axis=2).astype(np.float32)
-    visible = np.clip((.265 - t) / .135, 0, 1)[..., None]
-    close = cv2.remap(detail, uv, None, cv2.INTER_LINEAR)
+    # Map the photographed strands over the rising portion of the quiff. Sample
+    # across the sweep in head space, so the sideways motion is applied once.
+    x, y = cv2.resize(grid[..., :2], (width, height)).transpose(2, 0, 1)
+    column = (x - sweep.x[0]) / np.ptp(sweep.x)
+    progress = (y - y[0]) / np.maximum(1, y.max(0) - y[0])
+    uv = np.stack([column*(width-1), np.minimum(progress, 1)*255], axis=2).astype(np.float32)
+    close = cv2.remap(balanced.astype(np.float32), uv, None, cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_REFLECT_101)
+    visible = np.clip((.39 - t) / .17, 0, 1)
+    visible *= np.clip((np.minimum(column, 1-column) + .13)*4.2, 0, 1)
     # Preserve the darker central roots and let the sides blend into the crop.
-    fade = .31 * np.abs(u)**4 + .22*t
-    base = sweep.colour * (.92 + fade + .8 * grain)[..., None]
-    base += close * visible * .56
+    fade = .21 * np.abs(u)**6 + .20*t
+    base = sweep.colour * (.82 + fade + .72 * grain)[..., None]
+    base += (close - base) * visible[..., None] * .95
 
     # Extend the real hairline into the first few millimetres of the mesh.
     # This uses exactly the same camera as the neighbouring forehead.
@@ -155,9 +166,9 @@ def _texture(sweep, rng, views, anchors, grid, tone):
         roots += contribution[..., None] * source * balance
         weight += contribution
     roots /= np.maximum(1e-6, weight[..., None])
-    starts = (.075 + .20 * u**2) * np.clip(1 + .7*grain, .7, 1.3)
+    starts = (.061 + .19 * u**4) * np.clip(1 + .7*grain, .7, 1.3)
     amount = np.exp(-(t/starts)**2) * np.clip(weight*2, 0, 1)
-    edge = np.clip((abs(u)**3 + t**2) * 1.1 - .25, 0, 1)
+    edge = np.clip((abs(u)**6 + t**2) * 1.3 - .36, 0, 1)
     base += edge[..., None] * (tone * (1 + .3*grain[..., None]) - base)
     # At grazing angles a bright patch of temple can cover the entire side.
     # Ease the skin highlight into the same short crop as the base mesh.
@@ -167,9 +178,10 @@ def _texture(sweep, rng, views, anchors, grid, tone):
     base += rng.normal(0, 3.2, size=(height, width, 1))
     # Taper the density along the real growth direction. The individual
     # strands meet the scalp at slightly different heights at the temples.
-    reach = np.clip(t / (.055 + .31 * u**4), 0, 1)
-    exposure = np.clip((1 - abs(u)) / .22, 0, 1)
-    alpha = np.clip(1.25 * reach * exposure + .75 * grain - .16, 0, 1)
+    reach = np.clip(t / (.063 + .25 * u**6), 0, 1)
+    exposure = np.clip((1 - abs(u)) / .26, 0, 1)
+    fade_back = np.clip((.79 - t) / .26, 0, 1)
+    alpha = np.clip(1.6 * reach * exposure * fade_back + .68 * grain - .28, 0, 1)
     return Image.fromarray(np.dstack((base, alpha * 255)).clip(0, 255).astype(np.uint8))
 
 
@@ -182,9 +194,9 @@ def _grid(sweep, fitted):
         surface = LinearNDInterpolator(crown[:, [0, 2]], crown[:, 1])
     except QhullError:
         return None
-    v, u = np.mgrid[0:1:57j, -1:1:85j]
-    lateral = np.linspace(max(-73, sweep.x[0] - 20), min(73, sweep.x[-1] + 20), u.shape[1])
-    line = np.interp(lateral, sweep.x, sweep.root) + 2.0 - 20 * u[0]**6
+    v, u = np.mgrid[0:1:61j, -1:1:113j]
+    lateral = np.linspace(max(-73, sweep.x[0] - 23), min(73, sweep.x[-1] + 23), u.shape[1])
+    line = np.interp(lateral, sweep.x, sweep.root) - 1 - 20 * u[0]**6
     line += (1 - u[0]**2) * (.6 * np.sin(.93 * lateral) + .43 * np.cos(1.7 * lateral))
     # Find the front intersection of the measured hairline with the skull.
     z_scan = np.arange(15, 161, dtype=float)
@@ -195,24 +207,29 @@ def _grid(sweep, fitted):
 
     side = np.maximum(0, 1 - u**2)
     flow = np.sin(np.pi * v)
-    x = lateral * (1 - .06 * v) + sweep.drift * flow**.75 * side
-    travel = np.maximum(60, front + 14)
+    x = lateral * (1 - .06 * v) + sweep.drift * flow**.82 * side
+    travel = np.maximum(60, front + 14 * side)
     z = front - travel * v
     scalp = surface(x, z)
     if not np.isfinite(scalp).all():
         return None
-    # A rounded rise at the front and a long taper back down towards the crown.
-    peak = np.interp(.87 * lateral, sweep.x, sweep.top)
+    # Follow the lower skull on either side while keeping the lifted crest
+    # broad over the forehead. Measure its height where the hair lands after
+    # sweeping sideways, since the skull drops towards the temples.
+    peak = np.interp(.64 * lateral, sweep.x, sweep.top)
     depth = np.clip(front - sweep.crest, 51, 125)
-    height = np.clip(peak - surface(lateral, depth) + 5.4, 8, 39)
-    profile = (1 - np.exp(-v/.078)) * np.exp(-((front - z - sweep.crest)/43)**2)
-    ridge = np.sin(38*u + 3*np.sin(v*10+u*6)) + .52*np.sin(78*u + 8*v)
-    lift = (height + .93 * ridge) * profile * (1 - u**4)**1.43
-    y = scalp + lift - 2
+    crest_x = lateral + .68 * sweep.drift * side[0]
+    height = np.clip(peak - surface(crest_x, depth) + 6.5, 6, 43)
+    profile = (1 - np.exp(-v/.085)) * np.exp(-((front - z - sweep.crest)/45)**2)
+    wave = u + .036*np.sin(8*u + 5*v) + .028*np.cos(6*u - 9*v)
+    ridge = 2.1*np.sin(15*wave + 5*v) + .78*np.sin(43*wave) + .6*np.sin(82*u - 8*v)
+    lift = (height + ridge) * profile * (1 - u**6)**1.05
+    x += (8.5 * u + 2.3 * np.sin(11*wave + v*9)) * side * profile
+    y = scalp + lift - 2 - 4 * np.clip((v - .45) / .2, 0, 1)
     # Roll away from the head before brushing backwards. Bury the ends of the
     # surface below the skin at the roots and outer edges.
     falloff = np.exp(-((v - .135)/.155)**2)
-    z += 17 * (1 - np.exp(-v/.055)) * falloff * side**1.5
+    z += (14 + ridge) * (1 - np.exp(-v/.055)) * falloff * side
     z += (.95*ridge*side - 3.4) * np.exp(-v/.065)
     if not (np.isfinite(x).all() and np.isfinite(y).all() and np.isfinite(z).all()):
         return None
@@ -245,7 +262,9 @@ def _strands(grid, uv, rng):
     dy = np.gradient(grid, axis=0)
     normals = np.cross(dx, dy)
     normals /= np.maximum(1e-6, np.linalg.norm(normals, axis=2, keepdims=True))
-    for count, thickness, steps, width in [(50, .023, 18, 4), (92, .0013, 12, 2)]:
+    # The first pass adds narrow rounded groups, the second isolated strands.
+    # Half widths are fractions of the full surface width.
+    for count, thickness, steps, width in [(122, .0038, 14, 3), (185, .0011, 15, 2)]:
         t, w = np.mgrid[0:1:complex(steps), -1:1:complex(width)]
         patches = _faces(steps, width)
         for i in range(count):
@@ -257,11 +276,11 @@ def _strands(grid, uv, rng):
                 continue
             pos = _along_surface(grid, u * (cols-1), v * (rows-1))
             n = _along_surface(normals, u * (cols-1), v * (rows-1))
-            lift = np.sin(t*np.pi) * rng.uniform(1, 2.6 if width > 2 else 3.1)
+            lift = np.sin(t*np.pi) * rng.uniform(1, 2.6 if width > 2 else 4.1)
             lift *= 1 - (2*u - 1)**4
             lift -= 1
             if width > 2:
-                lift -= w**2 * 1.5
+                lift -= w**2 * .42
             vertices.append((pos + n * lift[..., None]).reshape(-1, 3))
             coords.append(np.column_stack([u.ravel(), 1-v.ravel()]))
             faces.append(patches + offset)

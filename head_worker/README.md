@@ -44,7 +44,9 @@ Use one clear front photo. For more detail around the temples and jaw, add two v
 
 [head_pipeline.py](head_pipeline.py) uses the same reference head for all body types. With a clear front photo and a turned view, [portrait_camera.py](portrait_camera.py) estimates the position of each camera and matches the same features across the photos to estimate depth. It uses the 35 mm equivalent focal length when available and assumes 35 mm otherwise. Camera metadata stays out of the exported file. A single photo or several similar front views use a more conservative depth estimate.
 
-The worker reduces lighting differences before blending the photos. The front view supplies the eyes and mouth. The side views supply the cheeks and temples. [short_hair.py](short_hair.py) adds a separate 3D layer when it can measure a raised, swept top and cropped sides. Longer hair uses a draped layer that ends above the neck joint. The back of the skull, ears, hidden hair and areas outside the photos are approximations. Glasses and other accessories may appear in the surface colour.
+The worker reduces lighting differences before blending the photos. The front view supplies the eyes and mouth. The side views supply the cheeks and temples. A close phone shot gets a perspective correction around the eyes, nose and chin. The worker adds small reflections to open eyes and adjusts the corners of a closed mouth to match the photo.
+
+[short_hair.py](short_hair.py) adds a separate 3D layer with individual strands when it can measure a raised, swept top and cropped sides. Longer hair uses a draped layer that ends above the neck joint. The back of the skull, ears, hidden hair and areas outside the photos are approximations. Glasses and other accessories may appear in the surface colour.
 
 The reference landmarks and texture layout are calibrated for `DefaultHead_male_Mesh` in `male_realistic.glb`. When replacing that asset, check the landmarks and texture layout as well as the neck fit. The browser reads the `features` field on the portrait mesh for eye and mouth centres in metres.
 

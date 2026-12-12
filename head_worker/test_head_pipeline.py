@@ -157,6 +157,54 @@ class HeadTests(unittest.TestCase):
         np.testing.assert_allclose(vertices, repeated[2])
         self.assertTrue(np.isfinite(head._camera(view, anchors, vertices)).all())
 
+    def test_refined_surface_preserves_neck_seams_and_eye_separation(self):
+        view = sample_view()
+        _, _, original, _ = head._fit([view], head._hair(view))
+        wider = head.NEUTRAL.copy()
+        wider[:, 0] *= 1.15
+        fitted = original.copy()
+        head._refine_surface(fitted, wider)
+        self.assertTrue(np.isfinite(fitted).all())
+        self.assertGreater(np.max(abs(fitted - original)), 1)
+        rim = original[:, 1] < 7
+        np.testing.assert_array_equal(fitted[rim], original[rim])
+        eyes = (abs(original[:, 1]-150) < 15) & (original[:, 2] > 115)
+        np.testing.assert_allclose(fitted[eyes, 1], original[eyes, 1], rtol=0, atol=1e-7)
+        centers = eyes & (abs(abs(original[:, 0])-34) < 3)
+        self.assertTrue(centers.any())
+        np.testing.assert_allclose(fitted[centers, 0], original[centers, 0], atol=.25)
+        _, index, inverse = np.unique(original, axis=0, return_index=True, return_inverse=True)
+        np.testing.assert_allclose(fitted, fitted[index][inverse])
+
+    def test_lip_curve_follows_both_corners_only_for_a_closed_mouth(self):
+        view = sample_view()
+        anchors = head.NEUTRAL.copy()
+        view.points[14] = view.points[13]
+        view.points[61, 1] -= 3
+        view.points[291, 1] += 2
+        vertices = anchors.copy()
+        head._match_lips(view, vertices, anchors)
+        np.testing.assert_allclose(vertices, anchors)
+        self.assertGreater(anchors[head.IDS.index(61), 1], 74)
+        self.assertLess(anchors[head.IDS.index(291), 1], 74)
+        view.points[14, 1] += 9
+        before = vertices.copy()
+        head._match_lips(view, vertices, anchors)
+        np.testing.assert_array_equal(vertices, before)
+
+    def test_reflection_stays_on_the_open_eye(self):
+        view = sample_view()
+        view.points[468:473, :2] = [[146, 162], [152, 162], [146, 156], [140, 162], [146, 168]]
+        pixels = np.array([[144.4, 161.1], [144, 149], [144, 172], [113, 162]])
+        color = np.full((len(pixels), 3), 60.)
+        head._eye_light(view, pixels, color)
+        self.assertGreater(color[0, 0], 95)
+        np.testing.assert_array_equal(color[1:], 60)
+        view.points[159] = view.points[145]
+        before = color.copy()
+        head._eye_light(view, pixels, color)
+        np.testing.assert_array_equal(color, before)
+
     def test_ear_texture_does_not_copy_the_background(self):
         view = sample_view()
         view.rgb[:] = (0, 255, 0)

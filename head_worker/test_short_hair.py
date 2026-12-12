@@ -54,6 +54,15 @@ class ShortHairTests(unittest.TestCase):
         self.assertGreater(mesh.bounds[1, 1], fitted[:, 1].max()/1000 + .003)
         self.assertLess(mesh.bounds[1, 1], .32)
         self.assertGreater(mesh.bounds[1, 2], .095)
+        # A raised centre alone gives a pointed silhouette. The high part
+        # should stay broad over the forehead, with a shorter drop on the sides.
+        x, y, z = mesh.vertices.T
+        crest = (y > y.max() - .015) & (z > .065)
+        self.assertLess(x[crest].min(), -.035)
+        self.assertGreater(x[crest].max(), .035)
+        alpha = np.asarray(mesh.visual.material.baseColorTexture)[:, :, 3]
+        self.assertGreater(np.mean(alpha[80:220, 180:460]), 240)
+        self.assertLess(np.mean(alpha[:, [0, -1]]), 10)
         repeat = short_hair.build_short_hair([view], fitted, anchors, hair)
         np.testing.assert_array_equal(mesh.vertices, repeat.vertices)
         np.testing.assert_array_equal(mesh.visual.material.baseColorTexture,
