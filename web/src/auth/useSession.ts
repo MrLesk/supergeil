@@ -2,10 +2,11 @@ import { useAuth0 } from '@auth0/auth0-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AUTH0_ENABLED, AUTH0_LOCAL_ORIGIN } from '../config';
 import { LOCAL_SIGN_IN, localSignInTarget } from './localSignIn';
+import { sessionToken } from './sessionToken';
 
 /** Who is using the mirror: a visitor in the demo studio, or a signed-in user. */
 export type Session =
-  | { kind: 'demo' }
+  | { kind: 'demo'; expired?: boolean }
   | { kind: 'user'; userId: string; email: string };
 
 /**
@@ -13,8 +14,9 @@ export type Session =
  * Sign-in and sign-out both leave the page for Auth0 and come back, so the app always restarts with a fresh session.
  */
 function useAuth0Session() {
-  const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout, getIdTokenClaims } = useAuth0();
+  const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout, getIdTokenClaims, getAccessTokenSilently } = useAuth0();
   const [startError, setStartError] = useState<string | null>(null);
+  const [expiredUser, setExpiredUser] = useState<string>();
 
   const signIn = useCallback(async () => {
     setStartError(null);
@@ -30,7 +32,7 @@ function useAuth0Session() {
   useEffect(() => {
     if (isLoading || location.origin !== AUTH0_LOCAL_ORIGIN || location.search || location.hash !== LOCAL_SIGN_IN) return;
     window.history.replaceState({}, document.title, location.pathname);
-    if (!isAuthenticated && !error) void signIn();
+    if (!error) void signIn();
   }, [isLoading, isAuthenticated, error, signIn]);
 
   // A failed sign-in leaves "?error=…" in the address bar. Remove it, so a page reload does not show the old error again.
@@ -38,18 +40,23 @@ function useAuth0Session() {
     if (error) window.history.replaceState({}, document.title, window.location.pathname);
   }, [error]);
 
-  // useCallback keeps this the same function on every render, so an effect that uses it does not run again and again.
+  // The SDK shares concurrent renewal requests. Never send its access token
+  // in place of the ID token expected by this API.
   const getIdToken = useCallback(async () => {
-    const claims = await getIdTokenClaims();
-    if (!claims) throw new Error('Nobody is signed in.');
-    // __raw is the token as Auth0 signed it. The server checks that signature.
-    return claims.__raw;
-  }, [getIdTokenClaims]);
+    if (!user?.sub) throw new Error('Nobody is signed in.');
+    try {
+      return await sessionToken(user.sub, getIdTokenClaims, () =>
+        getAccessTokenSilently({ cacheMode: 'off', timeoutInSeconds: 8 }));
+    } catch (reason) {
+      setExpiredUser(user.sub);
+      throw reason;
+    }
+  }, [user?.sub, getIdTokenClaims, getAccessTokenSilently]);
 
-  const session: Session = isAuthenticated && user?.sub
+  const session: Session = isAuthenticated && user?.sub && user.sub !== expiredUser
     // Some sign-in methods give no email address. Then show the name instead.
     ? { kind: 'user', userId: user.sub, email: user.email ?? user.name ?? 'your account' }
-    : { kind: 'demo' };
+    : { kind: 'demo', expired: Boolean(expiredUser) };
 
   return {
     /** True while Auth0 restores the session or finishes a sign-in. Show nothing user-specific until it is false. */

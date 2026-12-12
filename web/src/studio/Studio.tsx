@@ -87,6 +87,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     moveCamera({});
   };
   const [notice, setNotice] = useState<string | null>(null);
+  const sessionExpired = session.kind === 'demo' && session.expired;
+  useEffect(() => {
+    if (sessionExpired) setNotice('Sign in again to open your saved wardrobe. You can still use the demo.');
+  }, [sessionExpired]);
   const advice = useRef<{ suggestions: CriticSuggestions; focused: CriticId } | null>(null);
   useEffect(() => {
     if (!notice) return;

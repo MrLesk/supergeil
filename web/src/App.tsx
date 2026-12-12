@@ -30,7 +30,7 @@ type Load =
  * - the saved backdrop choice, so the mirror does not open with one backdrop and then jump to another
  */
 function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile' | 'savedMood'>) {
-  const { getIdToken, onSignIn, onSignOut } = props;
+  const { getIdToken, onSignOut } = props;
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   // "Try again" raises this number, which runs the effect below again.
   const [attempt, setAttempt] = useState(0);
@@ -61,16 +61,16 @@ function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile' | 'savedMood
 
   if (load.status === 'loading') return <Splash />;
   if (load.status === 'failed') {
+    if (load.signedOut) {
+      return <Studio {...props} key="demo" session={{ kind: 'demo', expired: true }} savedBodyProfile={null} savedMood={null} />;
+    }
     return (
       <div className="kit-splash sg-neutral">
         <div className="kit-notice" role="alert">
           <p className="kit-notice__text">
-            {load.signedOut ? 'Your sign-in has ended.' : 'Your details did not load. Check that the Supergeil server is running.'}
+            Your details did not load. Check that the Supergeil server is running.
           </p>
-          {load.signedOut && props.signInError && <p role="alert">{props.signInError}</p>}
-          {load.signedOut
-            ? <Button onClick={() => void onSignIn()}>Sign in</Button>
-            : <Button onClick={tryAgain}>Try again</Button>}
+          <Button onClick={tryAgain}>Try again</Button>
           <TextButton tone="quiet" onClick={onSignOut}>Sign out</TextButton>
         </div>
       </div>
@@ -88,5 +88,5 @@ export function App() {
 
   const studioProps = { session, signInError, onSignIn: signIn, onSignOut: signOut, getIdToken };
   // The demo studio has no user, so there is nothing to load from the server.
-  return session.kind === 'user' ? <SignedInStudio {...studioProps} /> : <Studio {...studioProps} savedBodyProfile={null} savedMood={null} />;
+  return session.kind === 'user' ? <SignedInStudio key={session.userId} {...studioProps} /> : <Studio {...studioProps} savedBodyProfile={null} savedMood={null} />;
 }

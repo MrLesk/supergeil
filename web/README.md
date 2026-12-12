@@ -8,6 +8,8 @@ The website works without sign-in when the root `.env` file is absent or either 
 
 Use an Auth0 Single Page Application. Set **Allowed Callback URLs**, **Allowed Logout URLs** and **Allowed Web Origins** to the exact page origin, normally `http://localhost:5173`. The app uses Auth0’s hosted login. API keys belong only on the server.
 
+The mirror checks the ID token before sending account requests. If the token expires within a minute, the app asks Auth0 to renew it once. If the session has ended, the mirror opens the demo. Sign in again to restore the saved wardrobe.
+
 If you open a development preview at a different local address, **Sign in** first checks that the registered site serves the Supergeil web manifest. Sign-in starts and finishes on that site. If another project owns the port, the preview keeps the demo open and explains the conflict.
 
 To develop on a different port, register the new address in all three Auth0 settings, set `AUTH0_LOCAL_ORIGIN` to that address in the root `.env` and start Vite on that port. For example, use `http://localhost:5180` with `npm run dev --prefix web -- --port 5180`. Run the API separately with `npm start --prefix server`. Hosted sites and production builds continue using the page’s own address.
