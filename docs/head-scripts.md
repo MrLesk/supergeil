@@ -2,7 +2,7 @@
 
 Run the commands from the Supergeil project directory. Start with one front portrait, or add left and right three-quarter portraits of the same person.
 
-The [FLAME + FLUX option in Edit avatar](../head_worker/README.md#flame--flux) runs the full three-photo curl workflow below with the generated front view as its reference. Use **Open .glb** in the same editor to preview a finished front-matched or refined head locally. Use the individual scripts when you want to inspect and approve the reference before continuing.
+The [FLAME + FLUX option in Edit avatar](../head_worker/README.md#flame--flux) fits hair from the three photos and uses the generated front view as its reference. Use **Open .glb** in the same editor to preview a finished front-matched or refined head locally. Use the individual scripts when you want to inspect and approve the reference before continuing.
 
 ## Fit a head from the original photos
 
@@ -35,10 +35,10 @@ The final face normalization prompt takes one or more reference photos together 
 
 ```sh
 .venv/bin/python head_pipeline.py build front.jpg left.jpg right.jpg \
-  --hair curls --blend-seams -o head-with-curls.glb
+  --hair photo --blend-seams -o head-with-photo-hair.glb
 ```
 
-The `curls` preset adds a scalp cap and layered locks as a separate mesh. Use it as the starting geometry for image generation. `--blend-seams` feathers the photographic texture into a skin-tone field extended across the scalp and neck. Both options also work with `--normalize` or saved `--texture` inputs.
+Install the mesh and segmentation dependencies below before using `--hair photo`. The fitted cameras project each photo's hair mask onto the head. If fewer than two views show enough hair, the fit proceeds without a separate hair mesh. The old `--hair curls` preset is still available by explicit request on the command line. `--blend-seams` blends the photographed skin into the scalp and neck.
 
 ## Refine the hair and skin with image generation
 
@@ -55,12 +55,12 @@ curl -fL 'https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfi
 Run the refinement with the front photo first and match the left and right photos to the direction the face points in each image.
 
 ```sh
-.venv/bin/python head_imagegen.py head-with-curls.glb \
+.venv/bin/python head_imagegen.py head-with-photo-hair.glb \
   --guides flux-views --photos front.jpg facing-left.jpg facing-right.jpg \
   -o head-imagegen.glb --preview head-imagegen-preview.png
 ```
 
-The script renders three views, edits them with local FLUX, and aligns the edits to the fitted face. The hair silhouettes determine a new 3D volume, and pixels from the edits supply its colors. A localized lighting correction from the edits is baked into the skin texture around the face. The rear volume is estimated using the scalp and available views. To rerun the bake while keeping the same FLUX edits, reuse the same input GLB and guides directory and omit `--photos`.
+The script renders three views, edits them with local FLUX, and aligns the edits to the fitted face. It keeps the hair shape and colour measured in the photos and blends the skin lighting near the face edges. The rear volume is estimated using the scalp and available views. Use a fresh guides directory for each person. To reuse edits for the same input GLB, keep the same guides directory and omit `--photos`.
 
 ## Match an approved FLUX front reference
 
@@ -73,18 +73,20 @@ Use the native 512×512 front reference and the GLB with the FLUX hair. The scri
 
 The script saves front and turned renders from the exported GLB and reports color error against the reference. The pixel match is measured on the hair and skin foreground. Reproducing the front view uses the saved camera and the GLB's baked lighting material. The turned shape is estimated from the earlier 3D depth and available reference views.
 
-## Refine curls in the turned views
+Check `refineHair` in the output metrics. If it is false, this GLB is the finished head. The script rounds the exposed neck, estimates the back from the fitted head and softens the outside edge of the mask. Only run the next two stages when loose hair is visible on both sides of the jaw.
+
+## Refine loose hair in the turned views
 
 ```sh
 .venv/bin/python head_side_refine.py head-front-match.glb \
   --sides flux-left.png flux-right.png -o head-side-refined.glb
 ```
 
-Give the script an approved front-matched GLB and both of its native 512×512 FLUX turn references. It aligns each turn using facial landmarks, uses the silhouettes to constrain curl depth, and projects the side colors onto a higher-resolution rear texture. Wider turns reuse detail from the outer curl bands. The front texture and the front outline are preserved.
+Give the script an approved front-matched GLB and both of its native 512×512 FLUX turn references. It aligns each turn using facial landmarks, uses the silhouettes to constrain hair depth, and projects the side colors onto a higher-resolution rear texture. Wider turns reuse detail from the outer strands. The front texture and the front outline are preserved.
 
 The script compares the original and new GLBs at the saved front camera before writing the result. It also writes a comparison PNG and reports the number of changed front pixels. The two sides guide the shape and color. The back is estimated.
 
-## Add curl detail to the profiles and back
+## Add hair detail to the profiles and back
 
 ```sh
 .venv/bin/python head_hair_detail.py head-side-refined.glb \
@@ -92,6 +94,6 @@ The script compares the original and new GLBs at the saved front camera before w
   -o head-hair-detail.glb
 ```
 
-The script renders the approved head at 60° left, 60° right, and straight back. Local FLUX edits each render with the matching style reference. The script uses the profile outlines to refine curl depth and smooths abrupt changes in neck depth that can stretch the skin when turned. It projects visible curls and exposed side skin onto the rear texture. The rear appearance is estimated from the available photos.
+The script renders the approved head at 60° left, 60° right, and straight back. Local FLUX edits each render with the matching style reference. The script uses the profile outlines to refine hair depth and smooths abrupt changes in neck depth that can stretch the skin when turned. It projects visible strands and exposed side skin onto the rear texture. The rear appearance is estimated from the available photos.
 
 To reuse the generated guides, keep `left-flux.png`, `right-flux.png`, and `back-flux.png` in the guides directory and omit `--style-views`. The output includes a before-and-after comparison and a pixel check at the saved front camera.

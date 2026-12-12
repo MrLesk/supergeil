@@ -26,16 +26,15 @@ VIEWS = (('left', -60), ('right', 60), ('back', 180))
 REAR_DETAIL = 3
 PROMPT = (
     'Retouch image 1, the 3D head render, in precisely the same camera angle, crop and location. '
-    'Replace the smeared, flat hair texture with sharply resolved loosely spiraling dark chestnut curls. '
-    'Use image 2 only as a reference for the same hairstyle, curl diameter, warm brown hair color and lighting. '
-    'Keep the original outer hairstyle silhouette, volume and the position of the curls. '
-    'Distinct locks and fine strands with natural brown highlights and shadowed gaps. No horizontal bands. '
+    'Use image 2 as the reference for this person’s hair colour, texture, length, part, hairline and density. '
+    'Sharpen existing strands within the original hair silhouette. Preserve the cut, volume and exposed scalp. '
+    'Keep the natural shading and lighting. No new hair or horizontal bands. '
     'Keep the charcoal background uniform, smooth, and in the same position. '
 )
-PROFILE_PROMPT = 'Leave her original face and bare neck exactly as in image 1. Keep the same turned pose and gaze.'
+PROFILE_PROMPT = 'Leave the face and neck exactly as in image 1. Keep the same turned pose and gaze.'
 BACK_PROMPT = (
-    'This is the back of her head, facing directly away from the viewer. Show only the back of the hair, '
-    'with no face or facial features. Cover the back of the scalp with long individual loose curls from crown to ends.'
+    'This is the back of the same head, facing directly away. Follow the existing neckline and hair length. '
+    'Show only the rear view without facial features.'
 )
 
 

@@ -55,12 +55,12 @@ export const EXPLAINER_BUBBLES = {
   },
   fluxFace: {
     title: 'Creating three views',
-    text: 'Local FLUX adds long brown curls and blends the face edges. This can take several minutes.',
+    text: 'Local FLUX matches the hair in your photos and blends the face edges. This can take several minutes.',
     place: 'build',
     kind: 'step',
   },
   fluxHair: {
-    title: 'Refining the curls',
+    title: 'Refining the sides and back',
     text: 'FLUX estimates the sides and back. The worker checks that the front stays the same.',
     place: 'build',
     kind: 'step',

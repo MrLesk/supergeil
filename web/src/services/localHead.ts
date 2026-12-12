@@ -3,7 +3,7 @@
 const GLTF = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
 const BINARY_CHUNK = 0x004e4942;
-const HEAD_MESHES = new Set(['SupergeilPhotorealHead', 'Portrait', 'Front-matched head and curls']);
+const HEAD_MESHES = new Set(['SupergeilPhotorealHead', 'Portrait', 'Front-matched head', 'Front-matched head and curls']);
 
 export async function isLocalHead(file: Blob): Promise<boolean> {
   if (file.size < 28 || file.size > 128 * 1024 * 1024) return false;

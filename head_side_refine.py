@@ -139,7 +139,7 @@ def reshape_curls(mesh, xy, hair, skin, guides):
     # introduces a steep ramp whose front image stretches when turned.
     core = (hair_grid > .7) & (extent > 9)
     if not core.any():
-        raise PreviewError('The approved front did not contain enough visible hair.')
+        return  # Keep the measured depth for very thin patches of hair.
     core_weights = core * np.clip((extent-9)/12, 0, 1)
     levels = []
     for side in (cols < SIZE/2, cols >= SIZE/2):
@@ -226,7 +226,7 @@ def outer_span(hair, direction, center):
     span_by_row = [(y, np.quantile(xs[row], [.03, .97]))
                    for y, row in enumerate((hair > .40) & (xs > 0)) if np.count_nonzero(row) >= 12]
     if not span_by_row:
-        raise PreviewError('A side reference did not contain a visible curl band.')
+        return None
     rows = np.array([y for y, _ in span_by_row])
     spans = np.array([span for _, span in span_by_row])
     return np.column_stack([gaussian_filter1d(np.interp(np.arange(SIZE), rows, edge), 6) for edge in spans.T])
@@ -236,6 +236,9 @@ def profile_coordinates(screen, model_hair, guide, direction):
     source = outer_span(model_hair, direction, SIZE/2)
     center = (np.array([SIZE/2, SIZE/2]) @ guide.transform[:, :2].T + guide.transform[:, 2])[0]
     target = outer_span(guide.hair, direction, center)
+    if source is None or target is None:
+        # A cropped side or asymmetric cut may have no hair to project here.
+        return screen, 0
     inner, outer = (np.interp(screen[:, 1], np.arange(SIZE), edge) for edge in source.T)
     position = (direction*(screen[:, 0]-SIZE/2)-inner) / np.maximum(outer-inner, 12)
     ref_y = screen @ guide.transform[1, :2] + guide.transform[1, 2]

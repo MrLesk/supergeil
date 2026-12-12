@@ -23,10 +23,9 @@ export function measurePortrait(root: Object3D, heightCm = 180) {
     box.union(geometry.boundingBox!.clone().applyMatrix4(node.matrixWorld));
   });
   if (box.isEmpty()) throw new Error('Portrait is missing its head mesh');
-  // The FLUX export is one surface in metres. Its lowest point is a curl,
-  // and its back is hair. Find the nose on the central front of the fitted
-  // FLAME face and use it to locate the neck independently of the curls.
-  const flux = skin.length === 1 && skin[0].name.replaceAll('_', ' ') === 'Front-matched head and curls';
+  // Both generations of FLUX heads are one surface in metres. Use the
+  // nose to locate the neck independently of the length of the hair.
+  const flux = skin.length === 1 && /^Front-matched head( and curls)?$/.test(skin[0].name.replaceAll('_', ' '));
   if (flux) {
     const mesh = skin[0];
     const pos = mesh.geometry.getAttribute('position');

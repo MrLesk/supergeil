@@ -16,7 +16,7 @@ const BUILD_STATUS_LINES = [
 const FLUX_STATUS_LINES = [
   'Checking all three photos',
   'Fitting the FLAME head',
-  'Creating the face and curls with FLUX',
+  'Matching your face and hair with FLUX',
   'Refining the sides and back with FLUX',
 ];
 

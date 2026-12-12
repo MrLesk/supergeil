@@ -30,7 +30,7 @@ test('a FLUX portrait follows profile height while the chin stays clear of the n
     new Vector3(0, 0.21, 0), new Vector3(0.008, 0.06, 0.143),
     new Vector3(0.008, -0.015, 0.12), new Vector3(0.12, -0.25, 0.09),
   ]));
-  mesh.name = 'Front-matched head and curls';
+  mesh.name = 'Front-matched head';
   for (const [height, expected] of [[100, 1.14], [165, 180 / 165], [180, 1], [250, 0.98]]) {
     const { box, scale } = measurePortrait(mesh, height);
     assert.equal(scale, expected);

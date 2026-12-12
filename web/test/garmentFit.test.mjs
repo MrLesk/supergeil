@@ -52,6 +52,21 @@ function checkGap(panel, inner, lo, hi, girth, minimum) {
   assert.ok(count > 100);
 }
 
+// The back of a sleeve can look very wide on a turn even when its
+// straight-on width is correct. Compare at the same upper-arm height.
+function shoulderExtent(meshes) {
+  const angle = 40 * Math.PI / 180;
+  let extent = -Infinity;
+  for (const mesh of meshes) {
+    const pos = mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getY(i) - 1.30) > 0.010) continue;
+      extent = Math.max(extent, Math.abs(pos.getX(i))*Math.cos(angle) - pos.getZ(i)*Math.sin(angle));
+    }
+  }
+  return extent;
+}
+
 function checkArmholes(panels) {
   const seam = new Map();
   for (const { mesh, pristinePos } of panels) {
@@ -140,6 +155,11 @@ for (const gender of ['female', 'male']) {
       checkArmholes(tee);
       checkArmholes(knit);
       checkArmholes(coat);
+      const shoulder = shoulderExtent([mannequin.getObjectByName('MannequinBody')]);
+      const knitEdge = shoulderExtent(knit.map(panel => panel.mesh));
+      const coatEdge = shoulderExtent(coat.map(panel => panel.mesh));
+      assert.ok(shoulder < knitEdge && knitEdge < coatEdge, 'the two sleeves must clear the upper arm');
+      assert.ok(coatEdge - shoulder < 0.030, 'excess fabric behind the shoulder on a turn');
       const arm = body.arm.at(1.10), sweater = long.arm.at(1.10), jacket = layered.arm.at(1.10);
       assert.ok(sweater.right > arm.right && jacket.right > sweater.right);
       assert.ok(jacket.back < sweater.back && jacket.front > sweater.front);

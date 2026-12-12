@@ -53,8 +53,11 @@ class FluxHeadTests(unittest.TestCase):
             self.assertTrue(output.is_relative_to(self.uploads))
             if script.name == "head_pipeline.py":
                 self.assertEqual(args[1:4], ["front.jpg", "right.jpg", "left.jpg"])
+                self.assertEqual(args[4:6], ["--hair", "photo"])
             else:
                 self.assertTrue(args[0].is_file())
+            if script.name == "head_front_match.py":
+                output.with_name("matched-metrics.json").write_text('{"refineHair":true}')
             if script.name == "head_imagegen.py":
                 self.assertEqual(args[4:7], ["front.jpg", "right.jpg", "left.jpg"])
             if script.name == "head_hair_detail.py":
@@ -70,6 +73,22 @@ class FluxHeadTests(unittest.TestCase):
         self.assertEqual(result["neckSkinHex"], "#bf9079")
         self.assertLessEqual(result["timings"]["previewSeconds"], result["timings"]["totalSeconds"])
         self.assertEqual(Path(result["headGlbPath"]).read_bytes(), b"head_hair_detail.py")
+        self.assertEqual(list(self.uploads.iterdir()), [])
+
+    def test_compact_or_absent_hair_finishes_after_the_front_match(self):
+        scripts = []
+
+        def run(script, *args):
+            scripts.append(script)
+            if script == "head_front_match.py":
+                args[-1].with_name("matched-metrics.json").write_text('{"refineHair":false}')
+            args[-1].write_bytes(script.encode())
+
+        with patch.object(flux, "_run", side_effect=run):
+            result = self.build()
+        self.assertEqual(scripts, ["head_pipeline.py", "head_imagegen.py", "head_front_match.py"])
+        self.assertEqual(self.steps, [0, 1, 2])
+        self.assertEqual(Path(result["headGlbPath"]).read_bytes(), b"head_front_match.py")
         self.assertEqual(list(self.uploads.iterdir()), [])
 
     def test_rejects_repeated_sides_before_starting_flux(self):
@@ -91,6 +110,8 @@ class FluxHeadTests(unittest.TestCase):
         def run(script, *args):
             if script == "head_hair_detail.py":
                 raise flux.PortraitError("flux_failed", "Interrupted")
+            if script == "head_front_match.py":
+                args[-1].with_name("matched-metrics.json").write_text('{"refineHair":true}')
             args[-1].write_bytes(script.encode())
 
         with patch.object(flux, "_run", side_effect=run), self.assertRaises(flux.PortraitError):

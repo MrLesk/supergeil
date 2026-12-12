@@ -1,6 +1,7 @@
-"""Run the optional local FLAME fit and FLUX curl refinements for one avatar."""
+"""Fit the current person's head and hair locally with FLAME and FLUX."""
 
 from importlib.util import find_spec
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -68,18 +69,24 @@ def build_flux_head(work_dir: Path, files: dict[str, str], progress):
         base, edited, matched, sides, final = (
             stage / f"{name}.glb" for name in ("base", "edited", "matched", "sides", "final")
         )
-        _run("head_pipeline.py", "build", *photos, "--hair", "curls", "--blend-seams", "-o", base)
-        progress(2, "Creating the face and curls with FLUX")
+        _run("head_pipeline.py", "build", *photos, "--hair", "photo", "--blend-seams", "-o", base)
+        progress(2, "Matching your face and hair with FLUX")
         guides = stage / "views"
         _run("head_imagegen.py", base, "--guides", guides, "--photos", *photos, "-o", edited)
         front, left, right = (guides / f"{role}-generated.png" for role in ROLES)
         _run("head_front_match.py", edited, front, "--sides", left, right, "-o", matched)
-        _run("head_side_refine.py", matched, "--sides", left, right, "-o", sides)
-        preview = sides.replace(stage / "preview.glb")
-        preview_seconds = round(time.perf_counter() - start, 3)
-        progress(3, "Refining the sides and back with FLUX", preview_skin=skin)
-        _run("head_hair_detail.py", preview, "--guides", stage / "detail",
-             "--style-views", left, right, front, "-o", final)
+        metrics = json.loads((stage / "matched-metrics.json").read_text())
+        if metrics["refineHair"]:
+            _run("head_side_refine.py", matched, "--sides", left, right, "-o", sides)
+            preview = sides.replace(stage / "preview.glb")
+            preview_seconds = round(time.perf_counter() - start, 3)
+            progress(3, "Refining the sides and back with FLUX", preview_skin=skin)
+            _run("head_hair_detail.py", preview, "--guides", stage / "detail",
+                 "--style-views", left, right, front, "-o", final)
+        else:
+            # A bare scalp needs no invented strands or extra image edits.
+            preview_seconds = round(time.perf_counter() - start, 3)
+            final = matched
         path = final.replace(work_dir / "head.glb")
     finally:
         shutil.rmtree(stage)

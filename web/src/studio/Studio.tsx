@@ -579,7 +579,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         />
         {(notice || voiceCaption || interimHead) ? (
           <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">
-            {notice ?? voiceCaption ?? 'Preview · Refining the curls…'}
+            {notice ?? voiceCaption ?? 'Preview · Refining the sides and back…'}
           </StatusCaption>
         ) : null}
         <div className="mirror-tools sg-chrome" role="group" aria-label="Mirror controls">

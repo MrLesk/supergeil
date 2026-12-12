@@ -30,6 +30,7 @@ test('the preview accepts both generations of self-contained Supergeil heads', a
 test('the finished FLUX head can use baked lighting but cannot load external resources', async () => {
   const name = 'Front-matched head and curls';
   const unlit = { KHR_materials_unlit: {} };
+  assert.equal(await isLocalHead(model('Front-matched head', undefined, {}, unlit)), true);
   assert.equal(await isLocalHead(model(name, undefined, {}, unlit)), true);
   assert.equal(await isLocalHead(model(name, { uri: 'face.png', bufferView: 1 }, {}, unlit)), false);
   assert.equal(await isLocalHead(model(name, undefined, {}, { ...unlit, unknown: {} })), false);

@@ -174,12 +174,97 @@ def side_colors(base, mapping, z, front_camera, side_cameras, head, hair, refere
     return base + (mixed-base)*np.clip(strength[...,None]/.60,0,.92)
 
 
-def depth_maps(scene, views, reference, classes, alpha, side_references):
+def needs_hair_refinement(classes):
+    """The volume pass needs a band of loose hair on each side of the jaw."""
+    y, x = np.nonzero(classes[3] > .6)
+    if not len(y):
+        return False
+    width = np.ptp(x)
+    center = (x.max()+x.min())/2
+    jaw = classes[1, int(y.min() + .66*np.ptp(y)):y.max()+1] > .6
+    columns = np.arange(jaw.shape[1])
+    return all(np.count_nonzero(jaw[:, (columns-center)*side > .28*width]) > .024*width**2
+               for side in (-1, 1))
+
+
+def compact_depth(front, back, classes, alpha, reference, landmarks, scale, rear_hair):
+    """Round the exposed skull and neck without pulling tied hair over the cheeks."""
+    yy, xx = np.indices(front.shape)
+    brow, nose, chin = landmarks[[10, 1, 152], :2]
+    h = max(chin[1]-brow[1], 1)
+    mid = int(np.clip(nose[0], 8, SIZE-9))
+    radius = max(abs(landmarks[454, 0]-landmarks[234, 0]) / 2, 1)
+    side = np.abs(xx-mid)/radius
+    tail = (classes[1] > .5) & (yy > nose[1]) & (side > .46)
+    if np.count_nonzero(tail & (yy > chin[1]-.1*h)) < .02*radius**2:
+        tail[:] = False
+    tail_weight = gaussian_filter(tail.astype(float), 9)
+    # Sample the rear through the middle of the skull. The ears and the
+    # open base of the FLAME neck have discontinuous depths at the edges.
+    spine = gaussian_filter(np.median(back[:, mid-8:mid+9], axis=1), 8)
+    nape = int(np.clip(chin[1], 0, SIZE-1))
+    spine[nape:] = spine[nape]
+    profile = np.clip((yy-nose[1])/(.40*h), 0, 1)
+    breadth = radius/scale * (1-.32*profile)
+    arc = np.sqrt(np.maximum(0, 1-((xx-mid)/scale/breadth)**2))
+    rear = spine[:, None] + breadth * (1-arc)
+    lower = np.clip((yy-nose[1])/(.28*h), 0, 1)
+    back = gaussian_filter(back*(1-lower)+rear*lower, 5)
+    neck = np.clip((yy-chin[1]+.09*h)/(.15*h), 0, 1)
+    neck_front = spine[:, None] + breadth*(1+arc)
+    front = front*(1-neck) + neck_front*neck
+    front = front*(1-tail_weight) + (spine[:, None]+.032)*tail_weight
+    back = back*(1-tail_weight) + (spine[:, None]-.013)*tail_weight
+    soft = np.maximum(lower, np.clip((side-.66)/.25, 0, 1))
+    front += soft*(gaussian_filter(front, 9)-front)
+    back = gaussian_filter(back, 6)
+    back = np.minimum(back, front-.006)
+
+    skin = (classes[2] > .85) & (alpha > .99)
+    if not skin.any():
+        skin = classes[3] > .7
+    if not skin.any():
+        raise PreviewError('The reference needs a visible face or neck.')
+    shade = .98-.13*side-.12*np.exp(-((yy-chin[1])/(.2*h))**2)
+    base = np.median(reference[skin], axis=0)*shade[...,None]
+    hair = (classes[1] > .75) & (alpha > .99)
+    if hair.any() and rear_hair.any():
+        # Carry the actual crown's colour and part over the unseen scalp.
+        crown = hair & (yy < brow[1]+.15*h)
+        top = gaussian_filter(crown.argmax(axis=0).astype(float), 3)
+        end = gaussian_filter(np.where(crown, yy, 0).max(axis=0).astype(float), 4)
+        band = np.clip((yy-top)/np.maximum(chin[1]-top, 1), 0, 1)
+        strand_y = top + band*np.maximum(0, end-top)
+        strand_x = mid + (xx-mid)*(1+.25*band)
+        texture = sample_grid(nearest_valid(reference, hair), np.stack((strand_x,strand_y), -1))
+        texture = .7*texture + .3*np.median(reference[hair], axis=0)
+        cover = gaussian_filter(rear_hair.astype(float), 12)
+        if tail.any():
+            left, tx, right = np.quantile(xx[tail], [.03, .5, .97])
+            width = max((right-left)/2, 1)
+            # Continue a visible lock behind the ear to the nape. Only
+            # the photographed side determines its position and length.
+            reach = np.clip((yy-nose[1])/max(yy[tail].max()-nose[1], 1), 0, 1)
+            reach = reach*reach*(3-2*reach)
+            center = mid+(tx-mid)*reach
+            half = radius*(1-reach)+width*reach
+            strand_x = tx+(xx-center)*(width/half)
+            tail_rgb = sample_grid(nearest_valid(reference, tail), np.stack((strand_x, yy), -1))
+            tail_mask = np.clip((half-np.abs(xx-center))/6, 0, 1)*(yy < yy[tail].max())
+            cover = np.maximum(cover, tail_mask*np.clip((yy-nose[1])/(.10*h)+1, 0, 1))
+            cover = gaussian_filter(cover, 4)
+            texture += (tail_rgb-texture)*(reach*tail_mask)[...,None]
+        texture *= (1-.18*side)[...,None]
+        mix = np.maximum(np.clip((cover-.35)/.25, 0, 1), tail_weight)[...,None]
+        base += mix*(texture-base)
+    return front, back, base
+
+
+def depth_maps(scene, views, reference, classes, alpha, side_references, refine_hair):
     camera = views[0]
     head = scene.geometry['FLAME 2023 Open head']
-    hair = scene.geometry['Hair from FLUX view edits']
+    hair = scene.geometry.get('Hair from FLUX view edits')
     skin_depth, _, _ = render(head, None, camera)
-    hair_depth, _, _ = render(hair, None, camera)
     _, _, original = render(head, hair, camera, color=True)
     back_camera = Camera(camera.center, np.diag([-1, 1, -1]) @ camera.rotation, camera.scale)
     back_z, back_owner, back_rgb = render(head, hair, back_camera, color=True)
@@ -190,18 +275,27 @@ def depth_maps(scene, views, reference, classes, alpha, side_references):
     mapping, neck_map, zoom, alignment = register_depth(prior_photo, reference_photo, prior_neck, target_neck)
     print(f'Front landmark alignment: {alignment:.2f} px median; neckline: row {prior_neck} to {target_neck}.', flush=True)
 
-    skin_valid, hair_valid = np.isfinite(skin_depth), np.isfinite(hair_depth)
+    skin_valid = np.isfinite(skin_depth)
     skin = sample_grid(nearest_valid(skin_depth, skin_valid), neck_map)
-    curls = sample_grid(nearest_valid(hair_depth, hair_valid), mapping)
-    has_skin = sample_grid(skin_valid.astype(np.float32), neck_map) > .5
-    curls = np.where(has_skin, np.maximum(curls, skin+.002), curls)
-    hair_weight = np.clip((classes[1] - (classes[2]+classes[3])+.25)/.5, 0, 1)
-    hair_weight = gaussian_filter(hair_weight,sigma=1.5)
-    front = gaussian_filter(skin,sigma=.8)*(1-hair_weight) + gaussian_filter(curls,sigma=2.2)*hair_weight
+    front = gaussian_filter(skin, sigma=.8)
+    if refine_hair:
+        hair_depth, _, _ = render(hair, None, camera)
+        surface = sample_grid(nearest_valid(hair_depth, np.isfinite(hair_depth)), mapping)
+        has_skin = sample_grid(skin_valid.astype(np.float32), neck_map) > .5
+        surface = np.where(has_skin, np.maximum(surface, skin+.002), surface)
+        hair_weight = np.clip((classes[1] - (classes[2]+classes[3])+.25)/.5, 0, 1)
+        hair_weight = gaussian_filter(hair_weight, sigma=1.5)
+        front += (gaussian_filter(surface, sigma=2.2) - front)*hair_weight
     back_valid = back_owner > 0
     back = sample_grid(nearest_valid(back_z, back_valid), neck_map)
-    base_color = sample_grid(nearest_valid(back_rgb, back_valid), neck_map)
-    back = gaussian_filter(np.minimum(back, front-.025), sigma=2.0)
+    ref_rgb = np.asarray(reference_photo.image)
+    if refine_hair:
+        base_color = sample_grid(nearest_valid(back_rgb, back_valid), neck_map)
+        back = gaussian_filter(np.minimum(back, front-.025), sigma=2.0)
+    else:
+        rear_hair = sample_grid((back_owner == 2).astype(float), neck_map) > .5
+        front, back, base_color = compact_depth(front, back, classes, alpha, ref_rgb,
+                                                reference_photo.points, camera.scale*zoom, rear_hair)
 
     domain = alpha >= .5
     extent = distance_transform_edt(domain)
@@ -210,13 +304,20 @@ def depth_maps(scene, views, reference, classes, alpha, side_references):
     distance = .7*extent+.3*gaussian_filter(extent,sigma=2)
     taper = np.sin(.5*np.pi*np.clip((distance-1)/18,0,1))
     half_depth = .5*(front-back)*taper
+    if not refine_hair:
+        # A linear taper at the very top leaves a point when seen in
+        # profile. Round the crown along the measured outline instead.
+        height = np.arange(SIZE)[:, None] - domain.any(axis=1).argmax()
+        crown = np.clip((32-height)/20, 0, 1)
+        arc = np.sqrt(np.clip((distance-1)/32, 0, 1))
+        half_depth += crown*(np.maximum(half_depth, .055*arc)-half_depth)
     front = mid + half_depth
     back = mid - half_depth
-    if side_references:
+    if side_references and refine_hair:
         base_color = side_colors(base_color, neck_map, back, camera, views[1:], head, hair, side_references)
-    ref_rgb = np.asarray(reference_photo.image)
     edge = np.exp(-extent/6)[..., None]
-    base_color = np.rint(base_color*(1-edge)+ref_rgb*edge).clip(0,255).astype(np.uint8)
+    edge_rgb = ref_rgb if refine_hair else nearest_valid(ref_rgb, extent > 4)
+    base_color = np.rint(base_color*(1-edge)+edge_rgb*edge).clip(0,255).astype(np.uint8)
     return front, back, base_color, camera.scale*zoom, sample_grid(original,mapping)
 
 
@@ -225,7 +326,7 @@ def edge_samples(field, indices):
     return sample(field.astype(np.float32), np.column_stack((x.ravel()[indices]-.5, y.ravel()[indices]-.5)))
 
 
-def build_mesh(front, back, reference, rear, alpha, scale):
+def build_mesh(front, back, reference, rear, alpha, scale, *, clean_rim=False):
     domain = alpha >= .5
     y, x = np.nonzero(domain)
     a = y*(SIZE+1)+x
@@ -257,6 +358,17 @@ def build_mesh(front, back, reference, rear, alpha, scale):
     indices = np.vstack((faces,faces[:,::-1]+count,sides))
 
     # Separate front and rear charts by padding. UVs follow exact reference-pixel coordinates.
+    if clean_rim:
+        # A soft mask contains some background in the outermost texels.
+        # At a turn that pixel becomes a dark seam down the exposed neck.
+        rim = distance_transform_edt(domain)
+        amount = np.clip((3-rim)/2, 0, 1)*np.clip((.97-alpha)/.25, 0, 1)
+        # The triangles already trace the outline exactly. Give their
+        # boundary a single texel of padding for bilinear sampling.
+        border = cv2.dilate(domain.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        amount *= border
+        alpha = np.where(border, np.maximum(alpha, .5), alpha)
+        reference = np.rint(reference + (rear.astype(float)-reference)*amount[...,None]).astype(np.uint8)
     rgba = np.dstack((reference,np.rint(alpha*255).astype(np.uint8)))
     rear_rgba = np.dstack((rear,rgba[...,3]))
     pads = ((2,2),(2,2),(0,0))
@@ -299,7 +411,7 @@ def render_export(path, scale, angle=0):
     return rgb, part > 0
 
 
-def save_evidence(output, reference, original, classification, alpha, scale):
+def save_evidence(output, reference, original, classification, alpha, scale, refine_hair):
     front, occupied = render_export(output, scale)
     target = alpha >= .5
     core = alpha >= .99
@@ -310,7 +422,11 @@ def save_evidence(output, reference, original, classification, alpha, scale):
     neck = classification[2] >= .75
     regions = {'foreground': target, 'opaque_subject': core, 'hairline': core & transition, 'neck': core & neck}
     evidence = {'silhouette_iou': float((target&occupied).sum()/(target|occupied).sum()), 'camera_scale': scale}
+    evidence['refineHair'] = refine_hair
     for key, mask in regions.items():
+        if not mask.any():
+            evidence[key] = {'pixels': 0}
+            continue
         evidence[key] = {'pixels': int(mask.sum()), 'prior_mean_absolute_rgb_error': float(np.abs(original[mask]-reference[mask]).mean()),
                          'mean_absolute_rgb_error': float(delta[mask].mean()),
                          'exact_rgb_fraction': float((delta[mask].max(axis=1)==0).mean())}
@@ -349,15 +465,16 @@ def main():
         classes = segmentation(colors)
         alpha = reference_matte(colors,classes)
         prior = trimesh.load(args.head, force='scene')
-        front, back, rear, scale, original = depth_maps(prior,cameras(prior),args.reference,classes,alpha,args.sides)
-        mesh = build_mesh(front,back,colors,rear,alpha,scale)
+        refine_hair = 'Hair from FLUX view edits' in prior.geometry and needs_hair_refinement(classes)
+        front, back, rear, scale, original = depth_maps(prior,cameras(prior),args.reference,classes,alpha,args.sides,refine_hair)
+        mesh = build_mesh(front,back,colors,rear,alpha,scale,clean_rim=not refine_hair)
         scene = trimesh.Scene()
-        scene.add_geometry(mesh,geom_name='Front-matched head and curls')
+        scene.add_geometry(mesh, geom_name='Front-matched head')
         scene.metadata.update(prior.metadata)
         scene.metadata['frontMatch'] = 'Native FLUX front colors and outline on registered front and rear depth. FLUX front camera included.'
         args.output.parent.mkdir(exist_ok=True,parents=True)
         args.output.write_bytes(export(scene,scale))
-        save_evidence(args.output,colors,original,classes,alpha,scale)
+        save_evidence(args.output, colors, original, classes, alpha, scale, refine_hair)
         print(f'Wrote {args.output}',flush=True)
     except (OSError, KeyError, PreviewError) as error:
         print(f'Error: {error}',file=sys.stderr)

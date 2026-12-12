@@ -203,7 +203,8 @@ def glb(vertices, faces, uv, image, *, normals=None, face_only=False, hair=None,
     scene = trimesh.Scene()
     scene.add_geometry(mesh, geom_name="MediaPipe face surface" if face_only else "FLAME 2023 Open head")
     if hair is not None:
-        scene.add_geometry(hair, geom_name="Layered brown curls")
+        photo_hair = hair.metadata.get("source") == "photos"
+        scene.add_geometry(hair, geom_name="Hair from photos" if photo_hair else "Layered brown curls")
     if not face_only:
         scene.metadata.update({
             "headModel": "FLAME 2023 Open, Li, Bolkart, Black, Li and Romero, Max Planck Institute for Intelligent Systems",
@@ -213,7 +214,7 @@ def glb(vertices, faces, uv, image, *, normals=None, face_only=False, hair=None,
         if blend_seams:
             scene.metadata["changes"] += ", with blended skin transitions"
         if hair is not None:
-            scene.metadata["changes"] += ", and a separate procedural hairstyle"
+            scene.metadata["changes"] += ", with hair fitted from photos" if photo_hair else ", and a separate procedural hairstyle"
     return trimesh.exchange.gltf.export_glb(scene)
 
 

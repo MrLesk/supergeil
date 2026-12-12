@@ -56,6 +56,45 @@ export function standingArmSpread(body: SkinnedMesh, panels: GarmentPanel[], sho
   return Math.min(9, MathUtils.radToDeg(Math.atan(slope)));
 }
 
+// The sleeve cap crosses the armhole. Measure the combined shoulder and
+// chest in several directions so front and side views share the same fit.
+class Shoulder {
+  private readonly rows = Array.from({ length: 52 }, () => new Float32Array(N));
+
+  add(x: number, y: number, z: number) {
+    const row = Math.round((y - 1) / STEP);
+    for (let i = row - 1; i <= row + 1; i++) {
+      const bounds = this.rows[i];
+      if (!bounds) continue;
+      for (let j = 0; j < N; j++) {
+        bounds[j] = Math.max(bounds[j], Math.abs(x) * cos[j] + z * sin[j]);
+      }
+    }
+  }
+
+  fit(x: number, y: number, z: number, ease: number) {
+    const row = (y - 1) / STEP;
+    const a = this.rows[Math.floor(row)], b = this.rows[Math.ceil(row)];
+    let dx = 0, dz = 0, weight = 0;
+    // Take up the surplus along the surface normal. Blend nearby normals
+    // to avoid a ridge where the shoulder turns into the back or sleeve.
+    for (let j = 0; j < N; j++) {
+      if (cos[j] < 0) continue;
+      const gap = Math.abs(x)*cos[j] + z*sin[j] - lerp(a[j], b[j], row % 1) - ease;
+      if (gap <= 0) continue;
+      const w = gap ** 3;
+      dx -= Math.sign(x) * cos[j] * gap * w;
+      dz -= sin[j] * gap * w;
+      weight += w;
+    }
+    const front = smoothstep(z, -0.02, 0.05);
+    const blend = smoothstep(y, 1.01, 1.16) * (1 - smoothstep(y, 1.43, 1.50))
+      * smoothstep(Math.abs(x), lerp(0.10, 0.15, front), lerp(0.17, 0.19, front))
+      * lerp(0.90, 0.52, front) / Math.max(weight, 1e-10);
+    return { dx: dx * blend, dz: dz * blend };
+  }
+}
+
 // Mirror the arms onto one side. Sample their actual width and depth at
 // each height so a sleeve follows the bend of its own rig's elbow.
 class ArmSections {
@@ -92,6 +131,7 @@ class ArmSections {
  * with radial lines. This also handles a skirt or two separate trouser legs. */
 export class LayerContour {
   readonly arm = new ArmSections();
+  shoulder?: Shoulder;
   private readonly radii = new Float32Array(ROWS * N);
   private first = ROWS;
   private last = -1;
@@ -152,11 +192,13 @@ export class LayerContour {
 
 export function measureBodyContour(body: SkinnedMesh) {
   const shape = new LayerContour();
+  shape.shoulder = new Shoulder();
   const { position } = body.geometry.attributes;
   const arms = body.skeleton.bones.map(b => /Arm|Hand/.test(b.name));
   for (let i = 0; i < position.count; i++) {
     const section = armWeight(body, arms, i) > 0.45 ? shape.arm : shape;
     section.add(position.getX(i), position.getY(i), position.getZ(i));
+    if (position.getY(i) > 1) shape.shoulder.add(position.getX(i), position.getY(i), position.getZ(i));
   }
   return shape.finish();
 }
@@ -236,6 +278,13 @@ export function fitGarmentLayer(category: Category, panels: GarmentPanel[], body
             const surplus = Math.max(0, inner.back - 0.013 - z - dz);
             dz += underarm * smoothstep(Math.abs(x), 0.105, 0.145) * surplus * 0.58;
           }
+        }
+        if (body.shoulder && y > 1.01 && y < 1.50) {
+          // Keep the outside of a layered sleeve clear of shirt folds.
+          const extra = outer && top ? 0.005 * smoothstep(z, -0.02, 0.04) : 0;
+          const fit = body.shoulder.fit(x + dx, y, z + dz, (outer ? 0.013 + extra : 0.004) / girth);
+          dx += fit.dx;
+          dz += fit.dz;
         }
       }
       pos.setXYZ(i, x + dx, y + dy, z + dz);
