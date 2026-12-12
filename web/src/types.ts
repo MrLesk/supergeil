@@ -11,7 +11,7 @@ export type { Category, GarmentTag, Mood };
 export type Filter = 'all' | Category;
 
 /** Where the wardrobe dock sits. See useStageLayout in studio/layout.ts. */
-export type Layout = 'portrait' | 'landscape' | 'side';
+export type Layout = 'studio' | 'portrait' | 'landscape' | 'side';
 
 /** What the build of an uploaded garment is doing right now. See Garment.build. */
 export interface GarmentBuild {

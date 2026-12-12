@@ -17,6 +17,11 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, REPO_ROOT, ['AUTH0_', 'SUPERGEIL_TUNNEL_HOST']);
   const auth0Domain = (env.AUTH0_TENANT_DOMAIN ?? '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
   const auth0ClientId = (env.AUTH0_CLIENT_ID ?? '').trim();
+  const localOrigin = new URL(env.AUTH0_LOCAL_ORIGIN?.trim() || 'http://localhost:' + DEV_PORT);
+  if (localOrigin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(localOrigin.hostname) ||
+      localOrigin.href !== localOrigin.origin + '/') {
+    throw new Error('AUTH0_LOCAL_ORIGIN must be a local HTTP origin such as http://localhost:5173.');
+  }
 
   const tunnelHost = env.SUPERGEIL_TUNNEL_HOST?.trim().toLowerCase();
   if (tunnelHost && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(tunnelHost)) {
@@ -38,6 +43,7 @@ export default defineConfig(({ mode }) => {
     define: {
       __AUTH0_DOMAIN__: JSON.stringify(auth0Domain),
       __AUTH0_CLIENT_ID__: JSON.stringify(auth0ClientId),
+      __AUTH0_LOCAL_ORIGIN__: JSON.stringify(localOrigin.origin),
     },
   };
 });

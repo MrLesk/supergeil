@@ -67,6 +67,7 @@ function SignedInStudio(props: Omit<StudioProps, 'savedBodyProfile' | 'savedMood
           <p className="kit-notice__text">
             {load.signedOut ? 'Your sign-in has ended.' : 'Your details did not load. Check that the Supergeil server is running.'}
           </p>
+          {load.signedOut && props.signInError && <p role="alert">{props.signInError}</p>}
           {load.signedOut
             ? <Button onClick={() => void onSignIn()}>Sign in</Button>
             : <Button onClick={tryAgain}>Try again</Button>}

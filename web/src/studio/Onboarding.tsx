@@ -3,21 +3,20 @@ import { Button } from '../components/core/Button';
 import { Logo } from '../components/core/Logo';
 import { TextButton } from '../components/core/TextButton';
 import { BackdropPicker } from '../components/overlay/BackdropPicker';
+import { Sheet } from '../components/overlay/Sheet';
 import type { BodyProfile } from '../services/bodyProfile';
 import type { AvatarFiles, FacePhotos, Mood, Photo } from '../types';
 import { AvatarCapture, hasPhotos, toAvatarFiles } from './AvatarCapture';
 import { BodyDetailsForm, EMPTY_BODY_DETAILS, toBodyProfile } from './BodyDetailsForm';
 
 const STEPS = [
-  { title: 'Get in.', description: 'Sign in or sign up. It is the same flow.' },
   { title: 'Set your size.', description: 'Gender, height and weight shape your mannequin.' },
   { title: 'Build your avatar.', description: 'Add a front photo, a full-body photo or both. You can update them later.' },
   { title: 'Pick your backdrop.', description: 'Change it any time, right on the mirror.' },
 ];
-const SIGN_IN_STEP = 0;
-const BODY_STEP = 1;
-const AVATAR_STEP = 2;
-const BACKDROP_STEP = 3;
+const BODY_STEP = 0;
+const AVATAR_STEP = 1;
+const BACKDROP_STEP = 2;
 
 /** What the user chose in the wizard. */
 export interface SetupResult {
@@ -47,13 +46,9 @@ interface OnboardingProps {
   onDone: (result: SetupResult) => Promise<void>;
 }
 
-/**
- * First-run setup in four steps: sign in, body details, avatar photos, backdrop. A full-screen takeover in logo
- * colours only (the sg-neutral class); colour first appears on the backdrop step.
- */
+/** Keep the mirror visible until sign-in. New accounts then set up their model in three steps. */
 export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnterDemo, onOpenCritics, onDone }: OnboardingProps) {
-  const firstStep = signedIn ? BODY_STEP : SIGN_IN_STEP;
-  const [step, setStep] = useState(firstStep);
+  const [step, setStep] = useState(BODY_STEP);
   const [leavingForAuth0, setLeavingForAuth0] = useState(false);
   const [bodyDetails, setBodyDetails] = useState(EMPTY_BODY_DETAILS);
   const [face, setFace] = useState<FacePhotos>({});
@@ -67,9 +62,23 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
 
   const signIn = () => {
     setLeavingForAuth0(true);
-    // On success the browser leaves this page. Only a failure (for example no network) comes back here.
-    onSignIn().catch(() => setLeavingForAuth0(false));
+    onSignIn().finally(() => setLeavingForAuth0(false));
   };
+
+  if (!signedIn) {
+    return (
+      <Sheet title="Your wardrobe" onClose={onEnterDemo}
+        description="Sign in or create an account to save your avatar and the clothes you upload. Demo items won’t transfer to your account."
+        footer={
+          <>
+            <Button size="lg" block loading={leavingForAuth0} onClick={signIn}>Sign in</Button>
+            <TextButton tone="quiet" onClick={onEnterDemo}>Enter demo studio</TextButton>
+          </>
+        }>
+        {signInError && <p className="kit-onb__error" role="alert">Sign-in failed. {signInError}</p>}
+      </Sheet>
+    );
+  }
 
   const finish = () => {
     // The body step does not let the user continue without valid details, so this is never null here.
@@ -88,7 +97,7 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
       <header className="kit-onb__bar">
         <Logo height={40} />
         <div className="kit-onb__nav">
-          {step > firstStep ? <TextButton tone="quiet" onClick={() => setStep(step - 1)}>Back</TextButton> : null}
+          {step > BODY_STEP ? <TextButton tone="quiet" onClick={() => setStep(step - 1)}>Back</TextButton> : null}
           <span>{step + 1} / {STEPS.length}</span>
         </div>
       </header>
@@ -104,17 +113,9 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
         <div className="kit-onb__step" key={step}>
           {step === BODY_STEP ? <BodyDetailsForm value={bodyDetails} onChange={setBodyDetails} />
             : step === AVATAR_STEP ? <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />
-            : step === BACKDROP_STEP ? <BackdropPicker size="lg" value={mood} onChange={setMood} />
-            // The sign-in step has no content. The empty element keeps the buttons in the same place as on the other steps.
-            : <span />}
+            : <BackdropPicker size="lg" value={mood} onChange={setMood} />}
           <div className="kit-onb__actions">
-            {step === SIGN_IN_STEP ? (
-              <>
-                <Button size="lg" block loading={leavingForAuth0} onClick={signIn}>Sign in</Button>
-                {signInError ? <p className="kit-onb__error" role="alert">Sign-in failed. {signInError}</p> : null}
-                <TextButton tone="quiet" onClick={onEnterDemo}>Enter demo studio</TextButton>
-              </>
-            ) : step === BODY_STEP ? (
+            {step === BODY_STEP ? (
               // No "Skip": the mannequin needs these details.
               <Button size="lg" block disabled={!bodyProfile} onClick={() => setStep(AVATAR_STEP)}>Continue</Button>
             ) : step === AVATAR_STEP ? (

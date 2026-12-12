@@ -4,9 +4,11 @@
 // vite.config.ts fills in these two values from the .env file in the repo root when the dev server starts.
 declare const __AUTH0_DOMAIN__: string;
 declare const __AUTH0_CLIENT_ID__: string;
+declare const __AUTH0_LOCAL_ORIGIN__: string;
 
 export const AUTH0_DOMAIN = __AUTH0_DOMAIN__;
 export const AUTH0_CLIENT_ID = __AUTH0_CLIENT_ID__;
+export const AUTH0_LOCAL_ORIGIN = import.meta.env.DEV ? __AUTH0_LOCAL_ORIGIN__ : '';
 export const AUTH0_ENABLED = Boolean(AUTH0_DOMAIN && AUTH0_CLIENT_ID);
 
 /**

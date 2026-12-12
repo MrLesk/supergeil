@@ -90,7 +90,16 @@ class HeadTests(unittest.TestCase):
         mesh = scene.geometry["Portrait"]
         self.assertTrue(np.isfinite(mesh.vertices).all())
         self.assertTrue(np.all((mesh.visual.uv >= 0) & (mesh.visual.uv <= 1)))
-        self.assertIsNotNone(mesh.visual.material.baseColorTexture)
+        material = mesh.visual.material
+        self.assertIsNotNone(material.baseColorTexture)
+        self.assertIsNotNone(material.normalTexture)
+        self.assertIsNotNone(material.metallicRoughnessTexture)
+        surface = np.asarray(material.metallicRoughnessTexture)
+        self.assertLess(surface[..., 1].min(), 130)  # Wet eye surface
+        self.assertGreater(surface[..., 1].max(), 205)  # Hair
+        self.assertEqual(surface[..., 2].max(), 0)  # No metal
+        self.assertTrue(mesh.nondegenerate_faces().all())
+        np.testing.assert_allclose(np.linalg.norm(mesh.vertex_normals, axis=1), 1, atol=1e-5)
         self.assertGreater(np.ptp(mesh.vertices[:, 1]), .24)
         self.assertGreater(np.sum(mesh.vertices[:, 1] < .012), 36)
         features = mesh.metadata["features"]
@@ -107,6 +116,24 @@ class HeadTests(unittest.TestCase):
         self.assertGreater(np.max(abs(before - after)), 1)
         rim = before[:, 1] < 7
         np.testing.assert_allclose(before[rim], after[rim])
+
+    def test_ear_texture_does_not_copy_the_background(self):
+        view = sample_view()
+        view.rgb[:] = (0, 255, 0)
+        view.labels[:] = 0
+        ears = np.array([[-87, 130, 42], [87, 130, 42]], dtype=float)
+        sampled = head._ear_colour(view, view.labels, *ears.T)
+        np.testing.assert_equal(sampled, np.tile(view.skin, (2, 1)))
+
+    def test_cropped_cheek_and_bare_scalp_skip_detail_sampling(self):
+        view = sample_view()
+        view.labels[:] = 3
+        view.points[50, 0] = 2
+        left, right, scalp = head._surface_detail(view)
+        self.assertIsNone(left)
+        self.assertIsNotNone(right)
+        self.assertIsNone(scalp)
+        self.assertTrue(np.all(np.isfinite(right)))
 
     def test_hair_layer_stays_above_the_neck_seam(self):
         view = sample_view()

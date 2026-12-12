@@ -96,6 +96,25 @@ class GarmentTests(unittest.TestCase):
                                 len(torso.intersection(map(tuple, scene.geometry[arm].vertices))), 48
                             )
 
+    def test_layered_necklines_and_tapered_sleeves(self):
+        for gender in ("male", "female"):
+            hoodie, jacket = (
+                trimesh.load(demo_path(key).with_name(f"garment_{gender}.glb"), process=False).geometry
+                for key in ("hoodie", "leather")
+            )
+            hood = hoodie["hood"].vertices
+            # The back falls down the shoulder blades. The lining stays above the print.
+            self.assertLess(hood[hood[:, 2] < -0.1, 1].min(), 1.35)
+            self.assertGreater(hood[hood[:, 2] > 0.1, 1].min(), 1.42)
+            body = jacket["bodice"].vertices
+            neck = body[(abs(body[:, 0]) < 0.01) & (body[:, 2] > 0.105)]
+            self.assertLess(neck[:, 1].max(), 1.42)
+            for name in ("sleeve_left", "sleeve_right"):
+                sleeve = jacket[name].vertices
+                wrist = sleeve[sleeve[:, 1] < sleeve[:, 1].min() + 0.01]
+                self.assertLess(np.ptp(wrist[:, 0]), 0.084)
+                self.assertLess(sleeve[:, 1].min(), hoodie[name].bounds[0, 1])
+
     def test_cut_affects_lengths_and_widths(self):
         for gender in ("male", "female"):
 

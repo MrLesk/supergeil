@@ -10,6 +10,7 @@ interface MannequinAvatarProps extends AvatarRenderContext {
   onReadyChange: (ready: boolean) => void;
   /** Space in px that the top bar covers. */
   insetTop: number;
+  detail: boolean;
   /** Space in px that the dock covers at the bottom. */
   insetBottom: number;
   /** Space in px that the dock covers on the right (side layout). */
@@ -35,6 +36,7 @@ export function MannequinAvatar({
   equippedGarments,
   livePose,
   insetTop,
+  detail,
   insetBottom,
   insetRight,
   avatarHead,
@@ -80,6 +82,7 @@ export function MannequinAvatar({
     };
   }, [onReadyChange, forceWebGL]);
 
+  useEffect(() => rig?.setDetail(detail), [rig, detail]);
   useEffect(() => rig?.setMood(mood), [rig, mood]);
   useEffect(() => rig?.setInsets(insetTop, insetBottom), [rig, insetTop, insetBottom]);
   useEffect(() => rig?.setRotation(rotation), [rig, rotation]);

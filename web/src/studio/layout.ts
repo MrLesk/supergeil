@@ -3,6 +3,7 @@ import type { Layout } from '../types';
 
 /**
  * Picks the layout from the size of the stage:
+ * - studio: large windows show the whole wardrobe beside the model.
  * - portrait: narrower than 4:5. The dock spans the lower edge.
  * - landscape: the dock is centred on the lower edge.
  * - side: landscape but less than 560px tall. The dock becomes a column on the right, so the avatar keeps the height.
@@ -15,7 +16,8 @@ export function useStageLayout(stageRef: RefObject<HTMLElement | null>): Layout 
     const update = () => {
       const { clientWidth: width, clientHeight: height } = stage;
       if (!width || !height) return;
-      setLayout(width / height < 0.8 ? 'portrait' : height < 560 ? 'side' : 'landscape');
+      setLayout(width >= 980 && height >= 610 ? 'studio'
+        : width / height < 0.8 ? 'portrait' : height < 560 ? 'side' : 'landscape');
     };
     const observer = new ResizeObserver(update);
     observer.observe(stage);
@@ -35,19 +37,23 @@ export interface DockInset {
 const DOCK_MARGIN = 24;
 
 /** Measures the dock, and measures again whenever it changes size. */
-export function useDockInset(dockRef: RefObject<HTMLElement | null>, side: boolean): DockInset {
+export function useDockInset(dockRef: RefObject<HTMLElement | null>, layout: Layout): DockInset {
   const [inset, setInset] = useState<DockInset>({ bottom: 196, right: 0 });
   useEffect(() => {
     const dock = dockRef.current;
     if (!dock) return;
     const measure = () => {
       // In the side layout the dock covers the right edge. Otherwise it covers the bottom edge.
-      setInset(side ? { bottom: 20, right: dock.offsetWidth + DOCK_MARGIN } : { bottom: dock.offsetHeight + DOCK_MARGIN, right: 0 });
+      if (layout === 'studio') {
+        setInset({ bottom: 76, right: dock.offsetWidth });
+        return;
+      }
+      setInset(layout === 'side' ? { bottom: 20, right: dock.offsetWidth + DOCK_MARGIN } : { bottom: dock.offsetHeight + DOCK_MARGIN, right: 0 });
     };
     const observer = new ResizeObserver(measure);
     observer.observe(dock);
     measure();
     return () => observer.disconnect();
-  }, [dockRef, side]);
+  }, [dockRef, layout]);
   return inset;
 }

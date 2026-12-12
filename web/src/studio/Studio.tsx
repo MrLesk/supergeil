@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Session } from '../auth/useSession';
 import { MannequinAvatar, type AvatarCaptureHandle } from '../avatar/MannequinAvatar';
+import portraits from '../assets/critics/portraits.webp';
+import { Icon } from '../components/core/Icon';
 import { Button } from '../components/core/Button';
 import { IconButton } from '../components/core/IconButton';
 import { MirrorViewport } from '../components/mirror/MirrorViewport';
@@ -39,7 +41,7 @@ import { useBackdropMusic } from './useBackdropMusic';
 import { WardrobeDock } from './WardrobeDock';
 
 const DEMO_PROFILE: BodyProfile = { gender: 'male', heightCm: 180, weightKg: 71 };
-const STUDIO_MODEL: LoadedAvatarHead = { blobUrl: '/mannequins/demo-portrait.glb', neckSkinHex: '#b7744e' };
+const STUDIO_MODEL: LoadedAvatarHead = { blobUrl: '/mannequins/demo-portrait.glb?v=2', neckSkinHex: '#b7744e' };
 const EMPTY_OUTFIT: Outfit = { tops: null, outerwear: null, bottoms: null };
 // The order in which garments are layered on the avatar, bottom layer first.
 const LAYER_ORDER: Category[] = ['bottoms', 'tops', 'outerwear'];
@@ -76,8 +78,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const avatarRef = useRef<AvatarCaptureHandle>(null);
   const layout = useStageLayout(stageRef);
   const side = layout === 'side';
-  const dockInset = useDockInset(dockRef, side);
-  const [cameraMove, moveCamera] = useState<{ angle: 0 | 180 } | null>(null);
+  const studio = layout === 'studio';
+  const [detail, setDetail] = useState(false);
+  const dockInset = useDockInset(dockRef, layout);
+  const [cameraMove, moveCamera] = useState<{ angle?: 0 | 180 } | null>(null);
+  const frameLook = (close: boolean) => {
+    setDetail(close);
+    moveCamera({});
+  };
   const [notice, setNotice] = useState<string | null>(null);
   const advice = useRef<{ suggestions: CriticSuggestions; focused: CriticId } | null>(null);
   useEffect(() => {
@@ -96,6 +104,13 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   // Its last step saves the body details, so it opens only until the user has finished it once.
   const [wizardOpen, setWizardOpen] = useState(() => (signedIn && savedBodyProfile === null) || signInError !== null);
   const [sheet, setSheet] = useState<null | 'avatar' | 'account' | 'filter' | 'clothes' | 'critics' | 'qr'>(null);
+  // Sign-in can also start in the stylists sheet. Show any failure in the same place.
+  useEffect(() => {
+    if (!signedIn && signInError) {
+      setSheet(null);
+      setWizardOpen(true);
+    }
+  }, [signedIn, signInError]);
   // The garment whose × the user pressed, while the popup asks whether to remove it. Null when that popup is closed.
   const [garmentToRemove, setGarmentToRemove] = useState<Garment | null>(null);
   const [reviewedOutfit, setReviewedOutfit] = useState<Garment[]>([]);
@@ -481,13 +496,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   };
 
   // Outfit feedback and webcam preview on the left, mirror controls on the right.
+  const movement = <Button size="md" icon="video" variant="solid" aria-pressed={!!liveCamera} onClick={toggleLive}>Live movement</Button>;
   const floaters = (
-    <div className={'kit-floaters' + (side ? ' kit-floaters--free' : '')}>
+    <div className={'kit-floaters' + (side || studio ? ' kit-floaters--free' : '')}>
       <div className="kit-floaters__feedback">
         {liveCamera
           ? <PipPreview stream={liveCamera.stream} message={liveCamera.error ?? 'Starting camera'} width={side ? 72 : 96} onClose={stopLive} />
           : null}
-        {showMirrorFeedback ? <Button size="sm" aria-haspopup="dialog" icon="message" onClick={openCritics}>Ask stylists</Button> : null}
+        {studio ? movement : showMirrorFeedback ? <Button size="sm" aria-haspopup="dialog" icon="message" onClick={openCritics}>Ask stylists</Button> : null}
       </div>
       <div className="kit-floaters__group">
         <BackdropPicker size="xs" value={preferences.mood} onChange={chooseMood} />
@@ -514,7 +530,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             ref={avatarRef}
             onReadyChange={setAvatarReady}
             {...context}
-            insetTop={focus ? 22 : side ? 52 : 64}
+            detail={detail}
+            insetTop={focus ? 22 : side ? 52 : studio && !comparison ? 26 : 64}
             insetBottom={inset.bottom}
             insetRight={inset.right}
             avatarHead={avatarHead}
@@ -530,6 +547,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
         {(notice || voiceCaption) ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{notice ?? voiceCaption}</StatusCaption> : null}
         <div className="mirror-tools sg-chrome" role="group" aria-label="Mirror controls">
           <IconButton icon={focus ? 'minimize' : 'maximize'} label={focus ? 'Show wardrobe' : 'Hide wardrobe'} variant="ghost" size="sm" onClick={() => setFocus(!focus)} />
+          {(!studio || focus) && <IconButton icon={detail ? 'person-standing' : 'zoom-in'} label={detail ? 'Full look' : 'Close-up'} variant="ghost" size="sm" aria-pressed={detail}
+            onClick={() => frameLook(!detail)} />}
           <IconButton icon="rotate" label="Turn around" variant="ghost" size="sm" onClick={() => moveCamera({ angle: 180 })} />
           <IconButton icon="front" label="Face front" variant="ghost" size="sm" onClick={() => moveCamera({ angle: 0 })} />
           {looks.canUndo ? <>
@@ -552,21 +571,39 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             <IconButton size="sm" variant="ghost" icon="x" label="End comparison" onClick={() => looks.show(null)} />
           </div>
         ) : null}
-        {side ? floaters : null}
+        {side || studio ? floaters : null}
+        {studio && !focus && <div className="studio-view-switch" role="group" aria-label="Camera framing">
+          <button type="button" aria-pressed={!detail} onClick={() => frameLook(false)}>
+            <Icon name="person-standing" size={16}/> Full look
+          </button>
+          <button type="button" aria-pressed={detail} onClick={() => frameLook(true)}>
+            <Icon name="zoom-in" size={16}/> Close-up
+          </button>
+        </div>}
         <div className="kit-bottom" ref={dockRef}>
-          {side ? null : floaters}
+          {side || studio ? null : floaters}
           <WardrobeDock
             layout={layout} garments={garments} outfit={outfit} filter={filter} onFilter={setFilter}
             tagFilter={tagFilter} onOpenTagFilter={() => setSheet('filter')}
             onToggle={toggleGarment} onRemove={setGarmentToRemove} onAddFiles={addClothes} onOpenAddSheet={() => setSheet('clothes')} live={liveCamera !== null} onToggleLive={toggleLive}
           />
+          {studio && (
+            <div className="studio-stylists">
+              <button type="button" className="studio-ask" aria-haspopup="dialog" disabled={!showMirrorFeedback} onClick={openCritics}>
+                <span className="studio-portraits" aria-hidden="true">
+                  {[0, 4, 5].map(i => <span key={i} style={{ backgroundImage: `url(${portraits})`, backgroundPosition: `${i % 3 * 50}% ${i < 3 ? 0 : 100}%` }} />)}
+                </span>Ask stylists<Icon name="arrow-up-right" size={19} />
+              </button>
+              <IconButton icon="qr-code" variant="chrome" label="Show QR code" onClick={() => setSheet('qr')} />
+            </div>
+          )}
           <ExplainerBubble shown={explainer.shown} place="wardrobe" />
         </div>
         {/* The small QR code button in the lower right corner of the page. product.css places it (.kit-qr-open). */}
-        <IconButton
+        {!studio && <IconButton
           icon="qr-code" label="Show QR code" variant="chrome" size="sm" className="kit-qr-open"
           aria-haspopup="dialog" onClick={() => setSheet('qr')}
-        />
+        />}
         <ExplainerBubble shown={explainer.shown} place="build" />
         <ExplainerBubble shown={explainer.shown} place="avatar" />
         {sheet === 'account' && signedIn ? (

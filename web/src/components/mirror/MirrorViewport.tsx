@@ -47,8 +47,8 @@ interface MirrorViewportProps {
   mood: Mood;
   /** Worn garments, bottom layer first. */
   equippedGarments: Garment[];
-  /** A fresh reference requests a turn or a return to the front, even after a manual drag. */
-  cameraMove: { angle: 0 | 180 } | null;
+  /** Reset pan and zoom. Omit the angle to preserve the current rotation. */
+  cameraMove: { angle?: 0 | 180 } | null;
   /** Index of the build status line in progress, or null when no avatar is being built. */
   buildStep: number | null;
   /** Null while Live movement is off. */
@@ -78,11 +78,12 @@ export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, 
   const pinchDistance = useRef(0);
   // dragenter and dragleave also fire for every child element, so count them to know when the drag really left.
   const dragDepth = useRef(0);
-  const [view, setView] = useState({ rotation: 0, zoom: 1, x: 0, y: 0 });
+  const [view, setView] = useState({ rotation: -12, zoom: 1, x: 0, y: 0 });
   useEffect(() => {
     if (!cameraMove) return;
+    const { angle } = cameraMove;
     setView(current => ({
-      rotation: Math.round((current.rotation - cameraMove.angle) / 360) * 360 + cameraMove.angle,
+      rotation: angle === undefined ? current.rotation : Math.round((current.rotation - angle) / 360) * 360 + angle,
       x: 0, y: 0, zoom: 1,
     }));
   }, [cameraMove]);
@@ -90,9 +91,9 @@ export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, 
   const [dropping, setDropping] = useState(false);
   const isBuilding = buildStep !== null;
 
-  // Zoom around the pointer, so the detail under the cursor stays in place.
+  // Measure the visible mirror without the wardrobe so the detail under the pointer stays in place.
   const zoomAt = useCallback((factor: number, clientX: number, clientY: number) => {
-    const root = rootRef.current;
+    const root = gestureRef.current;
     if (!root) return;
     const rect = root.getBoundingClientRect();
     setView(current => {

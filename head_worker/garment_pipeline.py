@@ -121,6 +121,18 @@ def make_material(crop, pattern):
     shading = 1 + 0.035 * np.sin(30 * x + 6 * y) + 0.026 * np.cos(55 * x - 3 * y)
     if pattern.category == "outerwear":
         shading -= 0.135 * np.exp(-((x / 0.003) ** 2))
+    if pattern.hood:
+        # In hood coordinates the horizontal axis follows the open rim and
+        # the vertical runs from its lining down the back to the attachment.
+        arc = (y - 0.71) / 0.28
+        lining = np.clip((0.207 - arc) / 0.027, 0, 1)
+        stitches = 0.55 + 0.45 * np.cos(2 * np.pi * xx / 3.5)
+        welt = np.exp(-(((arc - 0.244) / 0.007) ** 2))
+        seam = np.exp(-(((abs(x) - 0.006) / 0.004) ** 2))
+        relief = 0.08 * np.sin(56 * arc + 7 * x) * np.exp(-(((arc - 0.32) / 0.14) ** 2))
+        relief -= 0.24 * lining + 0.045 * seam
+        relief += 0.22 * stitches * welt - 0.18 * np.exp(-(((arc - 0.25) / 0.006) ** 2))
+        shading += np.where(arc > -0.015, relief, 0)
     back = np.clip(median * shading[:, :, None] + tile[:, :, None], 0, 255).astype(np.uint8)
     if pattern.category == "bottoms":
         stitch_back(back, pattern)
@@ -133,7 +145,7 @@ def make_material(crop, pattern):
     texture = Image.fromarray(atlas)
     normal_map = Image.fromarray(normal)
     texture.format = normal_map.format = "JPEG"
-    roughness = {"leather": 0.39, "knit": 0.94, "denim": 0.81, "wool": 0.92, "cotton": 0.84, "fleece": 0.96}
+    roughness = {"leather": 0.45, "knit": 0.94, "denim": 0.81, "wool": 0.92, "cotton": 0.84, "fleece": 0.96}
     return color, PBRMaterial(
         name=pattern.material,
         baseColorTexture=texture,

@@ -1,10 +1,10 @@
 // Full-body 3D mirror avatar drawn with three.js:
 // - Loads sculpted, rigged Male & Female realistic 3D mannequins (/mannequins/{male,female}_realistic.glb)
-//   with baked anatomical cavity shading, brushed-silver circular pedestal base, and a natural contrapposto stance.
+//   with baked anatomical cavity shading, contact shadows, and a natural contrapposto stance.
 // - Matches the body to the neck colour and fits the head and clothing to the same skeleton.
 
 import {
-  Bone, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry,
+  Bone, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, ShadowMaterial,
   DoubleSide, Euler, Float32BufferAttribute, Group, Matrix4, Mesh,
   MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry,
   Quaternion, RepeatWrapping, Scene, Skeleton, SkinnedMesh, SRGBColorSpace,
@@ -21,10 +21,11 @@ import type { BodyProfile, Gender } from '../services/bodyProfile';
 import type { Category, Garment, LivePose, Mood } from '../types';
 import { easePose, keepArmOutsideTorso, toRigPose, type LimbName, type TorsoTube } from './limbPose';
 import { MANNEQUIN_NECK_META } from './mannequinNeckMeta';
-import { levelOnPedestal, measureSoles, type SoleLine } from './standingFeet';
+import { createStudioSneakers } from './studioSneakers';
+import { levelOnFloor, measureSoles, type SoleLine } from './standingFeet';
 
 const FIGURE_TOTAL_HEIGHT = 1.84;
-const PEDESTAL_HEIGHT = 0.026;
+
 const TARGET_HEAD_HEIGHT = 0.288;
 const TARGET_CROWN_Y = 1.820;
 const DEFAULT_SKIN_COLOR = '#E2D8CE';
@@ -113,6 +114,7 @@ export interface MannequinRig {
   setMood(mood: Mood): void;
   setRotation(degrees: number): void;
   setZoom(zoom: number): void;
+  setDetail(close: boolean): void;
   setInsets(top: number, bottom: number): void;
   setPose(pose: LivePose | null): void;
   setGarments(garments: Garment[]): void;
@@ -135,37 +137,6 @@ function createFloorShadowTexture(): CanvasTexture {
   context.fillStyle = gradient;
   context.fillRect(0, 0, SIZE, SIZE);
   return new CanvasTexture(canvas);
-}
-
-/** Brushed radial aluminum texture for the circular store-mannequin pedestal base. */
-function createBrushedMetalTexture(): CanvasTexture {
-  const SIZE = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(SIZE, SIZE);
-  const half = SIZE / 2;
-  for (let y = 0; y < SIZE; y += 1) {
-    for (let x = 0; x < SIZE; x += 1) {
-      const dx = x - half;
-      const dy = y - half;
-      const r = Math.hypot(dx, dy);
-      const ang = Math.atan2(dy, dx);
-      // Concentric lathe brush lines + subtle anisotropic sheen
-      const ring = Math.sin(r * 1.9) * 5 + Math.cos(r * 4.3 + ang * 2) * 3;
-      const footAO = r < half * 0.62 ? 0.90 + 0.10 * (r / (half * 0.62)) : 1.0;
-      const v = Math.max(175, Math.min(242, Math.round((216 + ring) * footAO)));
-      const idx = (y * SIZE + x) * 4;
-      img.data[idx] = v;
-      img.data[idx + 1] = Math.min(245, v + 2);
-      img.data[idx + 2] = Math.min(250, v + 5);
-      img.data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new CanvasTexture(canvas);
-  tex.colorSpace = SRGBColorSpace;
-  return tex;
 }
 
 function createWovenNormalTexture(): CanvasTexture {
@@ -808,6 +779,10 @@ function buildWeldedHeadForGender(
     }
 
     pos.needsUpdate = true;
+    // The source mesh was centred at the origin. Recalculate its bounds at neck
+    // height so the portrait camera and shadow pass include the whole head.
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
     geom.setAttribute('aNeckRimDist', new BufferAttribute(rimDist, 1));
     if (!(geom.userData.features || mesh.userData.features) || !geom.getAttribute('normal')) geom.computeVertexNormals();
     const nrm = geom.getAttribute('normal');
@@ -1629,20 +1604,25 @@ function buildContrappostoQuats(
   setDelta('Spine', 0, fem ? 2.2 : 1.6, fem ? -1.3 : -0.9);
   setBoneArmatureDelta(rig, 'Chest', IDENTITY_QUAT);
 
-  // Supporting right leg + relaxed contrapposto left knee, gently adducted inward so feet stand centered on the silver pedestal!
-  setDelta('UpperLegR', 1.0, 0, fem ? 2.2 : 2.6);
-  setDelta('LowerLegR', 1.5, 0, fem ? 2.2 : 2.6);
+  // The straight leg carries the weight. The other foot takes a small step forward.
+  setDelta('UpperLegR', 2, 0, fem ? 2.2 : 2.6);
+  setDelta('LowerLegR', 2, 0, fem ? 2.2 : 2.6);
   setBoneArmatureDelta(rig, 'FootR', IDENTITY_QUAT);
 
-  setDelta('UpperLegL', fem ? -10.5 : -8.5, fem ? 3.0 : 3.5, fem ? -2.0 : -2.4);
-  setDelta('LowerLegL', fem ? 5.5 : 4.5, fem ? 3.0 : 3.5, fem ? -2.0 : -2.4);
+  setDelta('UpperLegL', fem ? -13 : -12, 4, fem ? -1.5 : -1);
+  setDelta('LowerLegL', fem ? 6 : 5, 4, fem ? -1.5 : -1);
   setBoneArmatureDelta(rig, 'FootL', IDENTITY_QUAT);
 
-  // Leave room between the hands and the widest jacket in the resting pose.
-  setDelta('UpperArmR', -2, 0, -1.5);
-  setDelta('LowerArmR', -8.5, 0, -.5);
-  setDelta('UpperArmL', -3.5, 0, 2);
-  setDelta('LowerArmL', -12, 0, 1);
+  // Bias the gaze towards the camera at the initial three-quarter angle.
+  setDelta('Neck', 1.5, 2, -1);
+  setDelta('Head', 4, 6, -2);
+  // Keep the elbows clear of the jacket. Relax the wrists back towards the thighs.
+  setDelta('UpperArmR', 5, 0, -3);
+  setDelta('LowerArmR', -12, 9, 5);
+  setDelta('HandR', -5, 25, 12);
+  setDelta('UpperArmL', -2, 0, 3);
+  setDelta('LowerArmL', -20, -8, -7);
+  setDelta('HandL', -9, -27, -12);
 
   const out: Record<string, Quaternion> = {};
   for (const [k, b] of Object.entries(bones)) out[k] = b.quaternion.clone();
@@ -1695,6 +1675,8 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Retu
 
   if (!bodyMesh) throw new Error(`MannequinBody missing in ${gender}_realistic.glb`);
   const bm = bodyMesh as SkinnedMesh;
+  const shoes = createStudioSneakers(bm, gender);
+  gltfScene.add(shoes);
 
   const childMap: Array<[string, string]> = [
     ['UpperArmL', 'LowerArmL'],
@@ -1740,7 +1722,7 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Retu
   const contrappostoQuats = buildContrappostoQuats(gender, gltfScene, bones, restQuats, restWorldQuats);
   for (const [name, rotation] of Object.entries(contrappostoQuats)) bones[name].quaternion.copy(rotation);
   gltfScene.updateMatrixWorld(true);
-  const standingSoles = measureSoles([bm]);
+  const standingSoles = measureSoles([shoes]);
 
   const geom = bm.geometry;
   const pos = geom.getAttribute('position');
@@ -1884,10 +1866,10 @@ function applyLayerDrapeToGarment(entry: WornGarment, mode: 'none' | 'over_botto
         const cx = Math.sign(x) * (.195 + along * .108);
         const cz = .012 - along * .032;
         const low = Math.max(0, Math.min(1, (1.10 - y) / .16));
-        const dx = x * (.105 + .025 * low);
-        const dz = z * (.15 + .06 * low);
-        pos.setXYZ(i, x + dx * (1 - arm) + (x - cx) * .25 * arm, y,
-          z + dz * (1 - arm) + (z - cz) * .25 * arm);
+        const dx = x * (.047 + .02 * low);
+        const dz = z * (.09 + .04 * low);
+        pos.setXYZ(i, x + dx * (1 - arm) + (x - cx) * .115 * arm, y,
+          z + dz * (1 - arm) + (z - cz) * .115 * arm);
       }
     }
     pos.needsUpdate = true;
@@ -1903,7 +1885,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   scene.environment = renderer.environment;
   const lights = createStudioLights(scene);
   const fabric = createFabricMotion();
-  const camera = new PerspectiveCamera(24, 1, 1, 30);
+  const camera = new PerspectiveCamera(17, 1, .1, 45);
 
   const bodySkinUniform = { value: new Color(DEFAULT_SKIN_COLOR) };
   const jawShadowUniform = { value: 0.0 };
@@ -1944,31 +1926,28 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   };
 
   const wovenNormalTex = createWovenNormalTexture();
-  const brushedMetalTex = createBrushedMetalTexture();
   const floorShadowTex = createFloorShadowTexture();
 
   const floorShadow = new Mesh(
-    new PlaneGeometry(1.35, 0.95),
+    new PlaneGeometry(1.02, .48),
     new MeshBasicMaterial({ map: floorShadowTex, transparent: true, depthWrite: false }),
   );
   floorShadow.rotation.x = -Math.PI / 2;
-  floorShadow.position.y = -PEDESTAL_HEIGHT + 0.001;
+  floorShadow.position.y = .001;
   scene.add(floorShadow);
 
   const root = new Group();
   scene.add(root);
 
-  // Sleek brushed-silver circular retail mannequin pedestal disk under the feet
-  const pedestalMat = new MeshStandardMaterial({
-    map: brushedMetalTex,
-    color: new Color(0xe8ecf2),
-    metalness: 0.68,
-    roughness: 0.30,
-  });
-  const pedestalMesh = new Mesh(new CylinderGeometry(0.408, 0.420, PEDESTAL_HEIGHT, 72), pedestalMat);
-  pedestalMesh.position.y = -PEDESTAL_HEIGHT * 0.5;
-  pedestalMesh.receiveShadow = true;
-  root.add(pedestalMesh);
+  // The key light casts onto a transparent floor. A small contact shadow
+  // anchors the shoes as the model turns against the room photograph.
+  const floor = new Mesh(new PlaneGeometry(7, 7), new ShadowMaterial({
+    opacity: .31, transparent: true, depthWrite: false, color: 0x15141d,
+  }));
+  floor.receiveShadow = true;
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -.002;
+  scene.add(floor);
 
   const girthGroup = new Group();
   root.add(girthGroup);
@@ -1997,6 +1976,11 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   let rotation = 0;
   let rotationTarget = 0;
   let zoom = 1;
+  let framing = 0;
+  let framingFrom = 0;
+  let framingStarted = 0;
+  let framingTarget = 0;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let insetTop = 64;
   let insetBottom = 196;
   let hasLivePose = false;
@@ -2158,13 +2142,13 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
               map: srcMat.map ?? null,
               color: srcMat.map ? new Color(0xffffff) : new Color(garment.color ?? FALLBACK_FABRIC_COLOR),
               normalMap: srcMat.normalMap ?? null,
-              normalScale: new Vector2(0.85, 0.85),
+              normalScale: new Vector2(.48, .48),
               roughnessMap: srcMat.roughnessMap ?? null,
               aoMap: srcMat.aoMap ?? null,
               aoMapIntensity: 0.45,
-              roughness: srcMat.roughness,
+              roughness: leather ? Math.max(.54, srcMat.roughness) : srcMat.roughness,
               metalness: 0.0,
-              sheen: leather ? 0.02 : 0.10,
+              sheen: leather ? .01 : .065,
               sheenRoughness: 0.78,
               sheenColor: new Color(0xffffff),
               side: DoubleSide,
@@ -2434,18 +2418,35 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * zoom, 4));
     renderer.setSize(width, height, false);
 
-    const freeHeightPx = Math.max(120, height - insetTop - insetBottom);
-    const figureHeightPx = Math.min(freeHeightPx * 0.93, width * 2.55);
-    const metresPerPx = FIGURE_TOTAL_HEIGHT / figureHeightPx;
-    const viewHeightMetres = height * metresPerPx;
-    const distance = viewHeightMetres / (2 * Math.tan((camera.fov * Math.PI) / 360));
-    const cameraHeight = viewHeightMetres / 2 - (insetBottom + freeHeightPx * 0.035) * metresPerPx - PEDESTAL_HEIGHT;
-    camera.position.set(0, cameraHeight, distance);
-    camera.lookAt(0, cameraHeight, 0);
-    camera.near = Math.max(0.4, distance - 3);
-    camera.far = distance + 6;
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    positionCamera(camera, width, height, framing);
+    needsRender = true;
+  }
+
+  function positionCamera(lens: PerspectiveCamera, width: number, height: number, close: number) {
+    const freeHeight = Math.max(120, height - insetTop - insetBottom);
+    const frameHeight = FIGURE_TOTAL_HEIGHT - close * .78;
+    const metresPerPixel = Math.max(frameHeight / (freeHeight * .955), (.85 + .1 * close) / width);
+    const distance = height * metresPerPixel / (2 * Math.tan(lens.fov * Math.PI / 360));
+    // Keep an eye-level perspective on the portrait even with a tall dock.
+    // The full look is framed from the waist, matching a fashion camera.
+    const centre = 1.816 - frameHeight * .5 + (insetTop - insetBottom) * metresPerPixel * .5;
+    const eye = 1.19 + close * .38;
+    lens.position.set(0, eye, distance);
+    lens.lookAt(0, eye, 0);
+    lens.near = Math.max(.2, distance - 4);
+    lens.far = distance + 8;
+    // Reserve room beside the sleeve for the controls on narrow phones.
+    const toolbar = Math.min(1, Math.max(0, (560 - width) / 160));
+    lens.setViewOffset(width, height, toolbar * (14 + close * 14), (eye - centre) / metresPerPixel, width, height);
+    lens.updateProjectionMatrix();
+  }
+
+  // Every frame in the transition uses the same drawing buffer.
+  function advanceFraming(now: number) {
+    if (framing === framingTarget || !host.clientWidth || !host.clientHeight) return;
+    const t = reducedMotion.matches ? 1 : Math.max(0, Math.min(1, (now - framingStarted) / 360));
+    framing = t === 1 ? framingTarget : framingFrom + (framingTarget - framingFrom) * t * t * (3 - 2 * t);
+    positionCamera(camera, host.clientWidth, host.clientHeight, framing);
     needsRender = true;
   }
 
@@ -2575,7 +2576,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     armatureInv.copy(gm.armatureRoot.matrixWorld).invert();
 
     // Both soles support the display stance. During tracking, follow the lower foot so the other can lift.
-    levelOnPedestal(girthGroup, gm.standingSoles, 1 - liveBlend);
+    levelOnFloor(girthGroup, gm.standingSoles, 1 - liveBlend);
     const footL = gm.bones.FootL;
     const footR = gm.bones.FootR;
     if (liveBlend > 0 && footL && footR) {
@@ -2603,6 +2604,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   }
 
   function tick(now: number) {
+    advanceFraming(now);
     let changed = needsRender;
     needsRender = false;
 
@@ -2683,7 +2685,10 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     context.fillStyle = getComputedStyle(host).getPropertyValue('--paper').trim() || '#D8D9E2';
     context.fillRect(0, 0, image.width, image.height);
     // The WebGL buffer can be cleared after display. Copy it immediately after rendering the scene.
-    renderer.render(scene, camera);
+    const fullLook = camera.clone();
+    positionCamera(fullLook, width, height, 0);
+    renderer.render(scene, fullLook);
+    needsRender = true;
     context.drawImage(canvas, left * scaleX, top * scaleY, cropWidth * scaleX, cropHeight * scaleY, 0, 0, image.width, image.height);
     return new Promise<Blob | null>(resolve => image.toBlob(resolve, 'image/jpeg', 0.9));
   }
@@ -2692,6 +2697,11 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     setMood: lights.setMood,
     setRotation(degrees) {
       rotationTarget = (degrees * Math.PI) / 180;
+    },
+    setDetail(close) {
+      framingFrom = framing;
+      framingStarted = performance.now();
+      framingTarget = close ? 1 : 0;
     },
     setZoom(nextZoom) {
       zoom = nextZoom;
@@ -2727,10 +2737,9 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
           if ((node as Mesh).isMesh) (node as Mesh).geometry.dispose();
         });
       }
-      pedestalMesh.geometry.dispose();
-      pedestalMat.dispose();
+      floor.geometry.dispose();
+      floor.material.dispose();
       lights.dispose();
-      brushedMetalTex.dispose();
       skinMat.dispose();
       wovenNormalTex.dispose();
       floorShadowTex.dispose();

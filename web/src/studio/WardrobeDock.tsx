@@ -47,8 +47,8 @@ interface WardrobeDockProps {
 }
 
 /**
- * The wardrobe. Along the lower edge it shows the "Add clothes" button, the garment rail, the filters above and the
- * "Live movement" button beneath. In the side layout it is a narrow column: no filters, and Live movement is an icon.
+ * The studio shows a three-column wardrobe. Small screens use the lower rail
+ * or a narrow side column with a dedicated live movement icon.
  */
 export function WardrobeDock({
   layout, garments, outfit, filter, onFilter, tagFilter, onOpenTagFilter, onToggle, onRemove, onAddFiles, onOpenAddSheet, live, onToggleLive,
@@ -56,6 +56,7 @@ export function WardrobeDock({
   const wardrobeRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const side = layout === 'side';
+  const studio = layout === 'studio';
   const orientation = side ? 'vertical' : 'horizontal';
   // The side layout has no filter buttons, so it always shows everything.
   const shown = side ? garments : filterGarments(garments, filter, tagFilter);
@@ -91,7 +92,7 @@ export function WardrobeDock({
   const showHint = (garment: Garment, garmentBox: HTMLElement) => {
     const wardrobe = wardrobeRef.current;
     // The side layout is a narrow column at the edge of the screen. A hint has no room there.
-    if (!wardrobe || side) return;
+    if (!wardrobe || side || studio) return;
     const tile = garmentBox.getBoundingClientRect();
     const frame = wardrobe.getBoundingClientRect();
     const tileCentre = tile.left + tile.width / 2 - frame.left;
@@ -114,6 +115,12 @@ export function WardrobeDock({
 
   return (
     <div className="kit-wardrobe" ref={wardrobeRef}>
+      {studio && (
+        <div className="closet-title">
+          <h1>Wardrobe <span>{garments.length}</span></h1>
+          <Button size="sm" icon="plus" onClick={startAddingClothes} aria-label="Add clothes">Add clothes</Button>
+        </div>
+      )}
       <Dock
         orientation={orientation}
         // Filters only help when there is more than one garment to choose from.
@@ -134,20 +141,20 @@ export function WardrobeDock({
         {/* The button has no text under it, because the text takes the room of a garment on a phone. The shirt with
             the plus stands for "add clothes". The words are still there for screen readers (aria-label) and for a
             mouse that rests on the button (title). */}
-        <button type="button" className="kit-add" aria-label="Add clothes" title="Add clothes" onClick={startAddingClothes}>
+        {!studio && <button type="button" className="kit-add" aria-label="Add clothes" title="Add clothes" onClick={startAddingClothes}>
           <span className="kit-add__ring">
             <Icon name="shirt" size={20} />
             <span className="kit-add__plus"><Icon name="plus" size={10} strokeWidth={3} /></span>
           </span>
-        </button>
+        </button>}
         {/* Resetting the value lets the user pick the same files again. AddClothesSheet.tsx has the same input for computers. */}
         <input
           ref={fileInputRef} type="file" accept="image/*" multiple hidden
           onChange={event => { onAddFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}
         />
-        <span className="sg-dock__divider" />
+        {!studio && <span className="sg-dock__divider" />}
         <GarmentRail
-          ref={railRef} orientation={orientation}
+          ref={railRef} orientation={studio ? 'vertical' : orientation}
           emptyLabel={!garments.length ? 'Nothing here yet. Add some clothes.' : tagFilter.length ? 'Nothing matches the filter' : 'Nothing in this one yet'}
         >
           {shown.map(garment => {
@@ -175,7 +182,7 @@ export function WardrobeDock({
           })}
         </GarmentRail>
       </Dock>
-      {side ? null : <Button variant="quiet" size="sm" icon="video" aria-pressed={live} onClick={onToggleLive}>Live movement</Button>}
+      {side || studio ? null : <Button variant="quiet" size="sm" icon="video" aria-pressed={live} onClick={onToggleLive}>Live movement</Button>}
       {hintTarget && hintGarment ? <GarmentHint garment={hintGarment} left={hintTarget.left} top={hintTarget.top} /> : null}
     </div>
   );

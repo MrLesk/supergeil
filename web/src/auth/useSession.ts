@@ -1,6 +1,7 @@
 import { useAuth0 } from '@auth0/auth0-react';
-import { useCallback, useEffect } from 'react';
-import { AUTH0_ENABLED } from '../config';
+import { useCallback, useEffect, useState } from 'react';
+import { AUTH0_ENABLED, AUTH0_LOCAL_ORIGIN } from '../config';
+import { LOCAL_SIGN_IN, localSignInTarget } from './localSignIn';
 
 /** Who is using the mirror: a visitor in the demo studio, or a signed-in user. */
 export type Session =
@@ -13,6 +14,24 @@ export type Session =
  */
 function useAuth0Session() {
   const { isLoading, isAuthenticated, user, error, loginWithRedirect, logout, getIdTokenClaims } = useAuth0();
+  const [startError, setStartError] = useState<string | null>(null);
+
+  const signIn = useCallback(async () => {
+    setStartError(null);
+    try {
+      const target = await localSignInTarget(window.location.origin, AUTH0_LOCAL_ORIGIN);
+      if (target) window.location.assign(target);
+      else await loginWithRedirect();
+    } catch (reason) {
+      setStartError(reason instanceof Error ? reason.message : 'Could not open the sign-in page.');
+    }
+  }, [loginWithRedirect]);
+
+  useEffect(() => {
+    if (isLoading || location.origin !== AUTH0_LOCAL_ORIGIN || location.search || location.hash !== LOCAL_SIGN_IN) return;
+    window.history.replaceState({}, document.title, location.pathname);
+    if (!isAuthenticated && !error) void signIn();
+  }, [isLoading, isAuthenticated, error, signIn]);
 
   // A failed sign-in leaves "?error=…" in the address bar. Remove it, so a page reload does not show the old error again.
   useEffect(() => {
@@ -37,9 +56,9 @@ function useAuth0Session() {
     isLoading,
     session,
     /** Why the last sign-in failed, or null. */
-    signInError: error ? error.message : null,
+    signInError: startError ?? error?.message ?? null,
     /** Goes to Auth0's hosted page. Sign-in and sign-up are the same flow there. */
-    signIn: () => loginWithRedirect(),
+    signIn,
     /** Ends the Auth0 session and returns to the demo studio. */
     signOut: () => logout({ logoutParams: { returnTo: window.location.origin } }),
     /**

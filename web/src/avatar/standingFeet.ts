@@ -18,7 +18,7 @@ export function measureSoles(parts: Object3D[]): SoleLine {
       const count = mesh.geometry.getAttribute('position').count;
       for (let i = 0; i < count; i++) {
         mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
-        if (vertex.y > 0.1) continue; // Only the geometry below ankle height can touch the pedestal.
+        if (vertex.y > 0.1) continue; // Only the geometry below ankle height can touch the floor.
         points.push(new Vector2(vertex.x, vertex.y));
         lowestY = Math.min(lowestY, vertex.y);
       }
@@ -46,7 +46,7 @@ export function measureSoles(parts: Object3D[]): SoleLine {
   return { slope, centerY: left.y - slope * left.x };
 }
 
-export function levelOnPedestal(figure: Object3D, soles: SoleLine, standingWeight = 1) {
+export function levelOnFloor(figure: Object3D, soles: SoleLine, standingWeight = 1) {
   const roll = -Math.atan(soles.slope * figure.scale.y / figure.scale.x);
   figure.rotation.z = roll * standingWeight;
   figure.position.y = -soles.centerY * figure.scale.y * Math.cos(roll) * standingWeight;

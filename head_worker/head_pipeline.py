@@ -131,13 +131,13 @@ def _preview(view):
 # The same neutral base is fitted to every portrait, independently of body type.
 ANCHORS = {
     152: (0, 24, 140), 199: (0, 44, 155), 17: (0, 65, 160), 13: (0, 75, 163),
-    0: (0, 82, 164), 2: (0, 101, 163), 1: (0, 112, 175), 6: (0, 137, 161),
+    0: (0, 82, 164), 2: (0, 101, 163), 1: (0, 107, 172), 4: (0, 114, 175), 6: (0, 143, 156),
     168: (0, 158, 151), 10: (0, 213, 139),
 }
 for left, right, x, y, z in [
     (33, 263, 50, 147, 130), (133, 362, 19, 146, 141), (159, 386, 34, 154, 142),
-    (145, 374, 35, 142, 142), (105, 334, 35, 170, 147), (61, 291, 31, 74, 151),
-    (98, 327, 18, 106, 157), (234, 454, 77, 124, 65), (127, 356, 79, 146, 65),
+    (145, 374, 35, 142, 142), (105, 334, 46, 171, 144), (61, 291, 31, 74, 151),
+    (98, 327, 18, 106, 157), (239, 459, 10, 106, 164), (234, 454, 77, 124, 65), (127, 356, 79, 146, 65),
     (172, 397, 59, 61, 83), (148, 377, 19, 29, 131), (70, 300, 58, 163, 128),
     (50, 280, 47, 115, 137), (54, 284, 67, 199, 98),
 ]:
@@ -154,7 +154,7 @@ def _smooth(a, b, x):
 
 def _canonical(view):
     # Reverse the measured head pose. Image axes point down and into the picture.
-    p = ((view.points - view.points[1]) * [1, -1, -1]) @ view.rotation
+    p = ((view.points - view.points[4]) * [1, -1, -1]) @ view.rotation
     height = p[10, 1] - p[152, 1]
     if not np.isfinite(height) or height < 1:
         raise PortraitError("need_front", "Include a clear front view.")
@@ -208,7 +208,7 @@ def _hair(view):
     lift = np.clip(np.percentile(height, 99) - 265, 0, 24)
     long = np.count_nonzero((height > 0) & (height < 110)) * scale**2 > 2200
     if not long:
-        return Hair(tone, 0, lift, None)
+        return Hair(tone, 0, .35 * lift, None)
 
     # Read each side independently. Follow the measured outline row by row to
     # keep the user's curls and highlights, excluding face, clothes and background.
@@ -238,7 +238,7 @@ def _hair(view):
             corrected = strip * np.clip((tone + 8) / (local + 8), .5, 1.6)**.72
             strips.append(np.clip(corrected, 0, 255).astype(np.uint8))
     if not strips:
-        return Hair(tone, 0, lift, None)
+        return Hair(tone, 0, .35 * lift, None)
     panel = np.hstack([strips[0], strips[-1][:, ::-1]])
     texture = np.hstack([panel, panel[:, ::-1], panel])
     return Hair(tone, width, lift, texture)
@@ -321,9 +321,22 @@ def _fit(views, hair):
     x, y, z = original.T
     crown = _smooth(193, 265, y)
     fitted[:, 1] += hair.lift * crown * (.68 + .32 * np.cos(.030*x) * np.sin(.016*z))
-    fitted[:, 0] += .002 * hair.lift * x * _smooth(158, 234, y)
-    # The reference ears extend beyond the measured facial outline.
-    fitted[:, 0] -= np.sign(x) * 7 * _smooth(74, 98, abs(x)) * _smooth(90, 110, y) * _smooth(169, 150, y)
+    fitted[:, 0] += (.002 * hair.lift + .052) * x * _smooth(158, 225, y)
+    # Ease the neck into the back of the jaw while preserving the original weld ring.
+    neck = _smooth(8, 41, y) * _smooth(105, 51, y) * _smooth(107, 66, z)
+    fitted[:, 0] -= .103 * x * neck
+    # Locate the ear roots near the eye line. Preserve the folds of the outer ear.
+    ear = _smooth(64, 82, abs(x)) * _smooth(88, 59, z) * _smooth(79, 105, y) * _smooth(177, 157, y)
+    fitted[:, 0] -= np.sign(x) * 3.2 * ear * _smooth(78, 95, abs(x))
+    fitted[:, 1] += 10.5 * ear
+    # Retain the bridge while softening the projecting tip of the reference nose.
+    nose = _smooth(26, 10, abs(x)) * _smooth(148, 169, z)
+    fitted[:, 2] -= 3 * nose
+    # Lift the cheekbones separately from the photographic shading and round
+    # off the front of the chin where the mandible meets the neck.
+    malar = np.exp(-((abs(x) - 48) / 23)**2 - ((y - 119) / 17)**2)
+    fitted[:, 2] += 3.2 * malar * _smooth(94, 128, z)
+    fitted[:, 2] += 2.5 * _smooth(61, 36, y) * _smooth(105, 150, z)
     return faces, uv, fitted, NEUTRAL + warp(NEUTRAL)
 
 
@@ -337,7 +350,23 @@ def _camera(view, anchors, vertices):
     scale = (p * q).sum() / (p * p).sum()
     offset = observed.mean(0) - projected.mean(0) * scale
     correction = RBFInterpolator(anchors, observed - projected * scale - offset, smoothing=38)
-    return vertices @ rotation * scale + offset + correction(vertices)
+    xy = vertices @ rotation * scale + offset + correction(vertices)
+
+    # At small pitch angles, projecting the nose's depth can copy the nostrils
+    # onto the tip as well as the inside of the nose. Use a frontal reprojection
+    # locally. The observed points still supply the exact scale and roll.
+    x, y, z = vertices.T
+    nose = _smooth(35, 16, abs(x)) * _smooth(84, 99, y) * _smooth(143, 119, y)
+    planar = RBFInterpolator(anchors[:, :2], observed, smoothing=9)
+    xy += (planar(vertices[:, :2]) - xy) * (nose * _smooth(.86, .98, view.facing))[:, None]
+    # Centre the photographed iris on the curved eye surface. The source and
+    # mesh have different lid heights, especially in slight upward camera views.
+    for top, bottom, pupil in ((159, 145, 468), (386, 374, 473)):
+        center = anchors[[IDS.index(top), IDS.index(bottom)]].mean(0)
+        eye = ((x - center[0])/17)**2 + ((y - center[1])/9)**2
+        shift = np.clip(view.points[pupil, 1] - view.points[[top, bottom], 1].mean(), -2*scale, 2*scale)
+        xy[:, 1] += (shift - .5*scale) * np.exp(-eye) * _smooth(115, 137, z)
+    return xy
 
 
 def _uv_layout(reference):
@@ -397,8 +426,107 @@ def _balance(view):
     return np.clip(rgb * correction, 0, 255).astype(np.uint8)
 
 
+def _surface_detail(view):
+    """Reuse small, masked patches of the user's skin and hair for unseen surfaces."""
+    # Sampling the camera image directly at a grazing angle stretches a handful
+    # of pixels across the whole cheek. Instead extend just the local detail.
+    details = []
+    for label, point in [(3, 50), (3, 280), (1, None)]:
+        region = (view.labels == label).astype(np.uint8)
+        region[[0, -1]] = 0
+        region[:, [0, -1]] = 0
+        border = cv2.distanceTransform(region, cv2.DIST_L2, 3)
+        if point:
+            x, y = view.points[point, :2].round().astype(int)
+            if not (0 <= y < region.shape[0] and 0 <= x < region.shape[1]):
+                details.append(None)
+                continue
+        else:
+            y, x = np.unravel_index(np.argmax(border), border.shape)
+        radius = int(min(border[y, x] * .64, .076 * np.ptp(view.points[:, 0])))
+        if radius < 5:
+            details.append(None)
+            continue
+        patch = view.rgb[y-radius:y+radius, x-radius:x+radius].astype(np.float32)
+        patch -= cv2.GaussianBlur(patch, (0, 0), sigmaX=max(1., radius / 5))
+        details.append(patch.clip(-35, 35))
+    return details
+
+
+def _tile(patch, u, v):
+    if patch is None:
+        return 0
+    size = patch.shape[0] - 1
+    # Reflect the edges to avoid visible lines between repetitions.
+    xy = np.column_stack((u, v))
+    return _sample(patch, size * abs(1 - np.mod(xy, 2)))
+
+
+def _ear_colour(view, skin_mask, x, y, z):
+    """Map the visible helix from each side of the front photograph onto the ear."""
+    colour = np.broadcast_to(view.skin, (len(x), 3)).astype(float)
+    scale = np.linalg.norm(view.points[152, :2] - view.points[10, :2]) / 190
+    for side, temple, pupil in [(-1, 234, 468), (1, 454, 473)]:
+        ids = np.where(x * side > 0)[0]
+        if not len(ids):
+            continue
+        root = view.points[temple, 0]
+        centre = view.points[pupil, 1] + scale * 12
+        # The outer edge curves towards the skull at the bottom of the lobe.
+        u = np.clip((abs(x[ids]) - 72) * .68 - (z[ids] - 40) * .14, 1, 17)
+        v = (138 - y[ids]) * .84
+        px = np.column_stack([root + side * scale * u, centre + v * scale])
+        valid = _sample(skin_mask, px)[:, 0] == 1
+        strength = _smooth(.86, .97, view.facing) * valid[:, None] * .79
+        colour[ids] += strength * (_sample(view.rgb, px) - colour[ids])
+    return colour
+
+
+def _roughness(x, y, z, anchors, hair_mix):
+    """Set local surface roughness for the eyes, lips, nose, skin and scalp."""
+    # The wet edge of each eye and the lips reflect more of the environment
+    # than skin. Keep the brow and surrounding lids close to the skin response.
+    eyes = np.zeros_like(y)
+    for upper, lower in [(159, 145), (386, 374)]:
+        cx, cy, cz = anchors[[IDS.index(upper), IDS.index(lower)]].mean(0)
+        eye = ((x - cx) / 14)**2 + ((y - cy) / 5.2)**2 + ((z - cz) / 12)**2
+        eyes += _smooth(1.15, .3, eye)
+    mid = anchors[IDS.index(13)]
+    width = max(10, abs(anchors[IDS.index(61), 0]))
+    lips = _smooth(1.25, .6, ((x - mid[0])/width)**2 + ((y - mid[1])/11)**2)
+    nose = _smooth(28, 8, abs(x)) * _smooth(88, 110, y) * _smooth(148, 120, y)
+    front = _smooth(110, 142, z)
+    return .74 - .36 * eyes - (.22*lips + .12*nose) * front + .14 * hair_mix
+
+
+def _skin_material(image, roughness):
+    # Extract only high-frequency signal. Strong colour boundaries (eyelids,
+    # nostrils or the edges of atlas islands) must not be embossed on the skin.
+    # Match the secondary maps to the useful resolution of typical uploads.
+    size = (image.width // 2, image.height // 2)
+    grey = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+    grey = cv2.resize(grey, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    detail = grey - cv2.GaussianBlur(grey, (5, 5), .9)
+    gx = cv2.Sobel(detail, cv2.CV_32F, 1, 0)
+    gy = cv2.Sobel(detail, cv2.CV_32F, 0, 1)
+    gain = .26 * _smooth(95, 28, np.hypot(gx, gy))
+    normal = np.empty((*grey.shape, 3), np.uint8)
+    normal[..., 0] = np.rint(128 - gain * gx)
+    normal[..., 1] = np.rint(128 + gain * gy)
+    normal[..., 2] = 255
+    # glTF uses the green channel for roughness, blue for metallic response.
+    response = np.zeros_like(normal)
+    response[..., 1] = cv2.resize(roughness, size, interpolation=cv2.INTER_AREA)
+    return PBRMaterial(baseColorTexture=image, normalTexture=Image.fromarray(normal),
+                       metallicRoughnessTexture=Image.fromarray(response), roughnessFactor=1, metallicFactor=0)
+
+
 def _shade(views, fitted, anchors, faces, uv, hair):
-    skin = views[0].skin
+    skin = views[0].skin.astype(float)
+    left, right, scalp = _surface_detail(views[0])
+    skin_mask = (views[0].labels == 3).astype(np.uint8)
+    yaw = [view.rotation[2, 0] for view in views]
+    missing = 1 - _smooth(.07, .42, np.array([-min(yaw), max(yaw)]))
     cameras = []
     projected = fitted.copy()
     # Undo the sculpted lift for projection so the photograph reaches the crown.
@@ -412,6 +540,7 @@ def _shade(views, fitted, anchors, faces, uv, hair):
                         np.clip(skin / np.maximum(view.skin, 1), .76, 1.32), _balance(view)))
     atlas = np.zeros((1280, 2560, 3), dtype=np.uint8)
     valid = np.zeros(atlas.shape[:2], dtype=np.uint8)
+    roughness = np.full(atlas.shape[:2], 189, dtype=np.uint8)
     for iy, ix, tri, weights in _rasterize(uv, faces, atlas.shape[1::-1]):
         def interp(values):
             return np.einsum("ni,nij->nj", weights, values[tri])
@@ -419,13 +548,25 @@ def _shade(views, fitted, anchors, faces, uv, hair):
         x, y, z = interp(fitted).T
         angle = np.arctan2(x, z - 43)
         front = np.cos(angle)
-        hairline = np.interp(front, [-1, -.15, 0, .45, .8, 1], [82, 113, 155, 176, 217, 231])
-        hair_mix = _smooth(-13, 14, y - hairline)
+        # Bring the hairline forward to the temples and wrap behind the ears.
+        hairline = np.interp(front, [-1, -.36, -.23, -.09, .07, .19, .23, .36, .65, 1],
+                            [95, 109, 145, 165, 169, 147, 147, 185, 218, 232])
+        # Slight variation breaks up the boundary between the clipper fade and skin.
+        hairline += .9 * np.sin(angle * 47) + .75 * np.sin(angle * 156 + y * .2)
+        hair_mix = _smooth(-12, 17, y - hairline)
+        if scalp is None:
+            hair_mix *= 0
         if not hair.width:
-            hair_mix *= .62 + .38 * _smooth(126, 238, y)
+            hair_mix *= .77 + .23 * _smooth(102, 179, y)
         base = skin + (hair.tone - skin) * hair_mix[:, None]
         if hair.width:
             base += (hair.tone - base) * _smooth(.68, .38, front)[:, None] * _smooth(35, 85, y)[:, None]
+        # Extend fine detail over the temples, jaw and back of the head.
+        u = angle * 3.9 + .09 * np.cos(y*.14 + angle*7)
+        v = y * .042 + .13 * np.sin(angle*15)
+        pores = np.where((x < 0)[:, None], _tile(left, u, v), _tile(right, u, v))
+        base += pores * .7 * (1 - hair_mix[:, None]) * _smooth(8, 56, y)[:, None]
+        base += _tile(scalp, u, v) * hair_mix[:, None] * .73
         # Fine, directional variation on the unobserved rear of the scalp.
         strand = angle * 420 + 3 * np.sin(y*.06 + angle*21)
         grain = np.sin(strand) + .5 * np.sin(1.7*strand + .06*y) + np.sin(32*angle + .03*y)
@@ -441,23 +582,43 @@ def _shade(views, fitted, anchors, faces, uv, hair):
                 strength *= (1 - _smooth(.28, .72, front)) * _smooth(.08, .35, abs(view.rotation[2, 0]))
             total += strength
             color += _sample(rgb, xy) * balance * strength[:, None]
-        mix = _smooth(.015, .52, total) * _smooth(26, 108, z)
+        mix = _smooth(.015, .52, total) * _smooth(36, 104, z)
+        # A frontal exposure cannot capture the side of the cheek. Fade its
+        # contribution before the ear or background gets stretched towards it.
+        side = np.where(x < 0, missing[0], missing[1])
+        mix *= 1 - side * _smooth(.85, .58, front) * _smooth(218, 172, y)
+        mix *= 1 - side * _smooth(125, 87, z) * _smooth(205, 137, y)
+        # Only the two ear islands in the reference atlas receive the visible ear
+        # texture. Adjacent scalp points can share almost the same world position.
+        corner = uv[tri[:, 0]]
+        ear = ((corner[:, 0] * 2) % 1 > .74) & (corner[:, 1] > .75)
+        blend = _smooth(68, 79, abs(x[ear]))
+        base[ear] += (_ear_colour(views[0], skin_mask, x[ear], y[ear], z[ear]) - base[ear]) * blend[:, None]
         mix *= _smooth(10, 65, y + .65 * np.maximum(z - 100, 0))
         color /= np.maximum(1e-6, total[:, None])
+        # Do not let the interior of a nostril pick up a second, lit patch of
+        # the skin above it when viewed from below.
+        nostrils = _smooth(7, 3, abs(abs(x) - 10)) * _smooth(9, 3, abs(y - 105)) * _smooth(165, 157, z)
+        color *= 1 - .29 * nostrils[:, None]
         # Blend toward the scalp near the outer image silhouette.
         mix *= 1 - .43 * _smooth(202, 274, y) * _smooth(.85, .3, front)
         atlas[iy, ix] = np.clip(base + (color - base) * mix[:, None], 0, 255)
+        roughness[iy, ix] = np.rint(255 * _roughness(x, y, z, anchors, hair_mix))
         valid[iy, ix] = 1
-    # Extend island colours into the gutter for mipmapped texture filtering.
-    for _ in range(6):
-        expanded = cv2.dilate(valid, np.ones((3, 3), np.uint8))
-        ring = expanded != valid
-        atlas[ring] = cv2.dilate(atlas, np.ones((3, 3), np.uint8))[ring]
-        valid = expanded
-    return Image.fromarray(atlas)
+    # At full-body framing the face can be 80 pixels tall. Extend each
+    # island with its closest edge colour so the mipmaps never filter a black
+    # line into the middle of the face or across the eyelids.
+    distance, nearest = cv2.distanceTransformWithLabels(
+        1 - valid, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
+    )
+    gutter = (distance > 0) & (distance < 18)
+    edge = nearest[gutter] - 1
+    atlas[gutter] = atlas[valid > 0][edge]
+    roughness[gutter] = roughness[valid > 0][edge]
+    return _skin_material(Image.fromarray(atlas), roughness)
 
 
-def _export(path, faces, fitted, uv, image, anchors, hair):
+def _export(path, faces, fitted, uv, material, anchors, hair):
     vertices = fitted / 1000
     # Average normals across the original UV seams without losing the UVs.
     unique, inverse = np.unique(vertices, axis=0, return_inverse=True)
@@ -469,7 +630,6 @@ def _export(path, faces, fitted, uv, image, anchors, hair):
     soft = normals[eye][nearby].mean(axis=1)
     normals[eye] = .42 * normals[eye] + .58 * soft
     normals /= np.maximum(1e-8, np.linalg.norm(normals, axis=1, keepdims=True))
-    material = PBRMaterial(baseColorTexture=image, roughnessFactor=.84, metallicFactor=0)
     mesh = trimesh.Trimesh(vertices, faces, process=False, vertex_normals=normals,
                            visual=TextureVisuals(uv=uv, material=material))
     mesh.metadata["features"] = {
@@ -502,11 +662,11 @@ def build_head(work_dir: Path, input_faces: dict[str, str], progress):
     faces, uv, fitted, anchors = _fit(views, hair)
     shaped = time.perf_counter()
     progress(2, "Matching skin and hair")
-    image = _shade(views, fitted, anchors, faces, uv, hair)
+    material = _shade(views, fitted, anchors, faces, uv, hair)
     baked = time.perf_counter()
     progress(3, "Saving your 3D head")
     path = work_dir / "head.glb"
-    _export(path, faces, fitted, uv, image, anchors, hair)
+    _export(path, faces, fitted, uv, material, anchors, hair)
     return {
         "headGlbPath": str(path),
         "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),

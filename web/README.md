@@ -8,9 +8,15 @@ The website works without sign-in when the root `.env` file is absent or either 
 
 Use an Auth0 Single Page Application. Set **Allowed Callback URLs**, **Allowed Logout URLs** and **Allowed Web Origins** to the exact page origin, normally `http://localhost:5173`. The app uses Auth0’s hosted login. API keys belong only on the server.
 
+If you open a development preview at a different local address, **Sign in** first checks that the registered site serves the Supergeil web manifest. Sign-in starts and finishes on that site. If another project owns the port, the preview keeps the demo open and explains the conflict.
+
+To develop on a different port, register the new address in all three Auth0 settings, set `AUTH0_LOCAL_ORIGIN` to that address in the root `.env` and start Vite on that port. For example, use `http://localhost:5180` with `npm run dev --prefix web -- --port 5180`. Run the API separately with `npm start --prefix server`. Hosted sites and production builds continue using the page’s own address.
+
 ## Mirror controls
 
 - Turn by dragging, or focus the mirror and use the arrow keys. Use the curved arrow for a rear view and the face icon to return to the front. Scroll or pinch to zoom.
+- On a wide screen the wardrobe sits beside the mirror. Switch between **Full look** and **Close-up** below the model. Smaller screens use the magnifier on the mirror toolbar. Outfit reviews still capture the full figure.
+- The Street scene uses a [daylight studio](../docs/demo-packshots.md#daylight-studio). Both body models wear the same cream sneakers. The shoes follow each foot during live movement.
 - Select a piece to wear it. Select it again to take it off. A second piece in the same category replaces it. The filters use the [shared garment vocabulary](../shared/garmentVocabulary.ts).
 - **Compare looks** alternates between the previous and current outfit. Use **Before** and **Now** to choose one. Closing comparison returns to the current look. Undo exchanges the two. Removing an uploaded garment also removes it from history.
 - **Hide wardrobe** leaves the mirror controls visible. Escape exits comparison or restores the wardrobe. Live movement gives the avatar the full screen after six seconds without interaction.
