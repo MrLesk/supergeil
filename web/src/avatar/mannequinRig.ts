@@ -1,6 +1,6 @@
 // Full-body 3D mirror avatar drawn with three.js:
 // - Loads sculpted, rigged Male & Female realistic 3D mannequins (/mannequins/{male,female}_realistic.glb)
-//   with baked anatomical cavity shading, contact shadows, and a natural contrapposto stance.
+//   with baked anatomical cavity shading, contact shadows, and a balanced standing pose.
 // - Matches the body to the neck colour and fits the head and clothing to the same skeleton.
 
 import {
@@ -15,6 +15,7 @@ import { createStudioLights } from './studioLights';
 import { createFabricMotion } from './fabricMotion';
 import { bindPortraitNeck, fitNeckRim, measurePortrait, smoothNeckNormals } from './portraitFit';
 import { fitBodySkeleton } from './fitBodySkeleton';
+import { applyStandingPose, setBoneArmatureDelta, type Armature } from './bonePose';
 import { bindFaceExpressions, applyFaceExpressions } from '../pose/faceRig';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { LoadedAvatarHead } from '../services/avatar';
@@ -62,17 +63,14 @@ interface SpatialSkinDonor {
 // bit 1 = torso core (covered by any top, sleeveless tank, or outerwear)
 // bit 2 = arms & outer shoulders (covered by long/short-sleeve tops & outerwear, kept visible for sleeveless tanks!)
 // bit 4 = legs (covered by full-length 3D trousers/jeans)
-interface GenderMannequin {
+interface GenderMannequin extends Armature {
   gender: Gender;
   rootGroup: Group;
-  armatureRoot: Object3D;
   bodyMesh: SkinnedMesh;
   defaultHeadMesh: SkinnedMesh | null;
   skeleton: Skeleton;
-  bones: Record<string, Bone>;
   restQuats: Record<string, Quaternion>;
-  restWorldQuats: Record<string, Quaternion>;
-  contrappostoQuats: Record<string, Quaternion>;
+  standingQuats: Record<string, Quaternion>;
   standingSoles: SoleLine;
   restWorldDirs: Record<string, Vector3>;
   restMinFootY: number;
@@ -1356,90 +1354,10 @@ function bindGarmentGeometryToSkeleton(
 }
 
 const IDENTITY_QUAT = new Quaternion();
-const TMP_PARENT_QUAT = new Quaternion();
 
 /** Three.js GLTFLoader strips dots from Blender bone names (e.g. `UpperArm.L` -> `UpperArmL`). Normalize all keys. */
 function normalizeBoneKey(name: string): string {
   return name.replace(/\./g, '');
-}
-
-/** Accumulate a node's orientation in armature space, independent of turntable rotation and non-uniform girth scale. */
-function getArmatureQuaternion(node: Object3D, armatureRoot: Object3D, out: Quaternion): Quaternion {
-  out.identity();
-  let cur: Object3D | null = node;
-  while (cur && cur !== armatureRoot) {
-    out.premultiply(cur.quaternion);
-    cur = cur.parent;
-  }
-  return out;
-}
-
-/**
- * Set a bone's local quaternion so its armature-space orientation equals `qDeltaArmature * restWorldQuats[boneKey]`.
- * Works reliably regardless of parent rotations or Blender bone roll.
- */
-function setBoneArmatureDelta(
-  rig: Pick<GenderMannequin, 'armatureRoot' | 'bones' | 'restWorldQuats'>,
-  boneKey: string,
-  qDeltaArmature: Quaternion,
-) {
-  const bone = rig.bones[boneKey];
-  const restWorldQ = rig.restWorldQuats[boneKey];
-  if (!bone || !restWorldQ || !bone.parent) return;
-  getArmatureQuaternion(bone.parent, rig.armatureRoot, TMP_PARENT_QUAT);
-  bone.quaternion.copy(TMP_PARENT_QUAT).invert().multiply(qDeltaArmature).multiply(restWorldQ);
-}
-
-/**
- * Compute natural contrapposto store-mannequin bone rotations (subtle weight shift onto right leg,
- * relaxed left knee with level feet, counter-balanced pelvis/spine S-curve, and relaxed asymmetric arms).
- */
-function buildContrappostoQuats(
-  gender: Gender,
-  armatureRoot: Object3D,
-  bones: Record<string, Bone>,
-  restQuats: Record<string, Quaternion>,
-  restWorldQuats: Record<string, Quaternion>,
-): Record<string, Quaternion> {
-  const rig = { armatureRoot, bones, restWorldQuats };
-  for (const [k, q] of Object.entries(restQuats)) bones[k]?.quaternion.copy(q);
-
-  const deg = (d: number) => (d * Math.PI) / 180;
-  const setDelta = (boneKey: string, rx: number, ry: number, rz: number) => {
-    const qDelta = new Quaternion().setFromEuler(new Euler(deg(rx), deg(ry), deg(rz), 'XYZ'));
-    setBoneArmatureDelta(rig, boneKey, qDelta);
-  };
-
-  const fem = gender === 'female';
-  // Subtle contrapposto pelvis shift & spinal counter-poise (keeps shoulders & welded 3D head level!)
-  setDelta('Hips', 0, fem ? 4.5 : 3.2, fem ? -2.8 : -2.0);
-  setDelta('Spine', 0, fem ? 2.2 : 1.6, fem ? -1.3 : -0.9);
-  setBoneArmatureDelta(rig, 'Chest', IDENTITY_QUAT);
-
-  // The straight leg carries the weight. The other foot takes a small step forward.
-  setDelta('UpperLegR', 2, 0, fem ? 2.2 : 2.6);
-  setDelta('LowerLegR', 2, 0, fem ? 2.2 : 2.6);
-  setBoneArmatureDelta(rig, 'FootR', IDENTITY_QUAT);
-
-  setDelta('UpperLegL', fem ? -13 : -12, 4, fem ? -1.5 : -1);
-  setDelta('LowerLegL', fem ? 6 : 5, 4, fem ? -1.5 : -1);
-  setBoneArmatureDelta(rig, 'FootL', IDENTITY_QUAT);
-
-  // Bias the gaze towards the camera at the initial three-quarter angle.
-  setDelta('Neck', .5, 1.5, .1);
-  setDelta('Head', 1, 4, .6);
-  // Keep the elbows clear of the jacket. Relax the wrists back towards the thighs.
-  setDelta('UpperArmR', 5, 0, -3);
-  setDelta('LowerArmR', -12, 9, 5);
-  setDelta('HandR', -5, 25, 12);
-  setDelta('UpperArmL', -2, 0, 3);
-  setDelta('LowerArmL', -20, -8, -7);
-  setDelta('HandL', -9, -27, -12);
-
-  const out: Record<string, Quaternion> = {};
-  for (const [k, b] of Object.entries(bones)) out[k] = b.quaternion.clone();
-  for (const [k, q] of Object.entries(restQuats)) bones[k]?.quaternion.copy(q);
-  return out;
 }
 
 function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: ReturnType<StudioRenderer['bodyMaterial']>): GenderMannequin {
@@ -1531,8 +1449,9 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Retu
     headRestPos.setFromMatrixPosition(bones.Head.matrixWorld);
   }
 
-  const contrappostoQuats = buildContrappostoQuats(gender, gltfScene, bones, restQuats, restWorldQuats);
-  for (const [name, rotation] of Object.entries(contrappostoQuats)) bones[name].quaternion.copy(rotation);
+  applyStandingPose({ armatureRoot: gltfScene, bones, restWorldQuats });
+  const standingQuats: Record<string, Quaternion> = {};
+  for (const [name, bone] of Object.entries(bones)) standingQuats[name] = bone.quaternion.clone();
   gltfScene.updateMatrixWorld(true);
   const standingSoles = measureSoles([shoes]);
 
@@ -1590,7 +1509,7 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Retu
     bones,
     restQuats,
     restWorldQuats,
-    contrappostoQuats,
+    standingQuats,
     standingSoles,
     restWorldDirs,
     restMinFootY,
@@ -1796,7 +1715,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   let insetTop = 64;
   let insetBottom = 196;
   let hasLivePose = false;
-  let liveBlend = 0; // 0 = contrapposto stance, 1 = live webcam pose
+  let liveBlend = 0; // 0 = standing pose, 1 = live webcam pose
   let poseTarget = toRigPose(null);
   const pose = toRigPose(null);
 
@@ -2318,12 +2237,11 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     if (!gm) return;
 
     if (liveBlend <= 0.001) {
-      // Pure natural contrapposto store-mannequin stance
-      for (const [bName, cQuat] of Object.entries(gm.contrappostoQuats)) {
-        gm.bones[bName]?.quaternion.copy(cQuat);
+      for (const [name, rotation] of Object.entries(gm.standingQuats)) {
+        gm.bones[name].quaternion.copy(rotation);
       }
     } else {
-      // Compute live webcam target bone quaternions, then slerp smoothly from contrapposto by liveBlend!
+      // Calculate the live pose from the original bones before blending it with the standing pose.
       for (const [bName, rQuat] of Object.entries(gm.restQuats)) {
         gm.bones[bName]?.quaternion.copy(rQuat);
       }
@@ -2381,11 +2299,10 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
       }
 
       if (liveBlend < 0.999) {
-        for (const [bName, cQuat] of Object.entries(gm.contrappostoQuats)) {
-          const bone = gm.bones[bName];
-          if (!bone) continue;
+        for (const [name, rotation] of Object.entries(gm.standingQuats)) {
+          const bone = gm.bones[name];
           qLiveTmp.copy(bone.quaternion);
-          bone.quaternion.copy(cQuat).slerp(qLiveTmp, liveBlend);
+          bone.quaternion.copy(rotation).slerp(qLiveTmp, liveBlend);
         }
       }
     }
@@ -2407,7 +2324,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     if (gm.bones.Head) {
       headPoseGroup.matrix.copy(armatureInv).multiply(gm.bones.Head.matrixWorld).multiply(gm.headRestWorldInv);
       if (Math.abs(bodyGirth - 1) > 1e-4) {
-        // Keep posed spine horizontal shift synced with girthGroup's (x, z) scaling so contrapposto never offsets the neck!
+        // Match the spine's horizontal movement after scaling the body so the neck stays aligned.
         vHeadNow.setFromMatrixPosition(gm.bones.Head.matrixWorld).applyMatrix4(armatureInv);
         headPoseGroup.matrix.elements[12] += (vHeadNow.x - gm.headRestPos.x) * (bodyGirth - 1);
         headPoseGroup.matrix.elements[14] += (vHeadNow.z - gm.headRestPos.z) * (bodyGirth - 1);

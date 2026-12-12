@@ -1,19 +1,46 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Vector3, type SkinnedMesh } from 'three';
+import { Group, Quaternion, Vector3, type SkinnedMesh } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { applyStandingPose } from '../src/avatar/bonePose.ts';
 import { createStudioSneakers } from '../src/avatar/studioSneakers.ts';
-import { measureSoles } from '../src/avatar/standingFeet.ts';
+import { levelOnFloor, measureSoles } from '../src/avatar/standingFeet.ts';
 
 for (const gender of ['male', 'female'] as const) {
-  test(gender + ' sneakers sit on the floor, conceal the toes and follow each foot independently', async () => {
+  async function loadModel() {
     const file = new URL('../public/mannequins/' + gender + '_realistic.glb', import.meta.url);
     const rig = (await new GLTFLoader().parseAsync(new Uint8Array(await readFile(file)).buffer, '')).scene;
     const body = rig.getObjectByName('MannequinBody') as SkinnedMesh;
     const shoes = createStudioSneakers(body, gender);
     rig.add(shoes);
     rig.updateMatrixWorld(true);
+    return { rig, body, shoes };
+  }
+
+  test(gender + ' standing pose stays upright with both shoes on the floor', async () => {
+    const { rig, body, shoes } = await loadModel();
+    const bones = Object.fromEntries(body.skeleton.bones.map(bone => [bone.name, bone]));
+    const restWorldQuats = Object.fromEntries(body.skeleton.bones.map(bone => [
+      bone.name, bone.getWorldQuaternion(new Quaternion()),
+    ]));
+    applyStandingPose({ armatureRoot: rig, bones, restWorldQuats });
+    const figure = new Group();
+    figure.add(rig);
+    levelOnFloor(figure, measureSoles([shoes]));
+    figure.updateMatrixWorld(true);
+
+    const position = (name: string) => bones[name].getWorldPosition(new Vector3());
+    const midFoot = (position('FootL').x + position('FootR').x) / 2;
+    assert.ok(Math.abs(position('Head').x - midFoot) < 0.001, 'head centered over feet');
+    assert.ok(Math.abs(position('UpperArmL').y - position('UpperArmR').y) < 0.001, 'shoulders level');
+    const soles = measureSoles([shoes]);
+    assert.ok(Math.abs(soles.slope) < 0.00001);
+    assert.ok(Math.abs(soles.centerY) < 0.00001);
+  });
+
+  test(gender + ' sneakers sit on the floor, conceal the toes and follow each foot independently', async () => {
+    const { rig, body, shoes } = await loadModel();
     const soles = measureSoles([shoes]);
     assert.ok(Math.abs(soles.slope) < 0.00001);
     assert.ok(Math.abs(soles.centerY) < 0.00001);

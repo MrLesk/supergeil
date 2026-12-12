@@ -78,7 +78,7 @@ export function MirrorViewport({ mood, equippedGarments, cameraMove, buildStep, 
   const pinchDistance = useRef(0);
   // dragenter and dragleave also fire for every child element, so count them to know when the drag really left.
   const dragDepth = useRef(0);
-  const [view, setView] = useState({ rotation: -12, zoom: 1, x: 0, y: 0 });
+  const [view, setView] = useState({ rotation: 0, zoom: 1, x: 0, y: 0 });
   useEffect(() => {
     if (!cameraMove) return;
     const { angle } = cameraMove;
