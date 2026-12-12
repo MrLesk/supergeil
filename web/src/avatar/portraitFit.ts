@@ -6,7 +6,7 @@ import type { NeckSocketMeta } from './mannequinNeckMeta';
 
 // The portrait includes the upper neck. Separate hair can extend above the crown
 // or down past the shoulders without changing the scale or location of the face.
-export function measurePortrait(root: Object3D) {
+export function measurePortrait(root: Object3D, heightCm = 180) {
   const box = new Box3();
   const skin: Mesh[] = [];
   const hair: Mesh[] = [];
@@ -38,8 +38,14 @@ export function measurePortrait(root: Object3D) {
           point.z > nose.z) nose.copy(point);
     }
     if (!Number.isFinite(nose.z)) throw new Error('Missing FLUX face');
-    box.min.y = nose.y - 0.123;
-    return { skin, hair, box, scale: 1, neckCx: nose.x, neckCz: nose.z - 0.14, flux };
+    // The body and clothes share a 180 cm rig even for shorter profiles.
+    // Convert the life-size portrait to that rig, limiting the extremes so
+    // the jaw still clears the socket. Weight must never stretch the face.
+    const scale = MathUtils.clamp(180 / heightCm, 0.98, 1.14);
+    // Allow ~75 mm from nose to chin in the FLAME mesh and keep 30 mm
+    // between chin and socket in rig space, regardless of portrait size.
+    box.min.y = nose.y - 0.075 - 0.030 / scale;
+    return { skin, hair, box, scale, neckCx: nose.x, neckCz: nose.z - 0.14, flux };
   }
   const scale = 0.275 / Math.max(0.05, box.max.y - box.min.y);
   const rim = new Box3();
@@ -59,7 +65,7 @@ export function measurePortrait(root: Object3D) {
 
 /** Tuck the complete open rim inside the closed mannequin neck. Keep the
  * transition below the chin and fade both the skin material and bone weights. */
-export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, girth: number, radius: (angle: number) => number, flux = false) {
+export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, girth: number, radius: (angle: number) => number, flux = false, scale = 1) {
   const pos = geometry.getAttribute('position');
   const distance = new Float32Array(pos.count);
   const cx = socket.neckCenterX * girth;
@@ -73,10 +79,13 @@ export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, gir
     const dz = pos.getZ(i) - cz;
     // The matched reference includes a strip of upper chest between the
     // curls. Fade the tuck out across the hairline and leave the back rigid.
-    const hair = flux ? Math.max(MathUtils.smoothstep(Math.abs(dx), 0.046, 0.072),
-      1 - MathUtils.smoothstep(dz, -0.035, 0.01)) : 0;
-    // Let the front locks fall over the shoulders instead of through them.
-    const drape = 0.055 * hair * MathUtils.smoothstep(dz, 0.02, 0.085) * MathUtils.smoothstep(-dy, 0, 0.12);
+    const hair = flux ? Math.max(MathUtils.smoothstep(Math.abs(dx) / scale, 0.046, 0.072),
+      1 - MathUtils.smoothstep(dz / scale, -0.035, 0.01)) : 0;
+    // Let the front locks clear the chest. Moving strands that already
+    // clear it stretches the curls out in front of the shoulders in profile.
+    const clearance = (0.070 + 0.060 * MathUtils.smoothstep(-dy, 0.045, 0.18)) * girth;
+    const drape = MathUtils.clamp((clearance - dz) * 0.8, 0, 0.055) * hair *
+      MathUtils.smoothstep(dz, 0.01, 0.055) * MathUtils.smoothstep(-dy, 0, 0.10);
     distance[i] += hair * 0.05;
     if (hair === 1) {
       if (drape) pos.setZ(i, cz + dz + drape);
@@ -90,7 +99,10 @@ export function fitNeckRim(geometry: BufferGeometry, socket: NeckSocketMeta, gir
     const tuck = 1 - MathUtils.smoothstep(dy, -0.002, 0.009);
     const blend = (1 - hair) * (1 - jaw) * (1 - MathUtils.smoothstep(dy, 0.003, 0.043));
     const depth = dy - 0.009 * tuck;
-    const target = edge * (0.82 + 0.18 * MathUtils.smoothstep(depth, -0.011, 0.001));
+    // The FLUX chest extends well below the socket. Pull it inside the
+    // torso so its flat, baked skin cannot show through the lit collarbone.
+    const inset = flux ? 0.30 * MathUtils.smoothstep(-depth, 0.010, 0.036) : 0;
+    const target = edge * (0.82 - inset + 0.18 * MathUtils.smoothstep(depth, -0.011, 0.001));
     const fit = MathUtils.lerp(r, target, blend) / r;
     pos.setXYZ(i, cx + dx * fit, socket.neckWeldY + MathUtils.lerp(depth, dy, hair), cz + dz * fit + drape);
   }

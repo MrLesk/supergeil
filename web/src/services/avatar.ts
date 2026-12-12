@@ -42,6 +42,7 @@ interface JobPollResponse {
   error?: string | null;
   /** Where to download the normalized face photos. Null while the worker still normalizes them. */
   normalizedFaceUrls?: Record<FaceAngle, string> | null;
+  preview?: { headUrl: string; neckSkinHex: string };
   avatar?: {
     headUrl: string;
     neckSkinHex: string;
@@ -82,6 +83,7 @@ export async function loadSavedAvatarHead(
   idToken: string,
   onResume: (step: number, flux: boolean) => void,
   stopped: () => boolean,
+  onPreview?: (head: LoadedAvatarHead) => void,
 ): Promise<LoadedAvatarHead | null> {
   try {
     const response = await fetch('/api/avatar', { headers: authHeaders(idToken) });
@@ -91,7 +93,7 @@ export async function loadSavedAvatarHead(
     if (pending && !stopped()) {
       try {
         return await waitForHead(pending.jobId, idToken, progress => onResume(progress.step, pending.flux), {
-          flux: pending.flux, stopped, showPreviews: false,
+          flux: pending.flux, stopped, showPreviews: false, onPreview,
         });
       } catch {
         // A failed or expired build must not hide the previously saved portrait.
@@ -120,6 +122,7 @@ export async function buildAvatarHead(
   face: AvatarFiles['face'],
   idToken: string | null,
   onProgress: (progress: HeadBuildProgress) => void,
+  onPreview?: (head: LoadedAvatarHead) => void,
 ): Promise<LoadedAvatarHead | null> {
   if (!face.front && !face.left && !face.right && !face.studio?.length) return null;
 
@@ -143,19 +146,22 @@ export async function buildAvatarHead(
 
   const started = (await startRes.json()) as JobPollResponse;
   onProgress({ step: started.step ?? 0, normalizedFaceUrls: [] });
-  return waitForHead(started.jobId, idToken, onProgress, { flux: face.flux, showPreviews: true });
+  return waitForHead(started.jobId, idToken, onProgress, { flux: face.flux, showPreviews: true, onPreview });
 }
 
 async function waitForHead(
   jobId: string,
   idToken: string | null,
   onProgress: (progress: HeadBuildProgress) => void,
-  { flux, stopped, showPreviews }: { flux?: boolean; stopped?: () => boolean; showPreviews: boolean },
+  { flux, stopped, showPreviews, onPreview }: {
+    flux?: boolean; stopped?: () => boolean; showPreviews: boolean; onPreview?: (head: LoadedAvatarHead) => void;
+  },
 ): Promise<LoadedAvatarHead> {
   let normalizedFaceUrls: string[] = [];
   let interval = 400;
   // The photos are asked for only once, also when that download fails.
   let askedForNormalizedFaces = false;
+  let askedForHead = false;
   const pollUrl = idToken
     ? `/api/avatar/jobs/${encodeURIComponent(jobId)}`
     : `/api/demo/avatar/jobs/${encodeURIComponent(jobId)}`;
@@ -172,6 +178,17 @@ async function waitForHead(
     }
     if (stopped?.()) throw new DOMException('Stopped polling', 'AbortError');
     onProgress({ step: job.step ?? 0, normalizedFaceUrls });
+
+    // The preview is optional and may disappear as the final model replaces it.
+    // Never let a failed preview interrupt polling or replace the saved head.
+    if (flux && job.status === 'running' && job.preview && onPreview && !askedForHead) {
+      askedForHead = true;
+      const blobUrl = await fetchAsBlobUrl(job.preview.headUrl, idToken).catch(() => null);
+      if (blobUrl) {
+        if (stopped?.()) URL.revokeObjectURL(blobUrl);
+        else onPreview({ blobUrl, neckSkinHex: job.preview.neckSkinHex });
+      }
+    }
 
     if (job.status === 'failed') {
       throw new Error(job.error ?? 'Avatar 3D head generation failed.');

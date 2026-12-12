@@ -35,8 +35,8 @@ def set_job_state(job_id: str, **updates):
 def execute_head_job(job_id: str, work_dir: Path, input_faces: dict[str, str], flux: bool = False):
     # Rebuild from this job's own uploads even on retries. Never reuse an earlier portrait.
     try:
-        def progress(step, message):
-            set_job_state(job_id, status="running", step=step, message=message)
+        def progress(step, message, *, preview_skin=None):
+            set_job_state(job_id, status="running", step=step, message=message, previewSkinHex=preview_skin)
 
         if flux:
             build = flux_head.build_flux_head

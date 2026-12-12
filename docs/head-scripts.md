@@ -42,6 +42,8 @@ The `curls` preset adds a scalp cap and layered locks as a separate mesh. Use it
 
 ## Refine the hair and skin with image generation
 
+On Macs with at least 16 GB of memory, each stage loads the offline model once for all missing views, encodes each distinct prompt once, and releases the text encoder before generating pixels. This uses the MFLUX 0.24.0 Python API. On smaller Macs, for a single missing view, or if the batch process fails, the scripts use the low-memory CLI for any remaining views. Both paths use the same local weights, four steps, 512 × 512 pixels and the same seeds.
+
 Install the mesh extraction dependency and Google's local selfie segmenter alongside the existing FLUX weights.
 
 ```sh

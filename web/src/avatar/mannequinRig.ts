@@ -537,13 +537,14 @@ function buildWeldedHeadForGender(
   maxAnisotropy: number,
   bodyGirth: number,
   renderer: StudioRenderer,
+  heightCm?: number,
 ): BuiltWeldedHead {
   const meta = MANNEQUIN_NECK_META[gender];
   const group = new Group();
 
   const face = new Group();
   group.add(face);
-  const { box: rawBox, scale, neckCx, neckCz, skin, hair, flux } = measurePortrait(templateRoot);
+  const { box: rawBox, scale, neckCx, neckCz, skin, hair, flux } = measurePortrait(templateRoot, heightCm);
   const weldBaseY = meta.neckWeldY - 0.002;
 
   const worldCx = meta.neckCenterX * bodyGirth;
@@ -614,7 +615,7 @@ function buildWeldedHeadForGender(
 
   for (const mesh of clonedMeshes) {
     const geom = mesh.geometry;
-    fitNeckRim(geom, meta, bodyGirth, angle => lookupPolarProfile(neckProfile, angle), flux);
+    fitNeckRim(geom, meta, bodyGirth, angle => lookupPolarProfile(neckProfile, angle), flux, scale);
     if (!(geom.userData.features || mesh.userData.features) || !geom.getAttribute('normal')) geom.computeVertexNormals();
     smoothNeckNormals(geom, meta, bodyGirth);
     const material = mesh.material;
@@ -1806,7 +1807,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     const activeRig = genderRigs[activeGender];
     jawNeckCenterZUniform.value = MANNEQUIN_NECK_META[activeGender].neckCenterZ;
     if (templateHeadRoot && activeRig) {
-      const built = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy, bodyGirth, renderer);
+      const built = buildWeldedHeadForGender(templateHeadRoot, activeGender, bodySkinUniform, maxAnisotropy, bodyGirth, renderer, bodyProfile?.heightCm);
       mountedHead = built;
       adaptMannequinNeckToProfile(activeRig, built.neckProfile, bodyGirth);
       for (const mesh of built.face.children) {
@@ -2082,6 +2083,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
   }
 
   function setBodyProfile(profile: BodyProfile | null) {
+    const heightChanged = bodyProfile?.heightCm !== profile?.heightCm;
     bodyProfile = profile;
     const nextGender: Gender = profile?.gender ?? 'male';
     let nextGirth = 1.0;
@@ -2104,7 +2106,7 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
     if (genderChanged) {
       remountHeadForActiveGender();
       rebuildAllGarmentsImmediately();
-    } else if (girthChanged) {
+    } else if (girthChanged || heightChanged) {
       remountHeadForActiveGender();
     } else {
       refreshOcclusionAndLayering();

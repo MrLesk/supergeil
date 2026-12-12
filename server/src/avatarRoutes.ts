@@ -14,6 +14,7 @@ type FaceAngle = (typeof FACE_ANGLES)[number];
 interface WorkerJobResponse {
   jobId: string;
   kind: string;
+  previewSkinHex?: string;
   errorCode?: string;
   status: 'queued' | 'running' | 'ready' | 'failed';
   step: number;
@@ -75,11 +76,11 @@ const GLB_CONTENT_TYPE = 'model/gltf-binary';
  * "no-store" prevents reuse of an old preview after a different user signs in.
  */
 function streamFile(filePath: string, contentType: string, response: Response): void {
-  if (!existsSync(filePath)) {
+  const stat = statSync(filePath, { throwIfNoEntry: false });
+  if (!stat?.isFile()) {
     response.status(404).json({ error: 'File not found.' });
     return;
   }
-  const stat = statSync(filePath);
   response.status(200);
   response.setHeader('Content-Type', contentType);
   response.setHeader('Content-Length', String(stat.size));
@@ -158,6 +159,24 @@ export function registerAvatarRoutes(
   const jobWorkDir = (ownerKey: string | null, jobId: string) => join(ownerDir(ownerKey), jobId);
   const ownsJob = (ownerKey: string | null, jobId: string) => JOB_ID.test(jobId) && existsSync(join(jobWorkDir(ownerKey, jobId), 'submitted'));
   const currentBuild = (ownerKey: string | null) => join(ownerDir(ownerKey), 'current-build');
+
+  function previewFile(ownerKey: string | null, jobId: string) {
+    if (!ownsJob(ownerKey, jobId)) return;
+    if (ownerKey !== null && (!existsSync(currentBuild(ownerKey)) ||
+        readFileSync(currentBuild(ownerKey), 'utf8') !== jobId)) return;
+    const work = jobWorkDir(ownerKey, jobId);
+    if (readFileSync(join(work, 'submitted'), 'utf8') !== 'flux') return;
+    return join(work, 'uploads', 'flux-head', 'preview.glb');
+  }
+
+  function sendPreview(ownerKey: string | null, request: Request, response: Response) {
+    const file = previewFile(ownerKey, String(request.params.jobId));
+    if (!file) {
+      response.status(404).json({ error: 'Preview not available.' });
+      return;
+    }
+    streamFile(file, GLB_CONTENT_TYPE, response);
+  }
 
   async function startJobForOwner(ownerKey: string | null, request: Request, response: Response): Promise<void> {
     const jobId = randomUUID();
@@ -292,11 +311,17 @@ export function registerAvatarRoutes(
       const marker = currentBuild(ownerKey);
       if (existsSync(marker) && readFileSync(marker, 'utf8') === jobId) writeFileSync(marker, `failed:${jobId}`);
     }
+    const preview = job.status === 'running' && job.step === 3 && job.previewSkinHex
+      ? previewFile(ownerKey, jobId) : undefined;
     response.json({
       jobId: job.jobId,
       status: job.status,
       step: job.step,
       message: job.message,
+      preview: preview && existsSync(preview) ? {
+        headUrl: `${ownerKey === null ? '/api/demo/avatar' : '/api/avatar'}/jobs/${jobId}/preview.glb`,
+        neckSkinHex: job.previewSkinHex,
+      } : undefined,
       error: job.status === 'failed' ? BUILD_ERRORS.get(job.errorCode ?? '') ?? 'The head build failed. Try another photo.' : null,
       // The website shows these photos while the later steps run. Null while the worker still normalizes them.
       normalizedFaceUrls: job.step >= FIRST_STEP_WITH_NORMALIZED_FACES ? normalizedFaceUrls(ownerKey, jobId) : null,
@@ -354,6 +379,10 @@ export function registerAvatarRoutes(
     sendNormalizedFace(user.userId, request, response);
   }));
 
+  app.get('/api/avatar/jobs/:jobId/preview.glb', forSignedInUser((user, request, response) => {
+    sendPreview(user.userId, request, response);
+  }));
+
   // --- Local Demo Studio endpoints (used only when visiting without signing in) ---
   // A visitor can build a head from their own photos and gets it for the current visit. The server has no saved and
   // no ready-made demo head: a visitor who has built nothing sees the plain mannequin head.
@@ -371,6 +400,10 @@ export function registerAvatarRoutes(
 
   app.get('/api/demo/avatar/jobs/:jobId/faces/:angle', (request, response) => {
     sendNormalizedFace(null, request, response);
+  });
+
+  app.get('/api/demo/avatar/jobs/:jobId/preview.glb', (request, response) => {
+    sendPreview(null, request, response);
   });
 
   app.get('/api/demo/avatar/jobs/:jobId/head.glb', (request, response) => {

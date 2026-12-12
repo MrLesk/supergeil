@@ -18,7 +18,7 @@ from head_render import BACKGROUND, SIZE, Camera, sample
 from head_side_refine import (
     Turn, align_hair_width, depth_grid, load_approved, masked_blur, rear_surface, rendered, side_limits,
 )
-from normalization import edit_image
+from normalization import edit_views
 from reconstruction import PreviewError, detect_photos
 
 
@@ -50,6 +50,7 @@ def prepare_guides(folder, mesh, scale, styles):
     if styles is None:
         raise PreviewError('Provide --style-views LEFT RIGHT FRONT to generate the missing FLUX guides.')
     folder.mkdir(parents=True, exist_ok=True)
+    edits = []
     for i, ((name, angle), path, style) in enumerate(zip(VIEWS, paths, styles)):
         if path.is_file():
             continue
@@ -57,8 +58,8 @@ def prepare_guides(folder, mesh, scale, styles):
         if not reference.is_file():
             _, _, image = rendered(mesh, camera_for(scale, angle))
             Image.fromarray(image).save(reference)
-        print(f'Generating {name} curls with local FLUX.', flush=True)
-        edit_image([reference, style], path, PROMPT + (BACK_PROMPT if name == 'back' else PROFILE_PROMPT), seed=64+i)
+        edits.append(([reference, style], path, PROMPT + (BACK_PROMPT if name == 'back' else PROFILE_PROMPT), 64+i))
+    edit_views(edits)
     return paths
 
 

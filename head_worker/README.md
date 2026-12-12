@@ -56,6 +56,10 @@ The reference landmarks and texture layout are calibrated for `DefaultHead_male_
 
 On an Apple silicon Mac, open **Edit avatar → Face → FLAME + FLUX**. Add one front photo and two photos turned about 30 degrees in opposite directions. Keep your hair, chin and neck in frame. The worker checks which way the face points, so mirrored photos work too. Select **Build avatar** and leave the worker running. Allow several minutes for six local image edits. The exact time depends on the Mac. For a quick fitting, **Standard** skips all six edits.
 
+After the first three edits and the side fit, the mirror shows a **3D preview**. You can turn it and try on clothes while the last three edits refine the curls. Only the finished head is saved to your account. If refinement fails, the previous saved head stays in place. The worker reports both `previewSeconds` and `totalSeconds` for a successful build.
+
+The mirror fits FLUX heads to your profile height and keeps the chin above the neck joint. Changing height updates the fit of a saved or locally opened head without running FLUX again.
+
 This option uses the [curl refinement scripts](../docs/head-scripts.md). FLAME 2023 Open fits the head to the three photos. Local FLUX.2 Klein 4B creates three reference views with **long brown curls**, then estimates the profiles and back. The two refinement stages check that the generated front view stays unchanged. The result can differ from your source photos. The finished mesh rotates with the body and has no separate eye or mouth controls.
 
 Install the standard worker first. Add the FLAME template, landmark mapping, MFLUX environment and local weights listed under [Local model files](../docs/head-scripts.md#local-model-files). Run `uv pip install --python .venv/bin/python 'scikit-image>=0.25,<0.27'`. Restart the server when the worker is idle. Check `curl http://127.0.0.1:7788/health` for `"flux": true`. The worker runs each script inside a private job folder and deletes the intermediate meshes and generated views when it finishes.

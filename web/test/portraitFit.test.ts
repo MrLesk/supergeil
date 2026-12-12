@@ -25,26 +25,45 @@ test('a taller or longer Hair mesh cannot move or resize the face', () => {
   assert.ok(Math.abs(fitted.scale * fitted.box.getSize(new Vector3()).y - 0.275) < 1e-6);
 });
 
-test('a FLUX portrait uses the face for alignment and keeps long curls out of the neck joint', () => {
+test('a FLUX portrait follows profile height while the chin stays clear of the neck joint', () => {
+  const mesh = new Mesh(new BufferGeometry().setFromPoints([
+    new Vector3(0, 0.21, 0), new Vector3(0.008, 0.06, 0.143),
+    new Vector3(0.008, -0.015, 0.12), new Vector3(0.12, -0.25, 0.09),
+  ]));
+  mesh.name = 'Front-matched head and curls';
+  for (const [height, expected] of [[100, 1.14], [165, 180 / 165], [180, 1], [250, 0.98]]) {
+    const { box, scale } = measurePortrait(mesh, height);
+    assert.equal(scale, expected);
+    assert.ok(Math.abs((-0.015 - box.min.y) * scale - 0.03) < 1e-6);
+  }
+  assert.equal(measurePortrait(mesh).scale, 1);
+});
+
+test('a scaled FLUX neck sits inside the torso while the jaw and long curls stay free', () => {
   const geometry = new BufferGeometry().setFromPoints([
     new Vector3(0, 0.21, 0), new Vector3(0.008, 0.06, 0.143), new Vector3(0.008, -0.063, 0.056),
     new Vector3(0.12, -0.20, 0.09), new Vector3(0, -0.17, -0.15),
+    new Vector3(0.008, -0.015, 0.12), new Vector3(0.008, -0.13, 0.068),
+    new Vector3(0.12, -0.20, 0.15),
   ]);
   const mesh = new Mesh(geometry);
   mesh.name = 'Front-matched_head_and_curls';
-  const { flux, box, scale, neckCx, neckCz } = measurePortrait(mesh);
+  const { flux, box, scale, neckCx, neckCz } = measurePortrait(mesh, 165);
   assert.ok(flux);
-  assert.equal(scale, 1);
   assert.ok(Math.abs(neckCx - 0.008) < 1e-6);
-  assert.ok(Math.abs(box.min.y + 0.063) < 1e-6);
   const socket = MANNEQUIN_NECK_META.female;
-  geometry.translate(-neckCx, socket.neckWeldY - box.min.y, socket.neckCenterZ - neckCz);
+  geometry.translate(-neckCx, -box.min.y, -neckCz).scale(scale, scale, scale);
+  geometry.translate(0, socket.neckWeldY - 0.002, socket.neckCenterZ);
   const original = geometry.attributes.position.clone();
-  fitNeckRim(geometry, socket, 1, () => 0.055, flux);
+  fitNeckRim(geometry, socket, 1, () => 0.055, flux, scale);
   const { position, aNeckRimDist } = geometry.attributes;
   assert.equal(position.getX(3), original.getX(3));
   assert.ok(position.getZ(3) > original.getZ(3));
   assert.equal(position.getZ(4), original.getZ(4));
+  assert.equal(position.getZ(5), original.getZ(5));
+  assert.ok(aNeckRimDist.getX(5) >= 0.045);
+  assert.ok(position.getZ(6) < socket.neckCenterZ + 0.03);
+  assert.equal(position.getZ(7), original.getZ(7), 'curls already in front of the chest stay in place');
   assert.ok(aNeckRimDist.getX(3) >= 0.045 && aNeckRimDist.getX(4) >= 0.045);
   assert.ok(position.getY(2) < socket.neckWeldY);
   assert.ok(position.array.every(Number.isFinite));

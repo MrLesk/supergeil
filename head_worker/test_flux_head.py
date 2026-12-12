@@ -32,7 +32,15 @@ class FluxHeadTests(unittest.TestCase):
         self.steps = []
 
     def build(self):
-        return flux.build_flux_head(self.work, self.files, lambda step, _: self.steps.append(step))
+        def progress(step, _, *, preview_skin=None):
+            self.steps.append(step)
+            preview = self.uploads / "flux-head" / "preview.glb"
+            if step == 3:
+                self.assertEqual(preview_skin, "#bf9079")
+                self.assertEqual(preview.read_bytes(), b"head_side_refine.py")
+            else:
+                self.assertFalse(preview.exists())
+        return flux.build_flux_head(self.work, self.files, progress)
 
     def test_runs_in_view_order_and_publishes_only_the_final_mesh(self):
         scripts = []
@@ -60,6 +68,7 @@ class FluxHeadTests(unittest.TestCase):
                                    "head_side_refine.py", "head_hair_detail.py"])
         self.assertEqual(self.steps, [0, 1, 2, 3])
         self.assertEqual(result["neckSkinHex"], "#bf9079")
+        self.assertLessEqual(result["timings"]["previewSeconds"], result["timings"]["totalSeconds"])
         self.assertEqual(Path(result["headGlbPath"]).read_bytes(), b"head_hair_detail.py")
         self.assertEqual(list(self.uploads.iterdir()), [])
 
@@ -75,5 +84,17 @@ class FluxHeadTests(unittest.TestCase):
               self.assertRaises(flux.PortraitError) as caught):
             self.build()
         self.assertEqual(caught.exception.code, "flux_failed")
+        self.assertFalse((self.work / "head.glb").exists())
+        self.assertEqual(list(self.uploads.iterdir()), [])
+
+    def test_failed_refinement_clears_the_preview_without_saving_it(self):
+        def run(script, *args):
+            if script == "head_hair_detail.py":
+                raise flux.PortraitError("flux_failed", "Interrupted")
+            args[-1].write_bytes(script.encode())
+
+        with patch.object(flux, "_run", side_effect=run), self.assertRaises(flux.PortraitError):
+            self.build()
+        self.assertEqual(self.steps[-1], 3)
         self.assertFalse((self.work / "head.glb").exists())
         self.assertEqual(list(self.uploads.iterdir()), [])

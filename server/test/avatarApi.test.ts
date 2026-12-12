@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -34,6 +34,7 @@ let stopAll = () => {};
 interface StubWorkerJob {
   jobId: string;
   flux: boolean;
+  previewSkinHex?: string;
   kind: string;
   errorCode?: string;
   status: string;
@@ -276,10 +277,13 @@ test('isolates user head builds, persists in SQLite, and streams the user GLB', 
 
 const FACE_ANGLES = ['front', 'left', 'right'];
 
-/** Starts a head build with one face photo and returns the id of its job. Leave the token out for the demo studio. */
-async function startBuild(token: string | null): Promise<string> {
+/** Starts a head build. Leave the token out for the demo studio. */
+async function startBuild(token: string | null, flux = false): Promise<string> {
   const form = new FormData();
-  form.append('front', new Blob([Buffer.from('jpeg-front')], { type: 'image/jpeg' }), 'front.jpg');
+  if (flux) form.set('flux', 'true');
+  for (const role of flux ? FACE_ANGLES : ['front']) {
+    form.append(role, new Blob(['jpeg-' + role], { type: 'image/jpeg' }), role + '.jpg');
+  }
   const response = await fetch(baseUrl + (token ? '/api/avatar/face' : '/api/demo/avatar/face'), {
     method: 'POST',
     headers: token ? { Authorization: 'Bearer ' + token } : {},
@@ -304,7 +308,47 @@ function playWorkerStep(jobId: string, step: number): void {
 /** The part of a job answer that names the normalized photos. */
 interface JobAnswer {
   normalizedFaceUrls: Record<string, string> | null;
+  preview?: { headUrl: string; neckSkinHex: string };
 }
+
+test('only the current FLUX job can preview a head and only the final head is saved', async () => {
+  const token = await tokenFor(ANNA);
+  const headers = { Authorization: 'Bearer ' + token };
+  const ben = { Authorization: 'Bearer ' + await tokenFor(BEN) };
+  const saved = () => fetch(baseUrl + '/api/avatar/head.glb', { headers }).then(response => response.text());
+  const previous = await saved();
+  for (const demo of [false, true]) {
+    const jobId = await startBuild(demo ? null : token, true);
+    const path = (demo ? '/api/demo/avatar/jobs/' : '/api/avatar/jobs/') + jobId;
+    const init = demo ? {} : { headers };
+    const poll = async () => (await (await fetch(baseUrl + path, init)).json()) as JobAnswer;
+    const job = workerJobs.get(jobId)!;
+    const stage = join(job.userDir, 'uploads', 'flux-head');
+    mkdirSync(stage);
+    playWorkerStep(jobId, 3);
+    workerJobs.get(jobId)!.previewSkinHex = '#bd9681';
+    assert.equal((await poll()).preview, undefined);
+    writeFileSync(join(stage, 'preview.glb'), 'preview only');
+    const { preview } = await poll();
+    assert.deepEqual(preview, { headUrl: path + '/preview.glb', neckSkinHex: '#bd9681' });
+    const url = baseUrl + preview!.headUrl;
+    const response = await fetch(url, init);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(await response.text(), 'preview only');
+    assert.equal(await saved(), previous);
+    if (!demo) {
+      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: ben })).status, 404);
+      assert.equal((await fetch(baseUrl + '/api/demo/avatar/jobs/' + jobId + '/preview.glb')).status, 404);
+      await startBuild(token);
+      assert.equal((await poll()).preview, undefined);
+    } else {
+      workerJobs.set(jobId, job);
+      await poll();
+    }
+    assert.equal((await fetch(url, init)).status, 404);
+  }
+});
 
 test('names the normalized face photos once the worker has made them, and sends them only to the owner of the job', async () => {
   const anna = { Authorization: 'Bearer ' + (await tokenFor(ANNA)) };

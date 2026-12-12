@@ -164,7 +164,7 @@ export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFl
             </div>
           )}
           {showSlots && <p className="fit-guidance">
-            {flux ? 'Show your head and neck in all three views. FLUX adds long brown curls in six local image edits. Allow several minutes.'
+            {flux ? 'Show your head and neck in all three views. FLUX adds long brown curls. You can try on clothes in the preview while the sides and back finish. Allow several minutes.'
               : 'Start with a front photo. Side views are optional.'}
           </p>}
           {!faceCamera ? null

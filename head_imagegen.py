@@ -17,7 +17,7 @@ from scipy.ndimage import gaussian_filter, label
 from scipy.spatial import cKDTree
 
 from head_render import SIZE, VIEWS, Camera, cameras, render, sample, srgb_to_linear
-from normalization import ANCHORS, edit_image
+from normalization import ANCHORS, edit_views
 from reconstruction import MODELS, PreviewError, detect_photos, photo_mask, read_photo
 
 SEGMENTER = MODELS / 'selfie_multiclass_256x256.tflite'
@@ -202,6 +202,7 @@ def close_rear_scalp(hair, scaffold, head):
 
 
 def prepare_guides(folder, photos, head, scaffold, views):
+    edits = []
     for index, ((name, _), camera) in enumerate(zip(VIEWS, views)):
         reference = folder/f'{name}-render.png'
         edited = folder/f'{name}-generated.png'
@@ -215,8 +216,8 @@ def prepare_guides(folder, photos, head, scaffold, views):
         photo.save(photo_path, quality=94)
         _, _, pixels = render(head, scaffold, camera, color=True)
         Image.fromarray(pixels).save(reference)
-        print(f'FLUX editing {name} view…', flush=True)
-        edit_image([reference, photo_path], edited, PROMPT)
+        edits.append(([reference, photo_path], edited, PROMPT, 42))
+    edit_views(edits)
 
 
 def preview_sheet(output, head, hair, views):

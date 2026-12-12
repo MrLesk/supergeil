@@ -142,7 +142,13 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const showMirrorFeedback = !wizardOpen && (signedIn || reviewUnavailable === null);
   const [baseHead, setBaseHead] = useState<LoadedAvatarHead | null>(signedIn ? null : STUDIO_MODEL);
   const [previewHead, setPreviewHead] = useState<LoadedAvatarHead | null>(null);
-  const avatarHead = previewHead ?? baseHead;
+  // Keep the worker's temporary preview separate from a locally opened
+  // file and the last saved head. Both survive a failed refinement.
+  const [interimHead, setInterimHead] = useState<LoadedAvatarHead | null>(null);
+  const avatarHead = interimHead ?? previewHead ?? baseHead;
+  useEffect(() => {
+    if (interimHead) return () => URL.revokeObjectURL(interimHead.blobUrl);
+  }, [interimHead]);
   useEffect(() => {
     const url = baseHead?.blobUrl;
     if (url?.startsWith('blob:')) return () => URL.revokeObjectURL(url);
@@ -170,7 +176,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           resumed = true;
           setBuildingFlux(flux);
           setBuildStep(step);
-        }, stopped);
+        }, stopped, setInterimHead);
         if (stopped()) {
           if (saved) URL.revokeObjectURL(saved.blobUrl);
           return;
@@ -179,7 +185,10 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       } catch (error) {
         console.warn('Could not load saved 3D head', error);
       } finally {
-        if (resumed && !stopped()) setBuildStep(null);
+        if (resumed && !stopped()) {
+          setInterimHead(null);
+          setBuildStep(null);
+        }
       }
     })();
     return () => {
@@ -420,7 +429,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       if (hasFaceAngles) {
         setBuildStep(0);
         const token = signedIn ? await getIdToken() : null;
-        const nextHead = await buildAvatarHead(files.face, token, progress => showHeadBuildProgress(progress, files.face.flux));
+        const nextHead = await buildAvatarHead(files.face, token,
+          progress => showHeadBuildProgress(progress, files.face.flux), setInterimHead);
         if (nextHead) {
           setPreviewHead(null);
           setBaseHead(nextHead);
@@ -432,6 +442,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       setNotice(error instanceof Error ? error.message : 'Avatar build failed. Try another photo.');
       return;
     } finally {
+      setInterimHead(null);
       setBuildStep(null);
       // The build is over, however it ended. The bubbles of its steps must go now, also the ones that still wait:
       // they sit in the middle of the mirror, where the avatar is shown again.
@@ -546,7 +557,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       <MirrorViewport
         className="kit-mirror" mood={preferences.mood}
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
-        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={buildStep} buildingFlux={buildingFlux} livePose={livePose}
+        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={interimHead ? null : buildStep} buildingFlux={buildingFlux} livePose={livePose}
         renderAvatar={context => (
           <MannequinAvatar
             ref={avatarRef}
@@ -566,7 +577,11 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           signedIn={signedIn} avatarHead={avatarHead}
           onEditAvatar={() => setSheet('avatar')} onAccount={() => setSheet('account')} onSignIn={() => setWizardOpen(true)}
         />
-        {(notice || voiceCaption) ? <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">{notice ?? voiceCaption}</StatusCaption> : null}
+        {(notice || voiceCaption || interimHead) ? (
+          <StatusCaption tone="primary" className="sg-status--pill kit-voice-caption">
+            {notice ?? voiceCaption ?? 'Preview · Refining the curls…'}
+          </StatusCaption>
+        ) : null}
         <div className="mirror-tools sg-chrome" role="group" aria-label="Mirror controls">
           <IconButton icon={focus ? 'minimize' : 'maximize'} label={focus ? 'Show wardrobe' : 'Hide wardrobe'} variant="ghost" size="sm" onClick={() => setFocus(!focus)} />
           {(!studio || focus) && <IconButton icon={detail ? 'person-standing' : 'zoom-in'} label={detail ? 'Full look' : 'Close-up'} variant="ghost" size="sm" aria-pressed={detail}
@@ -626,7 +641,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           icon="qr-code" label="Show QR code" variant="chrome" size="sm" className="kit-qr-open"
           aria-haspopup="dialog" onClick={() => setSheet('qr')}
         />}
-        <ExplainerBubble shown={explainer.shown} place="build" />
+        {!interimHead && <ExplainerBubble shown={explainer.shown} place="build" />}
         <ExplainerBubble shown={explainer.shown} place="avatar" />
         {sheet === 'account' && signedIn ? (
           <AccountSheet

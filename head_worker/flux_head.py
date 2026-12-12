@@ -3,9 +3,9 @@
 from importlib.util import find_spec
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,8 +44,11 @@ def build_flux_head(work_dir: Path, files: dict[str, str], progress):
         raise PortraitError("flux_views", "Choose front, left and right photos.")
 
     progress(0, "Checking all three photos")
-    with TemporaryDirectory(prefix="flux-", dir=work_dir / "uploads") as folder:
-        stage = Path(folder)
+    # Each job owns a private uploads directory. Use a known location so
+    # the API can serve just the completed preview without following paths.
+    stage = work_dir / "uploads" / "flux-head"
+    stage.mkdir(mode=0o700)
+    try:
         # A webcam asks for the person's left. The CLI means left in the
         # picture. Use the actual turn so mirrored phone shots work too.
         views = {role: _read_view(files[role]) for role in ROLES}
@@ -72,13 +75,17 @@ def build_flux_head(work_dir: Path, files: dict[str, str], progress):
         front, left, right = (guides / f"{role}-generated.png" for role in ROLES)
         _run("head_front_match.py", edited, front, "--sides", left, right, "-o", matched)
         _run("head_side_refine.py", matched, "--sides", left, right, "-o", sides)
-        progress(3, "Refining the sides and back with FLUX")
-        _run("head_hair_detail.py", sides, "--guides", stage / "detail",
+        preview = sides.replace(stage / "preview.glb")
+        preview_seconds = round(time.perf_counter() - start, 3)
+        progress(3, "Refining the sides and back with FLUX", preview_skin=skin)
+        _run("head_hair_detail.py", preview, "--guides", stage / "detail",
              "--style-views", left, right, front, "-o", final)
         path = final.replace(work_dir / "head.glb")
+    finally:
+        shutil.rmtree(stage)
     return {
         "headGlbPath": str(path),
         "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),
         "neckSkinHex": skin,
-        "timings": {"totalSeconds": round(time.perf_counter() - start, 3)},
+        "timings": {"previewSeconds": preview_seconds, "totalSeconds": round(time.perf_counter() - start, 3)},
     }

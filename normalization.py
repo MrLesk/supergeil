@@ -1,5 +1,6 @@
 """Transfer lighting from a local generative edit to the source portrait."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -42,6 +43,54 @@ def crop_box(photo):
     return int(left), int(top), int(left + side), int(top + side)
 
 
+def editor_environment():
+    return os.environ | {
+        "HF_HOME": str(MODELS / "huggingface"),
+        "HF_HUB_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+    }
+
+
+def edit_views(edits):
+    """Keep weights in memory within a stage, never across portrait jobs."""
+    if not edits:
+        return
+    try:
+        ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        ram = 0
+    if len(edits) < 2 or ram < 16 * 1024**3:
+        for sources, output, prompt, seed in edits:
+            edit_image(sources, output, prompt, seed=seed)
+        return
+
+    # A caller may be rebuilding a missing render next to an old guide.
+    # Only use results actually completed by this invocation.
+    with TemporaryDirectory(prefix=".edits-", dir=edits[0][1].parent) as folder:
+        paths = [Path(folder) / output.name for _, output, _, _ in edits]
+        request = {
+            "weights": str(WEIGHTS), "size": CROP_SIZE,
+            "edits": [dict(sources=list(map(str, sources)), output=str(output), prompt=prompt, seed=seed)
+                      for (sources, _, prompt, seed), output in zip(edits, paths)],
+        }
+        try:
+            subprocess.run(
+                [EDITOR.with_name("python"), Path(__file__).with_name("flux_edits.py")],
+                input=json.dumps(request), text=True, capture_output=True, check=True,
+                timeout=180 * len(edits), env=editor_environment(),
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PreviewError("The local image edits took too long.") from error
+        except (OSError, subprocess.CalledProcessError):
+            print("Switching to low-memory FLUX for the remaining views.", flush=True)
+        for (sources, output, prompt, seed), path in zip(edits, paths):
+            if path.is_file():
+                path.replace(output)
+            else:
+                edit_image(sources, output, prompt, seed=seed)
+
+
 def edit_image(sources, output, prompt, *, seed=42):
     command = [
         str(EDITOR), "--model", str(WEIGHTS), "--base-model", "flux2-klein-4b",
@@ -49,14 +98,8 @@ def edit_image(sources, output, prompt, *, seed=42):
         "--steps", "4", "--seed", str(seed), "--width", str(CROP_SIZE), "--height", str(CROP_SIZE),
         "--low-ram", "--no-exif", "--output", str(output),
     ]
-    env = os.environ | {
-        "HF_HOME": str(MODELS / "huggingface"),
-        "HF_HUB_OFFLINE": "1",
-        "HF_HUB_DISABLE_TELEMETRY": "1",
-        "TRANSFORMERS_OFFLINE": "1",
-    }
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True, timeout=180, env=env)
+        subprocess.run(command, check=True, capture_output=True, text=True, timeout=180, env=editor_environment())
     except subprocess.TimeoutExpired as error:
         raise PreviewError("The local image edit took too long.") from error
     except (OSError, subprocess.CalledProcessError) as error:
