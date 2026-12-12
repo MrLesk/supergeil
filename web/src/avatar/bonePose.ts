@@ -36,18 +36,19 @@ export function setBoneArmatureDelta(
 }
 
 /** Start from the imported stance. Uneven feet make floor alignment roll the whole figure. */
-export function applyStandingPose(rig: Armature) {
+export function applyStandingPose(rig: Armature, spread = 0) {
   const { degToRad } = MathUtils;
   const setDelta = (bone: string, x: number, y: number, z: number) => {
     const angles = new Euler(degToRad(x), degToRad(y), degToRad(z));
     setBoneArmatureDelta(rig, bone, new Quaternion().setFromEuler(angles));
   };
 
-  // Give sleeves room at the elbows and relax both wrists toward the thighs.
-  setDelta('UpperArmR', 2, 0, -3);
-  setDelta('LowerArmR', -16, 8, 6);
-  setDelta('HandR', -7, 26, 12);
-  setDelta('UpperArmL', 2, 0, 3);
-  setDelta('LowerArmL', -16, -8, -6);
-  setDelta('HandL', -7, -26, -12);
+  // Keep the forearms relaxed and the palms facing the thighs. The angles
+  // are absolute in armature space, so open the whole chain together.
+  for (const side of ['L', 'R']) {
+    const sign = side === 'L' ? 1 : -1;
+    setDelta('UpperArm' + side, 2, 0, sign * (3 + spread));
+    setDelta('LowerArm' + side, -8, -4 * sign, sign * (-6 + spread));
+    setDelta('Hand' + side, -5, -8 * sign, sign * (-12 + spread));
+  }
 }

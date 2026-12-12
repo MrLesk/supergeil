@@ -15,6 +15,7 @@ import { createStudioLights } from './studioLights';
 import { createFabricMotion } from './fabricMotion';
 import { bindPortraitNeck, fitNeckRim, measurePortrait, smoothNeckNormals } from './portraitFit';
 import { fitBodySkeleton } from './fitBodySkeleton';
+import { fitGarmentLayer, measureBodyContour, standingArmSpread, type GarmentPanel, type LayerContour } from './garmentFit';
 import { applyStandingPose, setBoneArmatureDelta, type Armature } from './bonePose';
 import { bindFaceExpressions, applyFaceExpressions } from '../pose/faceRig';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -83,13 +84,10 @@ interface GenderMannequin extends Armature {
   origBodyIndices: Uint32Array;
   triFlags: Uint8Array;
   currentBodyMask: number;
+  insetVest: boolean;
   skinDonor: SpatialSkinDonor;
+  contour: LayerContour;
   shellGeometries: Record<string, BufferGeometry>;
-}
-
-interface GarmentMeshRecord {
-  mesh: SkinnedMesh;
-  pristinePos: Float32Array;
 }
 
 interface WornGarment {
@@ -97,9 +95,9 @@ interface WornGarment {
   garment: Garment;
   has3dGlb: boolean;
   materials: MeshStandardMaterial[];
-  records: GarmentMeshRecord[];
+  records: GarmentPanel[];
   loadToken: number;
-  tuckState: string;
+  fit?: { girth: number; bottoms?: LayerContour; top?: LayerContour; contour: LayerContour };
 }
 
 interface Fade {
@@ -178,13 +176,13 @@ function normalizeVertexColorsToRgb(geom: BufferGeometry) {
  * A dark training vest and shorts remain under the wardrobe. A signed distance
  * in rest coordinates keeps the edges smooth and identical on both renderers.
  */
-function addBaseLayer(mesh: SkinnedMesh, body: boolean) {
+function addBaseLayer(mesh: SkinnedMesh, body: boolean, insetVest = false) {
   const geo = mesh.geometry;
   const pos = geo.getAttribute('position');
   const indices = geo.getAttribute('skinIndex');
   const weights = geo.getAttribute('skinWeight');
   const arms = mesh.skeleton.bones.map(b => /Arm|Hand|Finger/.test(b.name));
-  const mask = new Float32Array(pos.count).fill(-1);
+  const layer = geo.getAttribute('aBaseLayer') ?? new BufferAttribute(new Float32Array(pos.count).fill(-1), 1);
   if (body) {
     for (let i = 0; i < pos.count; ++i) {
       const x = Math.abs(pos.getX(i));
@@ -197,12 +195,16 @@ function addBaseLayer(mesh: SkinnedMesh, body: boolean) {
       // Widen the vest neckline across the collarbones without lowering it
       // on the chest. The straps stay behind the open hoodie collar.
       const neck = Math.hypot(x * .72, (y - 1.51) * .65) - .085;
-      const armhole = .177 - .044 * Math.min(1, Math.max(0, (y - 1.28) / .084)) - x;
+      // Keep the dark base vest inside the opening of sleeveless tops.
+      const armhole = insetVest
+        ? .177 - .076 * Math.min(1, Math.max(0, (y - 1.20) / .10)) - x
+        : .177 - .044 * Math.min(1, Math.max(0, (y - 1.28) / .084)) - x;
       const tank = Math.min(y - .994, 1.53 - y, neck, armhole);
-      mask[i] = Math.min((.4 - arm) * .1, Math.max(tank, shorts));
+      layer.setX(i, Math.min((.4 - arm) * .1, Math.max(tank, shorts)));
     }
   }
-  geo.setAttribute('aBaseLayer', new BufferAttribute(mask, 1));
+  layer.needsUpdate = true;
+  geo.setAttribute('aBaseLayer', layer);
 }
 
 function ensureCylindricalUvs(geom: BufferGeometry) {
@@ -1168,7 +1170,7 @@ function bindGarmentGeometryToSkeleton(
   material: MeshStandardMaterial,
   category: Category,
   panel: string,
-): GarmentMeshRecord {
+): GarmentPanel {
   const geom = srcGeom.clone();
   geom.applyMatrix4(worldMat);
   const uv0 = geom.getAttribute('uv');
@@ -1177,6 +1179,7 @@ function bindGarmentGeometryToSkeleton(
   }
 
   let sleeveRegion: Int8Array | null = null;
+  let fusedSleeves: Int8Array | undefined;
   let splitLegs = false;
   // Pattern garments already have separate sleeves and legs. The seam cutter is only
   // needed for older saved garments made from a single surface.
@@ -1190,6 +1193,7 @@ function bindGarmentGeometryToSkeleton(
     splitLegs = true;
   } else if (category === 'tops' || category === 'outerwear') {
     sleeveRegion = separateFusedSleeveBridges(geom, donor);
+    fusedSleeves = sleeveRegion ?? undefined;
   } else if (category === 'bottoms') {
     splitLegs = detectSplitBottomLegs(geom);
   }
@@ -1320,8 +1324,12 @@ function bindGarmentGeometryToSkeleton(
         const rawT = (gy - 0.68) / 0.06;
         const t = rawT * rawT * (3 - 2 * rawT);
         const gotIso = accumulateFromBuckets(isoSet, gx, gy, gz, 1 - t);
-        accumulateFromBuckets(buckets, gx, gy, gz, gotIso > 0 ? t : 1);
+        accumulateFromBuckets(bucketsTorsoPure, gx, gy, gz, gotIso > 0 ? t : 1);
       }
+    } else if (splitLegs) {
+      // Use the same donors as the waistband at the shared hip seam.
+      // A hanging hand must never pull a trouser leg out of shape.
+      accumulateFromBuckets(bucketsTorsoPure, gx, gy, gz, 1);
     } else {
       accumulateFromBuckets(buckets, gx, gy, gz, 1);
     }
@@ -1359,7 +1367,7 @@ function bindGarmentGeometryToSkeleton(
   const skinned = new SkinnedMesh(geom, material);
   skinned.frustumCulled = false;
   skinned.bind(skeleton, new Matrix4());
-  return { mesh: skinned, pristinePos };
+  return { mesh: skinned, pristinePos, fusedSleeves };
 }
 
 const IDENTITY_QUAT = new Quaternion();
@@ -1531,7 +1539,9 @@ function parseGenderMannequinGlb(gender: Gender, gltfScene: Group, skinMat: Retu
     origBodyIndices,
     triFlags,
     currentBodyMask: -1,
+    insetVest: false,
     skinDonor: buildSpatialSkinDonor(bm),
+    contour: measureBodyContour(bm),
     shellGeometries,
   };
 }
@@ -1562,58 +1572,16 @@ function updateBodyTriangleVisibility(gm: GenderMannequin, mask: number) {
   bodyMesh.geometry.setIndex(new Uint32BufferAttribute(filtered, 1));
 }
 
-/**
- * Dynamically drape outer garment layers ON TOP OF inner garment layers (e.g. sweater hem over trouser waistband,
- * coat/blazer over sweater/shirt) without ever shrinking clothes inward into the intact mannequin body!
- */
-function applyLayerDrapeToGarment(entry: WornGarment, mode: 'none' | 'over_bottoms' | 'over_top') {
-  if (entry.tuckState === mode || !entry.records.length) return;
-  entry.tuckState = mode;
-  for (const rec of entry.records) {
-    const pos = rec.mesh.geometry.getAttribute('position');
-    const src = rec.pristinePos;
-    const n = pos.count;
-    if (mode === 'none') {
-      for (let i = 0; i < n; i += 1) {
-        pos.setXYZ(i, src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
-      }
-    } else if (mode === 'over_bottoms') {
-      // Ease out above the waistband. The panel names let sleeves hang freely.
-      const bodice = rec.mesh.name.startsWith('bodice');
-      if (rec.mesh.name.startsWith('sleeve')) continue;
-      for (let i = 0; i < n; i += 1) {
-        const x = src[i * 3];
-        const y = src[i * 3 + 1];
-        const z = src[i * 3 + 2];
-        const ty = Math.max(0, Math.min(1, (1.115 - y) / 0.102));
-        const tx = bodice ? 1 : Math.max(0, Math.min(1, (0.23 - Math.abs(x)) / 0.05));
-        const taper = ty * ty * (3 - 2 * ty) * tx;
-        pos.setXYZ(i, x * (1 + 0.10 * taper), y, z * (1 + 0.16 * taper));
-      }
-    } else if (mode === 'over_top') {
-      // Expand a jacket about the torso or the sleeve centre. Fade to the
-      // same transformation at the shared armhole to keep the seam closed.
-      const sleeve = rec.mesh.name.startsWith('sleeve');
-      const legacy = !sleeve && !/^(bodice|hood|collar)/.test(rec.mesh.name);
-      for (let i = 0; i < n; i += 1) {
-        const x = src[i * 3];
-        const y = src[i * 3 + 1];
-        const z = src[i * 3 + 2];
-        const t = Math.max(0, Math.min(1, (1.26 - y) / .12));
-        const arm = sleeve ? t * t * (3 - 2 * t)
-          : legacy ? Math.max(0, Math.min(1, (Math.abs(x) - .17) / .07)) : 0;
-        const along = Math.max(0, Math.min(1, (1.42 - y) / .52));
-        const cx = Math.sign(x) * (.195 + along * .108);
-        const cz = .012 - along * .032;
-        const low = Math.max(0, Math.min(1, (1.10 - y) / .16));
-        const dx = x * (.047 + .02 * low);
-        const dz = z * (.09 + .04 * low);
-        pos.setXYZ(i, x + dx * (1 - arm) + (x - cx) * .115 * arm, y,
-          z + dz * (1 - arm) + (z - cz) * .115 * arm);
-      }
-    }
-    pos.needsUpdate = true;
-  }
+function fitLayer(entry: WornGarment | undefined, body: LayerContour, girth: number,
+  bottoms?: LayerContour, top?: LayerContour) {
+  if (!entry?.records.length || !entry.has3dGlb) return;
+  // Contour identity changes when an inner garment loads or is swapped.
+  // Refit from original coordinates, including when restoring a cached look.
+  const cached = entry.fit;
+  if (cached && cached.girth === girth && cached.bottoms === bottoms && cached.top === top) return cached.contour;
+  const contour = fitGarmentLayer(entry.garment.category, entry.records, body, girth, bottoms, top);
+  entry.fit = { girth, bottoms, top, contour };
+  return contour;
 }
 
 export async function createMannequinRig(host: HTMLElement, options: StudioRendererOptions): Promise<MannequinRig> {
@@ -1790,15 +1758,31 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
 
     const activeRig = genderRigs[activeGender];
     if (activeRig) {
-      // Keep the realistic mannequin 100% intact underneath so clothes sit physically ON TOP OF the body with zero missing holes!
       updateBodyTriangleVisibility(activeRig, 0);
-    }
+      const insetVest = !!worn.tops?.records.length && worn.tops.garment.sleeve === 'none';
+      if (insetVest !== activeRig.insetVest) {
+        addBaseLayer(activeRig.bodyMesh, true, insetVest);
+        activeRig.insetVest = insetVest;
+      }
+      const body = activeRig.contour;
+      const bottoms = fitLayer(worn.bottoms, body, bodyGirth);
+      const top = fitLayer(worn.tops, body, bodyGirth, bottoms);
+      fitLayer(worn.outerwear, body, bodyGirth, bottoms, top);
 
-    if (worn.tops?.has3dGlb) {
-      applyLayerDrapeToGarment(worn.tops, worn.bottoms ? 'over_bottoms' : 'none');
-    }
-    if (worn.outerwear?.has3dGlb) {
-      applyLayerDrapeToGarment(worn.outerwear, worn.tops || worn.bottoms ? 'over_top' : 'none');
+      // Measure once when the outfit or profile changes, independently of
+      // the current webcam pose. Keep live tracking and its blend intact.
+      for (const [name, rotation] of Object.entries(activeRig.restQuats)) {
+        activeRig.bones[name].quaternion.copy(rotation);
+      }
+      applyStandingPose(activeRig);
+      girthGroup.updateMatrixWorld(true);
+      const panels = Object.values(worn).flatMap(entry => entry.records);
+      const spread = standingArmSpread(activeRig.bodyMesh, panels, activeRig.shoulderPos.leftArm.y);
+      applyStandingPose(activeRig, spread);
+      for (const [name, rotation] of Object.entries(activeRig.standingQuats)) {
+        rotation.copy(activeRig.bones[name].quaternion);
+      }
+      applyPose();
     }
   }
 
@@ -1858,7 +1842,6 @@ export async function createMannequinRig(host: HTMLElement, options: StudioRende
       materials: [],
       records: [],
       loadToken: token,
-      tuckState: 'none',
     };
 
     if (!activeRig) return entry;
