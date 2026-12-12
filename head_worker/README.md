@@ -38,15 +38,17 @@ Use one clear front photo. For more detail around the temples and jaw, add two v
 | Step | Worker action |
 | --- | --- |
 | 0 | Detect facial features and separate hair and skin. Save transparent previews as `selfie_<angle>_normalized.png`. A missing angle reuses the most frontal photo for preview only. |
-| 1 | Fit the reference head to measured points around the eyes, lips, nose and jaw. Keep the neck aligned with the body. |
+| 1 | Align the views. Build a surface from the measured points when all three angles agree, or fit the reference head. Keep the neck aligned with the body. |
 | 2 | Project the real photos onto the surface. Keep one exposure across the eyes and mouth, and blend side views around the edges. Estimate the skin colour for the neck. |
 | 3 | Export `head.glb`, a 3D file with embedded textures and positions for the eye and mouth animations. |
 
-[head_pipeline.py](head_pipeline.py) uses the same reference head for all body types. With a clear front photo and a turned view, [portrait_camera.py](portrait_camera.py) estimates the position of each camera and matches the same features across the photos to estimate depth. It uses the 35 mm equivalent focal length when available and assumes 35 mm otherwise. Camera metadata stays out of the exported file. A single photo or several similar front views use a more conservative depth estimate.
+[head_pipeline.py](head_pipeline.py) starts from the same reference head for all body types. With a clear front photo and a turned view, [portrait_camera.py](portrait_camera.py) estimates the position of each camera and matches the same features across the photos to estimate depth. It uses the 35 mm equivalent focal length when available and assumes 35 mm otherwise. Camera metadata stays out of the exported file.
+
+For short hair and a clear view of both sides, [portrait_surface.py](portrait_surface.py) checks how well 468 facial points line up across the three photos. When they agree, it builds the face from those points, shapes the crown from the visible outlines and keeps the reference neck opening. The surface has one continuous texture with its seam at the back. A single photo, repeated angles, a cropped crown, longer hair or inconsistent measurements use the fitted reference head.
 
 The worker reduces lighting differences before blending the photos. The front view supplies the eyes and mouth. The side views supply the cheeks and temples. A close phone shot gets a perspective correction around the eyes, nose and chin. The worker adds small reflections to open eyes and adjusts the corners of a closed mouth to match the photo.
 
-[short_hair.py](short_hair.py) adds a separate 3D layer with individual strands when it can measure a raised, swept top and cropped sides. Longer hair uses a draped layer that ends above the neck joint. The back of the skull, ears, hidden hair and areas outside the photos are approximations. Glasses and other accessories may appear in the surface colour.
+The three-view surface adds individual strands directly to the measured hair. On the reference head, [short_hair.py](short_hair.py) adds a separate 3D layer when it can measure a raised, swept top and cropped sides. Longer hair uses a draped layer that ends above the neck joint. The back of the skull, ears, hidden hair and areas outside the photos are approximations. Glasses and other accessories may appear in the surface colour.
 
 The reference landmarks and texture layout are calibrated for `DefaultHead_male_Mesh` in `male_realistic.glb`. When replacing that asset, check the landmarks and texture layout as well as the neck fit. The browser reads the `features` field on the portrait mesh for eye and mouth centres in metres.
 

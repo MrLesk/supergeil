@@ -1,4 +1,4 @@
-"""Fit the shipped CC0 head to portrait landmarks and bake the supplied views locally.
+"""Build a three-view surface or fit the shipped CC0 head, then bake the photos locally.
 
 The reference coordinates below are in millimetres, relative to the rig's weld
 base. Only the exported mesh and feature centres are converted to metres.
@@ -23,9 +23,11 @@ from trimesh.visual.texture import TextureVisuals
 
 if __package__:
     from .portrait_camera import solve_camera, triangulate
+    from .portrait_surface import fit_capture, topology, smooth as _smooth
     from .short_hair import build_short_hair
 else:
     from portrait_camera import solve_camera, triangulate
+    from portrait_surface import fit_capture, topology, smooth as _smooth
     from short_hair import build_short_hair
 
 register_heif_opener()
@@ -163,11 +165,6 @@ for left, right, x, y, z in [
     ANCHORS[right] = (x, y, z)
 NEUTRAL = np.array(list(ANCHORS.values()), dtype=float)
 IDS = list(ANCHORS)
-
-
-def _smooth(a, b, x):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
 
 
 def _canonical(view):
@@ -658,6 +655,141 @@ def _skin_material(image, roughness):
                        metallicRoughnessTexture=Image.fromarray(response), roughnessFactor=1, metallicFactor=0)
 
 
+def _capture_source(view, camera, skin, hair):
+    """Match broad exposure across views without losing small colour variations."""
+    valid = np.isin(view.labels, (1, 2, 3))
+    mask = cv2.distanceTransform(valid.astype(np.uint8), cv2.DIST_L2, 3)
+    rgb = np.where(valid[..., None], view.rgb, 0).astype(np.float32)
+    size = (96, 96)
+    small = cv2.resize(np.dstack((rgb, valid)), size, interpolation=cv2.INTER_AREA)
+    local = cv2.GaussianBlur(small, (17, 17), 3.2)
+    tone = local[..., :3] / np.maximum(.01, local[..., 3:])
+    crop = cv2.resize((view.labels == 1).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    crop = cv2.GaussianBlur(crop, (5, 5), .9)
+    hair_light = np.clip((hair.tone + 12) / (tone + 12), .36, 1.27)**.8
+    skin_light = np.clip((skin + 5) / (tone + 5), .65, 1.44)**.54
+    exposure = skin_light + (hair_light - skin_light) * crop[..., None] * .86
+    rgb *= cv2.resize(exposure.astype(np.float32), mask.shape[::-1])
+    # On a turned view the outer edge of the ear is on the silhouette.
+    edge = None
+    if abs(camera.rotation[2, 0]) > .3:
+        inside = mask > max(3, 3.4 * camera.focal / camera.offset[2])
+        edge = (np.argmax(inside, axis=1) if camera.rotation[2, 0] < 0 else
+                mask.shape[1] - 1 - np.argmax(inside[:, ::-1], axis=1))
+    return np.clip(rgb, 0, 255).astype(np.uint8), mask, edge
+
+
+def _project_ear(camera, edge, px, angle, y):
+    """Unfold the outer ear to avoid sampling the same pixels on both sides of the fold."""
+    weight = _smooth(1.25, 1.43, angle) * _smooth(83, 106, y) * _smooth(169, 147, y)
+    if not np.any(weight):
+        return
+    side = np.sign(camera.rotation[2, 0])
+    root = np.column_stack([np.full(y.size, side * 89), y.ravel(), np.full(y.size, 62)])
+    start = camera.project(root)[:, 0].reshape(y.shape)
+    end = np.interp(px[..., 1], np.arange(len(edge)), edge)
+    span = (end - start) * side * camera.offset[2] / camera.focal
+    weight *= _smooth(5, 15, span) * _smooth(62, 46, span)
+    t = np.clip((angle - 1.28) / .46, 0, 1)
+    px[..., 0] += weight * (start + t * (end - start) - px[..., 0])
+
+
+def _capture_colour(views, capture, sources, positions, angle):
+    """Sample each point through the original cameras, preserving one pair of eyes."""
+    x, y, z = positions.transpose(2, 0, 1)
+    side = _smooth(.53, 1.01, angle) * (1 - .84 * _smooth(217, 264, y))
+    side += (1 - side) * _smooth(76, 38, y) * _smooth(.32, .68, angle)
+    # At the crest the camera looks along the surface. Sample just inside
+    # the silhouette to keep flyaway hairs free of the background.
+    inset = 2.4 * _smooth(206, 289, y) * _smooth(60, 106, z)
+    inset += 3.4 * _smooth(150, 72, z) * _smooth(205, 271, y)
+    total = np.zeros_like(y)
+    colour = np.zeros_like(positions)
+    for i, (camera, (rgb, mask, edge)) in enumerate(zip(capture.cameras, sources)):
+        px = camera.project(positions.reshape(-1, 3)).reshape(*y.shape, 2).astype(np.float32)
+        scale = camera.focal / camera.offset[2]
+        px[..., 1] += inset * scale
+        if edge is not None:
+            _project_ear(camera, edge, px, angle, y)
+        weight = _smooth(1, max(3, 3.4 * scale), cv2.remap(mask, px, None, cv2.INTER_LINEAR))
+        if i:
+            weight *= side * (x * camera.rotation[2, 0] > 0)
+            weight *= 1 - _smooth(1.56, 1.93, angle) * _smooth(188, 219, y)
+            weight *= 1 - _smooth(220, 289, y) * _smooth(136, 70, z)
+        else:
+            weight *= (1 - side) * (1 - _smooth(1.1, 1.43, angle))
+        source = cv2.remap(rgb, px, None, cv2.INTER_LINEAR).astype(np.float32)
+        if i == 0:
+            _eye_light(views[0], px.reshape(-1, 2), source.reshape(-1, 3))
+        total += weight
+        colour += source * weight[..., None]
+    colour /= np.maximum(1e-5, total[..., None])
+    # Reduce shadows cast by the brow without bleaching the pupils.
+    eye = _smooth(110, 126, z) * np.exp(-((abs(x) - 33)/26)**2 - ((y - 150)/16)**2)
+    skin = views[0].skin
+    eye *= _smooth(.08, .53, colour.mean(2) / max(1, skin.mean()))
+    colour += .13 * eye[..., None] * np.maximum(skin - colour, 0)
+    # Tone down the specular streaks along the temples and top of the hair.
+    glare = .84 * _smooth(219, 274, y) + .58 * _smooth(130, 190, y) * _smooth(64, 104, abs(x))
+    colour *= 1 - (.21 * glare.clip(0, 1) * _smooth(121, 235, colour.mean(2)))[..., None]
+    return colour, _smooth(.01, .45, total)
+
+
+def _shade_capture(views, capture, anchors, hair):
+    """Bake the measured surface into one continuous map, with a seam at the back."""
+    skin = views[0].skin.astype(np.float32)
+    _, pore, scalp = _surface_detail(views[0])
+    sources = [_capture_source(v, c, skin, hair) for v, c in zip(views, capture.cameras)]
+    grid = capture.grid.astype(np.float32)
+    height = 2048 if np.ptp(views[0].points[:, 1]) > 750 else 1280
+    width = height * 3 // 2
+    atlas = np.empty((height, width, 3), np.uint8)
+    roughness = np.empty((height, width), np.uint8)
+    rows = np.linspace(len(grid) - 1, 0, height, dtype=np.float32)
+    cols = np.linspace(0, grid.shape[1] - 1, width, dtype=np.float32)
+    angle = np.interp(cols, np.arange(grid.shape[1]), capture.angles).astype(np.float32)[None, :]
+    side = abs(angle)
+    hairline = np.interp(side, [0, .8, 1.2, 1.65, 1.85, 2.07, np.pi], [235, 215, 181, 147, 121, 91, 82])
+    for j in range(0, height, 64):
+        xs, ys = np.meshgrid(cols, rows[j:j+64])
+        pos = cv2.remap(grid, xs, ys, cv2.INTER_LINEAR)
+        x, y, z = pos.transpose(2, 0, 1)
+        colour, strength = _capture_colour(views, capture, sources, pos, side)
+        # Reuse only fine local detail in areas without a camera. The sides of
+        # the neck fade to the body colour, preserving the chin above the join.
+        u = 3.38 * angle + .077 * np.sin(y*.135 + 34*angle)
+        v = .049 * y + .129 * np.cos(17*angle)
+
+        def detail(patch):
+            if patch is None:
+                return 0
+            return _tile(patch, u.ravel(), v.ravel()).reshape(pos.shape)
+
+        fade = _smooth(-10, 36, y - hairline) if scalp is not None else np.zeros_like(y)
+        back = hair.tone * (.78 + .54 * _smooth(264, 146, y))[..., None] + detail(scalp) * .75
+        bare = skin + detail(pore) * .62
+        ear = _smooth(1.45, 1.75, side) * _smooth(2.22, 1.84, side) * _smooth(78, 109, y) * _smooth(162, 122, y)
+        base = bare + (back - bare) * fade[..., None]
+        base *= 1 - .46 * ear[..., None]
+        strength *= _smooth(2.16, 1.63, side)
+        strength *= 1 - _smooth(1.68, 1.92, side) * _smooth(204, 157, y)
+        strength *= 1 - _smooth(107, 43, z) * _smooth(237, 278, y)
+        if scalp is not None:
+            # Compress bright, backlit hair towards the median colour. A hard
+            # intensity mask would leave dark holes between the highlights.
+            crest = _smooth(231, 262, y)
+            colour -= crest[..., None] * .62 * np.maximum(colour - hair.tone * .80, 0)
+            temples = _smooth(195, 234, y) * _smooth(50, 122, z)
+            colour -= temples[..., None] * .65 * np.maximum(colour - skin, 0)
+        strength *= 1 - _smooth(1.08, 1.76, side) * _smooth(110, 67, y)
+        strength *= _smooth(10, 52, y + np.clip(z - 91, 0, 48))
+        chin = _smooth(49, 18, y) * _smooth(141, 112, z) * _smooth(84, 118, z)
+        colour *= 1 - .30 * chin[..., None]
+        atlas[j:j+64] = np.clip(base + (colour - base) * strength[..., None], 0, 255)
+        roughness[j:j+64] = np.rint(255 * _roughness(x, y, z, anchors, fade))
+    return _skin_material(Image.fromarray(atlas), roughness)
+
+
 def _shade(views, fitted, anchors, faces, uv, hair):
     skin = views[0].skin.astype(float)
     left, right, scalp = _surface_detail(views[0])
@@ -784,7 +916,7 @@ def _shade(views, fitted, anchors, faces, uv, hair):
     return _skin_material(Image.fromarray(atlas), roughness)
 
 
-def _export(path, faces, fitted, uv, material, anchors, hair_mesh):
+def _export(path, faces, fitted, uv, material, anchors, hair_mesh, captured=False):
     vertices = fitted / 1000
     # Average normals across the original UV seams without losing the UVs.
     unique, inverse = np.unique(vertices, axis=0, return_inverse=True)
@@ -808,6 +940,8 @@ def _export(path, faces, fitted, uv, material, anchors, hair_mesh):
     normals /= np.maximum(1e-8, np.linalg.norm(normals, axis=1, keepdims=True))
     mesh = trimesh.Trimesh(vertices, faces, process=False, vertex_normals=normals,
                            visual=TextureVisuals(uv=uv, material=material))
+    if captured:
+        mesh.metadata["photographic"] = True
     mesh.metadata["features"] = {
         label: (anchors[[IDS.index(i) for i in indices]].mean(axis=0) / 1000).tolist()
         for label, indices in [("leftEye", [386, 374]), ("rightEye", [159, 145]),
@@ -836,15 +970,24 @@ def build_head(work_dir: Path, input_faces: dict[str, str], progress):
     progress(1, "Shaping your head")
     hair = _hair(views[0])
     faces, uv, fitted, anchors = _fit(views, hair)
-    hair_mesh = _long_hair(hair) if hair.width else build_short_hair(views, fitted, anchors, hair)
+    capture = fit_capture(views, anchors, IDS, fitted, hair)
+    if capture is not None:
+        faces, uv, fitted = topology(capture, views[0])
+        anchors = capture.landmarks[IDS]
+        hair_mesh = None
+    else:
+        hair_mesh = _long_hair(hair) if hair.width else build_short_hair(views, fitted, anchors, hair)
     shaped = time.perf_counter()
     progress(2, "Matching skin and hair")
-    material = _shade(views, fitted, anchors, faces, uv, hair)
-    _match_lips(views[0], fitted, anchors)
+    if capture is not None:
+        material = _shade_capture(views, capture, anchors, hair)
+    else:
+        material = _shade(views, fitted, anchors, faces, uv, hair)
+        _match_lips(views[0], fitted, anchors)
     baked = time.perf_counter()
     progress(3, "Saving your 3D head")
     path = work_dir / "head.glb"
-    _export(path, faces, fitted, uv, material, anchors, hair_mesh)
+    _export(path, faces, fitted, uv, material, anchors, hair_mesh, captured=capture is not None)
     return {
         "headGlbPath": str(path),
         "frontCutoutPath": str(work_dir / "selfie_front_normalized.png"),

@@ -139,11 +139,16 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     : !avatarReady ? 'The critics need a visible avatar to review your outfit.'
     : null;
   const showMirrorFeedback = !wizardOpen && (signedIn || reviewUnavailable === null);
-  const [avatarHead, setAvatarHead] = useState<LoadedAvatarHead | null>(signedIn ? null : STUDIO_MODEL);
+  const [baseHead, setBaseHead] = useState<LoadedAvatarHead | null>(signedIn ? null : STUDIO_MODEL);
+  const [previewHead, setPreviewHead] = useState<LoadedAvatarHead | null>(null);
+  const avatarHead = previewHead ?? baseHead;
   useEffect(() => {
-    const url = avatarHead?.blobUrl;
+    const url = baseHead?.blobUrl;
     if (url?.startsWith('blob:')) return () => URL.revokeObjectURL(url);
-  }, [avatarHead]);
+  }, [baseHead]);
+  useEffect(() => {
+    if (previewHead) return () => URL.revokeObjectURL(previewHead.blobUrl);
+  }, [previewHead]);
 
   const [bodyProfile, setBodyProfile] = useState<BodyProfile | null>(savedBodyProfile);
 
@@ -162,7 +167,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           if (saved) URL.revokeObjectURL(saved.blobUrl);
           return;
         }
-        setAvatarHead(saved);
+        setBaseHead(saved);
       } catch (error) {
         console.warn('Could not load saved 3D head', error);
       }
@@ -399,13 +404,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       } else if (demoProfile) {
         setBodyProfile(demoProfile);
       }
-      if (!hasFaceAngles && demoProfile?.gender === 'female' && avatarHead === STUDIO_MODEL) setAvatarHead(null);
+      if (!hasFaceAngles && demoProfile?.gender === 'female' && baseHead === STUDIO_MODEL) setBaseHead(null);
       if (hasFaceAngles) {
         setBuildStep(0);
         const token = signedIn ? await getIdToken() : null;
         const nextHead = await buildAvatarHead(files.face, token, showHeadBuildProgress);
         if (nextHead) {
-          setAvatarHead(nextHead);
+          setPreviewHead(null);
+          setBaseHead(nextHead);
           headIsNew = true;
         }
       }
@@ -617,11 +623,17 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
           />
         ) : null}
         {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={(files, profile) => buildAvatar(files, undefined, profile)}
+          previewing={!!previewHead} onPreview={file => {
+            setPreviewHead(file ? { blobUrl: URL.createObjectURL(file), neckSkinHex: '#bc9075' } : null);
+            setSheet(null);
+            if (file) frameLook(true);
+          }}
           demo={signedIn ? undefined : {
             profile: bodyProfile ?? DEMO_PROFILE,
             hasHead: !!avatarHead,
             toggleModel: () => {
-              setAvatarHead(avatarHead ? null : STUDIO_MODEL);
+              setPreviewHead(null);
+              setBaseHead(avatarHead ? null : STUDIO_MODEL);
               setSheet(null);
             },
           }} /> : null}

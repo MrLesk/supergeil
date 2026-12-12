@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '../components/core/Button';
+import { Eyebrow } from '../components/core/Eyebrow';
+import { TextButton } from '../components/core/TextButton';
 import { Sheet } from '../components/overlay/Sheet';
 import type { BodyProfile } from '../services/bodyProfile';
+import { isLocalHead } from '../services/localHead';
 import type { AvatarFiles, FacePhotos, Photo } from '../types';
 import { AvatarCapture, hasPhotos, toAvatarFiles } from './AvatarCapture';
 import { BodyDetailsForm, toBodyDetailsDraft, toBodyProfile } from './BodyDetailsForm';
@@ -10,10 +13,26 @@ interface EditAvatarSheetProps {
   onClose: () => void;
   demo?: { hasHead: boolean; toggleModel: () => void; profile: BodyProfile };
   onBuild: (files: AvatarFiles, demoProfile?: BodyProfile) => void;
+  previewing: boolean;
+  onPreview: (file: File | null) => void;
 }
 
 /** Guests can adjust the same measurements that a signed-in user edits in Account. */
-export function EditAvatarSheet({ onClose, onBuild, demo }: EditAvatarSheetProps) {
+export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview }: EditAvatarSheetProps) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const openHead = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    setChecking(true);
+    const valid = await isLocalHead(file);
+    setChecking(false);
+    if (!input.isConnected) return;
+    setInvalid(!valid);
+    if (valid) onPreview(file);
+  };
   const [face, setFace] = useState<FacePhotos>({});
   const [body, setBody] = useState<Photo | null>(null);
   const [draft, setDraft] = useState(() => toBodyDetailsDraft(demo?.profile ?? null));
@@ -29,7 +48,7 @@ export function EditAvatarSheet({ onClose, onBuild, demo }: EditAvatarSheetProps
   return (
     <Sheet
       title="Edit avatar" description="Face and body are separate. Update either." onClose={onClose}
-      footer={<Button size="lg" block disabled={!ready} onClick={submit}>Build avatar</Button>}
+      footer={<Button size="lg" block disabled={!ready || checking} onClick={submit}>Build avatar</Button>}
     >
       {demo && (
         <details className="demo-measurements">
@@ -38,6 +57,20 @@ export function EditAvatarSheet({ onClose, onBuild, demo }: EditAvatarSheetProps
         </details>
       )}
       <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />
+      {!hasPhotos(face, body) && !changed && (
+        <section className="kit-section">
+          <div className="kit-section__head">
+            <Eyebrow as="h3">Saved 3D head</Eyebrow>
+            <input ref={picker} type="file" accept=".glb" hidden onChange={event => openHead(event.currentTarget)} />
+            <TextButton icon="rotate" disabled={checking} onClick={() => picker.current?.click()}>
+              {checking ? 'Checking file…' : 'Open .glb'}
+            </TextButton>
+          </div>
+          <p className="fit-guidance">Try a Supergeil 1 or 2 head for this visit. Your saved avatar stays unchanged.</p>
+          {invalid && <p className="fit-guidance" role="alert">Choose a complete Supergeil head file with embedded textures.</p>}
+          {previewing && <Button variant="outline" block onClick={() => onPreview(null)}>Restore previous head</Button>}
+        </section>
+      )}
       {demo && <Button variant="quiet" block onClick={demo.toggleModel}>{demo.hasHead ? 'Use plain mannequin' : 'Use studio model'}</Button>}
     </Sheet>
   );

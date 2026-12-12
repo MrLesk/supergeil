@@ -34,6 +34,7 @@ Open [the mirror](http://localhost:5173). Press Ctrl+C in the terminal to stop i
 3. Choose **Ask stylists**. Select one of six opinions and press **Try it** to apply a wardrobe change. Undo with the arrow or Ctrl/Cmd+Z.
 4. Start **Live movement** with a webcam. Move for a few seconds. Replay the movement or compare outfits to see both looks repeat the same sequence.
 5. Under **Edit avatar**, add a clear front photo and optionally two side views. Add a separate full-body photo with feet visible and arms slightly apart. Upload one garment per image against a plain background. Clear cutouts work best.
+6. To try an existing Supergeil 1 or 2 head, choose **Edit avatar → Open .glb**. The browser reads the 3D file with its embedded textures. Opening it makes no upload and leaves your saved head in place. Choose **Restore previous head** or reload to end the preview.
 
 ## What runs where
 
