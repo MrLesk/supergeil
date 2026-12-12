@@ -53,12 +53,49 @@ def cameras(scene):
     return [Camera(scene.bounds.mean(axis=0), rotation, scale) for rotation in rotations]
 
 
-def rasterize(mesh, camera, depth, owners, part, image=None, *, unlit=False):
-    xy, z = camera.project(mesh.vertices)
-    triangles = xy[mesh.faces]
+def _fragments(triangles):
+    """Yield covered pixel centres in mesh order, in bounded batches.
+
+    Many triangles on the matched head cover just one pixel. Pack their
+    screen rectangles into one range instead of building a grid per face.
+    """
     low = np.maximum(0, np.ceil(triangles.min(axis=1)-.5).astype(int))
     high = np.minimum(SIZE-1, np.floor(triangles.max(axis=1)-.5).astype(int))
-    valid = (high >= low).all(axis=1)
+    start = triangles[:, 0]
+    a, b = triangles[:, 1]-start, triangles[:, 2]-start
+    area = a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0]
+    valid = np.flatnonzero((high >= low).all(axis=1) & (np.abs(area) >= 1e-8))
+    if not len(valid):
+        return
+    width, height = (high[valid]-low[valid]+1).T
+    counts = width*height
+    ends = np.cumsum(counts)
+    starts = ends - counts
+    batch = 131_072
+    for first in range(0, ends[-1], batch):
+        offsets = np.arange(first, min(first+batch, ends[-1]))
+        rect = np.searchsorted(ends, offsets, side='right')
+        face = valid[rect]
+        row, col = np.divmod(offsets-starts[rect], width[rect])
+        x, y = low[face, 0]+col, low[face, 1]+row
+        dx, dy = x+.5-start[face, 0], y+.5-start[face, 1]
+        u = (dx*b[face, 1]-dy*b[face, 0])/area[face]
+        v = (a[face, 0]*dy-a[face, 1]*dx)/area[face]
+        inside = (u >= -1e-7) & (v >= -1e-7) & (u+v <= 1+1e-7)
+        if inside.any():
+            u, v = u[inside], v[inside]
+            yield face[inside], y[inside], x[inside], np.column_stack((1-u-v, u, v))
+
+
+def _interpolate(values, faces, bary):
+    """Interpolate one vector per pixel from its triangle's three vertices."""
+    return (bary[:, None, :] @ values[faces])[:, 0]
+
+
+def rasterize(mesh, camera, depth, owners, part, image=None, *, unlit=False):
+    xy, z = camera.project(mesh.vertices)
+    faces = np.asarray(mesh.faces)
+    texture = None
     if image is not None:
         if not unlit:
             normals = mesh.vertex_normals @ camera.rotation.T
@@ -67,48 +104,45 @@ def rasterize(mesh, camera, depth, owners, part, image=None, *, unlit=False):
             texture = np.asarray(material.baseColorTexture.convert('RGBA' if material.alphaMode == 'MASK' else 'RGB'))
         else:
             colors = 255*linear_to_srgb(mesh.visual.vertex_colors[:, :3]/255)
-    for face, triangle, (x0, y0), (x1, y1) in zip(mesh.faces[valid], triangles[valid], low[valid], high[valid]):
-        start, middle, end = triangle
-        a, b = middle-start, end-start
-        area = a[0]*b[1] - a[1]*b[0]
-        if abs(area) < 1e-8:
-            continue
-        yy, xx = np.mgrid[y0:y1+1, x0:x1+1]
-        dx, dy = xx+.5-start[0], yy+.5-start[1]
-        u, v = (dx*b[1]-dy*b[0])/area, (a[0]*dy-a[1]*dx)/area
-        inside = (u >= -1e-7) & (v >= -1e-7) & (u+v <= 1+1e-7)
-        ys, xs = yy[inside], xx[inside]
-        bary = np.column_stack((1-u[inside]-v[inside], u[inside], v[inside]))
-        distance = bary @ z[face]
+
+    for indices, ys, xs, bary in _fragments(xy[faces]):
+        face = faces[indices]
+        distance = _interpolate(z[:, None], face, bary)[:, 0]
         visible = distance > depth[ys, xs]
         if not visible.any():
             continue
-        ys, xs = ys[visible], xs[visible]
+        # Apply the mask before resolving depth, so holes reveal the next
+        # surface. Depth-only renders use the complete geometry as before.
+        if texture is not None:
+            uv = _interpolate(mesh.visual.uv, face, bary)
+            pixel = uv*[texture.shape[1], -texture.shape[0]] + [-.5, texture.shape[0]-.5]
+            color = sample(texture, pixel)
+            if texture.shape[2] == 4:
+                cutoff = material.alphaCutoff if material.alphaCutoff is not None else .5
+                visible &= color[:, 3] >= 255*cutoff
+                color = color[:, :3]
+
+        # A stable sort keeps the first face at equal depth, just like the
+        # strict depth comparison between batches and between hair and skin.
+        candidates = np.flatnonzero(visible)
+        if not len(candidates):
+            continue
+        pixels = ys[candidates]*SIZE + xs[candidates]
+        order = np.lexsort((-distance[candidates], pixels))
+        first_per_pixel = np.r_[True, np.diff(pixels[order]) != 0]
+        winners = candidates[order[first_per_pixel]]
+        ys, xs = ys[winners], xs[winners]
         if image is not None:
-            bary = bary[visible]
-            if mesh.visual.kind == 'texture':
-                uv = bary @ mesh.visual.uv[face]
-                pixel = uv*[texture.shape[1], -texture.shape[0]] + [-.5, texture.shape[0]-.5]
-                color = sample(texture, pixel)
-                if texture.shape[2] == 4:
-                    opaque = color[:, 3] >= 255*(material.alphaCutoff if material.alphaCutoff is not None else .5)
-                    ys, xs, bary, color = ys[opaque], xs[opaque], bary[opaque], color[opaque, :3]
-                    distance = distance[visible][opaque]
-                else:
-                    distance = distance[visible]
-            else:
-                color = bary @ colors[face]
-                distance = distance[visible]
+            face, bary = face[winners], bary[winners]
+            color = color[winners] if texture is not None else _interpolate(colors, face, bary)
             if not unlit:
-                normal = bary @ normals[face]
+                normal = _interpolate(normals, face, bary)
                 normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-8)
                 diffuse = np.maximum(0, normal @ LIGHT)
                 ambient = .68 if part == 1 else .50
                 color = color*(ambient + (1-ambient)*diffuse[:, None])
             image[ys, xs] = np.rint(color).clip(0, 255).astype(np.uint8)
-        else:
-            distance = distance[visible]
-        depth[ys, xs] = distance
+        depth[ys, xs] = distance[winners]
         owners[ys, xs] = part
 
 

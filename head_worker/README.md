@@ -54,7 +54,7 @@ The reference landmarks and texture layout are calibrated for `DefaultHead_male_
 
 ## FLAME + FLUX
 
-On an Apple silicon Mac, open **Edit avatar → Face → FLAME + FLUX**. Add one front photo and two photos turned about 30 degrees in opposite directions. Keep your hair, chin and neck in frame. The worker checks which way the face points, so mirrored photos work too. Select **Build avatar** and leave the worker running. A build can take more than ten minutes. Standard remains the default.
+On an Apple silicon Mac, open **Edit avatar → Face → FLAME + FLUX**. Add one front photo and two photos turned about 30 degrees in opposite directions. Keep your hair, chin and neck in frame. The worker checks which way the face points, so mirrored photos work too. Select **Build avatar** and leave the worker running. Allow several minutes for six local image edits. The exact time depends on the Mac. For a quick fitting, **Standard** skips all six edits.
 
 This option uses the [curl refinement scripts](../docs/head-scripts.md). FLAME 2023 Open fits the head to the three photos. Local FLUX.2 Klein 4B creates three reference views with **long brown curls**, then estimates the profiles and back. The two refinement stages check that the generated front view stays unchanged. The result can differ from your source photos. The finished mesh rotates with the body and has no separate eye or mouth controls.
 
