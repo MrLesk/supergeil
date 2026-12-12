@@ -808,7 +808,7 @@ def bake_pbr_maps(
     return verts_sculpted, smooth_normals, albedo_padded, normal_u8, orm_u8
 
 
-def export_pbr_glb(vertices, faces, uvs, vertex_normals, albedo_u8, normal_u8, orm_u8, out_path: Path):
+def export_pbr_glb(vertices, faces, uvs, vertex_normals, albedo_u8, normal_u8, orm_u8, out_path: Path, *, features=None):
     mat = PBRMaterial(
         name="SupergeilSkinHeadPBR",
         baseColorTexture=Image.fromarray(albedo_u8),
@@ -825,6 +825,8 @@ def export_pbr_glb(vertices, faces, uvs, vertex_normals, albedo_u8, normal_u8, o
         process=False,
         visual=TextureVisuals(uv=uvs, material=mat),
     )
+    if features is not None:
+        mesh.metadata["features"] = features
     scene = trimesh.Scene()
     scene.add_geometry(mesh, geom_name="SupergeilPhotorealHead")
     out_path.parent.mkdir(parents=True, exist_ok=True)

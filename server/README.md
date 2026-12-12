@@ -140,9 +140,11 @@ The calls of a build, for a signed-in user. A visitor of the demo studio uses th
 
 | Call | Answer |
 | --- | --- |
-| `POST /api/avatar/face` with a `multipart/form-data` body: one to three photos named `front`, `left` and `right` | Starts a build. Status 202 and `{ "jobId": "…", "status": "queued", "step": 0, "message": "…" }`. |
+| `POST /api/avatar/face` with one to three photos named `front`, `left` and `right` or six [studio PNGs](../head_worker/README.md#4k-studio-head) under the repeated `studio` field | Starts a build from a `multipart/form-data` body up to 40 MiB. Status 202 and `{ "jobId": "…", "status": "queued", "step": 0, "message": "…" }`. |
 | `GET /api/avatar/jobs/:jobId` | How far the build is: `status`, `step` and `message`. From step 1 on also `normalizedFaceUrls`. When the status is `ready`, the answer has `avatar` with `headUrl` and `neckSkinHex`. |
 | `GET /api/avatar/jobs/:jobId/faces/:angle` | A local preview of one face photo. `:angle` is `front`, `left` or `right`. |
+
+The local editor checks `GET /api/demo/avatar/studio` for `{ "available": true }` before offering the six-view build. It accepts either phone photos or a complete studio set in a single job. Only the three face previews are available while building. The profile and back images stay in the private job folder and are removed with the uploads.
 
 ## 3D clothes
 

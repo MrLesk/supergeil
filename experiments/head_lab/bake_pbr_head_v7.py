@@ -109,6 +109,8 @@ def bake_pbr_maps_v7(
     r_pinna_v: np.ndarray,
     l_pinna_v: np.ndarray,
     atlas_res: int = 4096,
+    *,
+    protect_outer_hair: bool = True,
 ):
     pos_map, nrm_map, valid_uv = v4.build_uv_world_grid(vertices, faces, uvs, normals, atlas_res=atlas_res)
     if float(valid_uv.mean()) < 0.05:
@@ -200,8 +202,9 @@ def bake_pbr_maps_v7(
         src_padded = v4.dilate_uv_seam_padding(src_u8, fg_mask).astype(np.float32)
         samp_rgb = cv2.remap(src_padded, px, py, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
-        # Prevent lower-neck skin in turnaround views from projecting onto wide 3D outer hair-bob geometry!
-        if vw.name in ("back", "profile_left", "profile_right"):
+        # A wide silhouette can put hair in front of the neck. With a visible
+        # nape, preserve the actual fade instead of extending the closest hair.
+        if protect_outer_hair and vw.name in ("back", "profile_left", "profile_right"):
             src_lab = cv2.cvtColor(src_u8, cv2.COLOR_RGB2LAB)
             yy_2d = np.arange(img_size)[:, None]
             lower_neck_skin_2d = (yy_2d > int(img_size * 0.58)) & (src_lab[:, :, 0] > 95) & (src_lab[:, :, 1] > 134)

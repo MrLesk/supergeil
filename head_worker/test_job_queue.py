@@ -54,6 +54,29 @@ class JobQueueTests(unittest.TestCase):
         photo.write_bytes(b"photo")
         return {"jobId": job_id, "workDir": str(folder), "imagePath": str(photo)}
 
+    def test_six_views_must_stay_together_and_interrupted_studio_data_is_removed(self):
+        job = self.head()
+        uploads = Path(job["userDir"]) / "uploads"
+        Path(job["faces"].pop("front")).unlink()
+        for role in ("front", "left", "right", "profile_left", "profile_right", "back"):
+            path = uploads / f"raw_{role}.png"
+            path.write_bytes(b"cutout")
+            job["faces"][role] = str(path)
+        incomplete = dict(job["faces"])
+        del incomplete["back"]
+        with self.assertRaises(ValueError):
+            self.queue.submit("head", {**job, "faces": incomplete})
+        with self.assertRaises(ValueError):
+            self.queue.submit("head", {**job, "faces": {**job["faces"], "back": incomplete["front"]}})
+        self.queue.submit("head", job)
+        self.queue.update(job["jobId"], status="running")
+        stage = uploads / "studio-temp"
+        stage.mkdir()
+        (stage / "surface.glb").write_bytes(b"private")
+        self.restart()
+        self.assertFalse(uploads.exists())
+        self.assertEqual(self.queue.get(job["jobId"])["errorCode"], "interrupted")
+
     def test_duplicates_and_restarts_preserve_order_and_results(self):
         first, second = self.head(), self.head()
         with ThreadPoolExecutor(max_workers=8) as pool:

@@ -90,8 +90,13 @@ export async function loadSavedAvatarHead(idToken: string): Promise<LoadedAvatar
   }
 }
 
+export async function studioAvailable(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch('/api/demo/avatar/studio', { signal });
+  return response.ok && (await response.json()).available === true;
+}
+
 /**
- * Uploads 1 to 3 face photos to start a local 3D head build, polls step progress, and downloads the finished .glb.
+ * Uploads phone photos or a complete studio set, polls progress, and downloads the finished .glb.
  * onProgress runs after every look at the job, about twice a second, also when nothing has changed.
  */
 export async function buildAvatarHead(
@@ -99,9 +104,10 @@ export async function buildAvatarHead(
   idToken: string | null,
   onProgress: (progress: HeadBuildProgress) => void,
 ): Promise<LoadedAvatarHead | null> {
-  if (!face.front && !face.left && !face.right) return null;
+  if (!face.front && !face.left && !face.right && !face.studio?.length) return null;
 
   const form = new FormData();
+  for (const file of face.studio ?? []) form.append('studio', file);
   if (face.front) form.append('front', face.front);
   if (face.left) form.append('left', face.left);
   if (face.right) form.append('right', face.right);

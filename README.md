@@ -35,11 +35,12 @@ Open [the mirror](http://localhost:5173). Press Ctrl+C in the terminal to stop i
 4. Start **Live movement** with a webcam. Move for a few seconds. Replay the movement or compare outfits to see both looks repeat the same sequence.
 5. Under **Edit avatar**, add a clear front photo and optionally two side views. Add a separate full-body photo with feet visible and arms slightly apart. Upload one garment per image against a plain background. Clear cutouts work best.
 6. To try an existing Supergeil 1 or 2 head, choose **Edit avatar → Open .glb**. The browser reads the 3D file with its embedded textures. Opening it makes no upload and leaves your saved head in place. Choose **Restore previous head** or reload to end the preview.
+7. With the optional [studio tools](head_worker/README.md#4k-studio-head) installed on an Apple silicon Mac, choose **Edit avatar → 4K studio head**. Select the six prepared PNG views from one Supergeil 1 session to build a new head with animated eyes and mouth.
 
 ## What runs where
 
 - [Web app](web/README.md) — React and Three.js render the mirror with WebGPU or WebGL. MediaPipe estimates proportions, joints and expressions in the browser. Replay holds up to three seconds of motion data in memory.
-- [Local worker](head_worker/README.md) — Python fits a textured head and builds garment panels for both mannequins. The worker uses the CPU and stores a restartable queue in SQLite. Run `.venv/bin/python scripts/build_photoreal_demo_wardrobe.py` to rebuild the 24 demo models from [the cutouts](docs/demo-packshots.md).
+- [Local worker](head_worker/README.md) — Python fits a textured head and builds garment panels for both mannequins. Standard builds use the CPU. The worker stores a restartable queue in SQLite. Run `.venv/bin/python scripts/build_photoreal_demo_wardrobe.py` to rebuild the 24 demo models from [the cutouts](docs/demo-packshots.md).
 - [API](server/README.md) — Node and SQLite manage jobs, accounts and saved wardrobes. Private data lives in the ignored `server/data/` folder. Guest uploads leave the wardrobe on reload. Generated clothing files may remain on the host.
 
 To enable accounts, copy [.env.example](.env.example) to `.env` if needed and configure [Auth0](web/README.md#auth0-settings). Signed-in features can send garment cutouts, a rendered outfit image or microphone audio to OpenAI. Optional voice playback sends stylist text to ElevenLabs. See the [API guide](server/README.md) before enabling these services.
@@ -62,4 +63,4 @@ npm run build --prefix web
 
 Supergeil’s original source code is available under the [MIT License](LICENSE). Third-party software, model weights and assets have their own terms.
 
-The 2.0 worker and bundled demo meshes no longer use Hunyuan3D. Older account files and earlier releases may still contain Hunyuan3D outputs. Upgrading does not rebuild those assets or change their terms. Review [the original model license](https://huggingface.co/tencent/Hunyuan3D-2mini/blob/main/LICENSE) before reusing them.
+The optional six-view studio build uses a separate local installation of Hunyuan3D-2mini. Standard photo builds and bundled demo meshes are independent of Hunyuan3D. Older account files and earlier releases may also contain Hunyuan3D outputs. Review [the original model license](https://huggingface.co/tencent/Hunyuan3D-2mini/blob/main/LICENSE) before using the studio option or reusing those assets.

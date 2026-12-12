@@ -391,7 +391,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     if (buildStep !== null) return;
     setSheet(null);
     setNotice(null);
-    const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right);
+    const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right || files.face.studio?.length);
     const playReadySound = preparedSound ?? (hasFaceAngles || files.body ? prepareAvatarReadySound() : undefined);
     let headIsNew = false;
     try {

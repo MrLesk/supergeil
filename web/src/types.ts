@@ -137,6 +137,6 @@ export type FacePhotos = Partial<Record<FaceAngle, Photo>>;
 
 /** The files sent to the backend to build an avatar. Every photo is optional. */
 export interface AvatarFiles {
-  face: Partial<Record<FaceAngle, File>>;
+  face: Partial<Record<FaceAngle, File>> & { studio?: File[] };
   body?: File;
 }

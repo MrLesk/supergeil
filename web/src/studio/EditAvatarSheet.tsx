@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { matchStudioViews } from '../../../shared/studioViews';
 import { Button } from '../components/core/Button';
 import { Eyebrow } from '../components/core/Eyebrow';
 import { TextButton } from '../components/core/TextButton';
 import { Sheet } from '../components/overlay/Sheet';
+import { studioAvailable } from '../services/avatar';
 import type { BodyProfile } from '../services/bodyProfile';
 import { isLocalHead } from '../services/localHead';
 import type { AvatarFiles, FacePhotos, Photo } from '../types';
@@ -20,6 +22,23 @@ interface EditAvatarSheetProps {
 /** Guests can adjust the same measurements that a signed-in user edits in Account. */
 export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview }: EditAvatarSheetProps) {
   const picker = useRef<HTMLInputElement>(null);
+  const viewsPicker = useRef<HTMLInputElement>(null);
+  const [canBuildStudio, setCanBuildStudio] = useState(false);
+  const [studio, setStudio] = useState<File[]>();
+  const [invalidSet, setInvalidSet] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    studioAvailable(controller.signal).then(setCanBuildStudio).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  const chooseViews = (input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (!files.length) return;
+    const matched = matchStudioViews(files);
+    setInvalidSet(!matched);
+    if (matched) setStudio(files);
+  };
   const [invalid, setInvalid] = useState(false);
   const [checking, setChecking] = useState(false);
   const openHead = async (input: HTMLInputElement) => {
@@ -40,10 +59,10 @@ export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview 
   const changed = next && (next.gender !== demo?.profile.gender ||
     next.heightCm !== demo?.profile.heightCm || next.weightKg !== demo?.profile.weightKg);
   const partialFace = !face.front && !!(face.left || face.right);
-  const ready = !partialFace && (!demo || !!next) && (changed || hasPhotos(face, body));
+  const ready = !partialFace && (!demo || !!next) && (changed || hasPhotos(face, body) || !!studio);
   const submit = () => {
     if (!ready) return;
-    onBuild(toAvatarFiles(face, body), next ? { ...demo?.profile, ...next } : undefined);
+    onBuild(studio ? { face: { studio } } : toAvatarFiles(face, body), next ? { ...demo?.profile, ...next } : undefined);
   };
   return (
     <Sheet
@@ -56,8 +75,24 @@ export function EditAvatarSheet({ onClose, onBuild, demo, previewing, onPreview 
           <BodyDetailsForm value={draft} onChange={setDraft} />
         </details>
       )}
-      <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />
-      {!hasPhotos(face, body) && !changed && (
+      {!studio && <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />}
+      {canBuildStudio && !hasPhotos(face, body) && !partialFace && (
+        <section className="kit-section">
+          <div className="kit-section__head">
+            <Eyebrow as="h3">4K studio head</Eyebrow>
+            <input ref={viewsPicker} hidden type="file" accept=".png" multiple onChange={event => chooseViews(event.currentTarget)} />
+            {studio
+              ? <TextButton onClick={() => setStudio(undefined)}>Remove views</TextButton>
+              : <TextButton onClick={() => viewsPicker.current?.click()}>Choose six PNGs</TextButton>}
+          </div>
+          <p className="fit-guidance">
+            {studio ? 'Six views ready. Building the head on this Mac takes a few minutes.'
+              : 'Use the six cutouts from a Supergeil 1 studio build. Keep their original file names.'}
+          </p>
+          {invalidSet && <p className="fit-guidance" role="alert">Choose the front, left, right, both profiles and back together.</p>}
+        </section>
+      )}
+      {!studio && !hasPhotos(face, body) && !changed && (
         <section className="kit-section">
           <div className="kit-section__head">
             <Eyebrow as="h3">Saved 3D head</Eyebrow>

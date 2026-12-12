@@ -39,7 +39,7 @@ export function bindFaceExpressions(
     const left = x > middleX;
     const eye = left ? leftEye : rightEye;
     const corner = left ? leftLip : rightLip;
-    // Close both lids on a line just below the pupil. Keep the brow and temple still.
+    // The closed lid curves down at the pupil, then rises toward both corners.
     const dx = (x - eye.x) / unit;
     const dy = (y - eye.y) / unit;
     const dz = (z - eye.z) / unit;
@@ -47,16 +47,17 @@ export function bindFaceExpressions(
     if (radius < 1) {
       const t = Math.max(0, (radius - 0.25) / 0.75);
       const weight = 1 - t * t * (3 - 2 * t);
-      (left ? blinkLeft : blinkRight).setY(i, -(dy + 0.0015) * 0.95 * weight * unit);
+      const crease = -0.0025 + 0.002 * Math.min(1, (dx / 0.012) ** 2);
+      (left ? blinkLeft : blinkRight).setY(i, (crease - dy) * 0.95 * weight * unit);
     }
     // Lift and widen the corners gently, fading into the cheeks.
-    const d = ((x - corner.x) / (0.029 * unit)) ** 2
-      + ((y - corner.y) / (0.027 * unit)) ** 2
+    const d = ((x - corner.x) / (0.034 * unit)) ** 2
+      + ((y - corner.y) / (0.031 * unit)) ** 2
       + ((z - corner.z) / (0.035 * unit)) ** 2;
     if (d < 1) {
       const weight = (1 - d) ** 2 * unit;
       const side = Math.max(-1, Math.min(1, (x - middleX) / (0.018 * unit)));
-      smile.setXYZ(i, side * 0.004 * weight, 0.006 * weight, -0.001 * weight);
+      smile.setXYZ(i, side * 0.0035 * weight, 0.0045 * weight, -0.001 * weight);
     }
   }
   mounted.geometry.morphTargetsRelative = true;

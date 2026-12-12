@@ -3,11 +3,14 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import threading
 import time
 import traceback
 from uuid import UUID
+
+STUDIO_ROLES = {"front", "left", "right", "profile_left", "profile_right", "back"}
 
 
 class JobQueue:
@@ -56,9 +59,13 @@ class JobQueue:
 
         if kind == "head":
             faces = inputs["faces"]
-            if not isinstance(faces, dict) or not faces or set(faces) - {"front", "left", "right"}:
+            if not isinstance(faces, dict) or not faces:
                 raise ValueError("Invalid face upload")
-            paths = {role: str(upload(name, folder / "uploads" / f"raw_{role}", {".jpg", ".png"}))
+            studio = set(faces) == STUDIO_ROLES
+            if not studio and set(faces) - {"front", "left", "right"}:
+                raise ValueError("Incomplete studio upload")
+            extensions = {".png"} if studio else {".jpg", ".png"}
+            paths = {role: str(upload(name, folder / "uploads" / f"raw_{role}", extensions))
                      for role, name in faces.items()}
             return job_id, folder, paths
         source = upload(inputs["image"], folder / "source", {".jpg", ".png", ".webp"})
@@ -131,6 +138,12 @@ class JobQueue:
             if row["kind"] == "head":
                 uploads = folder / "uploads"
                 if uploads.is_dir() and not uploads.is_symlink():
+                    # A process killed during a studio build may have left its
+                    # private intermediate meshes alongside this job's inputs.
+                    if set(inputs["faces"]) == STUDIO_ROLES:
+                        for stage in uploads.glob("studio-*"):
+                            if stage.is_dir() and not stage.is_symlink():
+                                shutil.rmtree(stage)
                     for name in inputs["faces"].values():
                         (uploads / name).unlink(missing_ok=True)
                     uploads.rmdir()

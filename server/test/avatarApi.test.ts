@@ -48,6 +48,11 @@ const workerJobs = new Map<string, StubWorkerJob>();
 before(async () => {
   // Stub local Python worker so we can test multipart upload, job polling, SQLite persistence, and user isolation.
   const workerServer = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ studio: true, modelLoaded: true }));
+      return;
+    }
     if (req.method === 'POST' && req.url === '/jobs/head') {
       let raw = '';
       req.on('data', chunk => { raw += chunk; });
@@ -148,6 +153,33 @@ test('gives the head of a demo studio build only to the browser that knows the j
   assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${randomUUID()}/head.glb`)).status, 404);
   // The finished build did not become a head for every visitor.
   assert.equal((await fetch(baseUrl + '/api/demo/avatar')).status, 404);
+});
+
+test('offers a local studio build and stages each named cutout in its own camera slot', async () => {
+  const info = await fetch(baseUrl + '/api/demo/avatar/studio');
+  assert.deepEqual(await info.json(), { available: true });
+  const views = ['back_normalized', 'left_normalized', 'profile_right_90', 'right_normalized', 'profile_left_90', 'front_normalized'];
+  const submit = (body: FormData) => fetch(baseUrl + '/api/demo/avatar/face', { method: 'POST', body });
+  const body = new FormData();
+  for (const role of views) {
+    body.append('studio', new Blob([role], { type: 'image/png' }), `selfie_${role}.png`);
+  }
+  const result = await submit(body);
+  assert.equal(result.status, 202);
+  const { jobId } = await result.json() as { jobId: string };
+  const dir = workerJobs.get(jobId)!.userDir;
+  for (const role of views) {
+    const camera = role.replace(/_(normalized|90)$/, '');
+    assert.equal(readFileSync(join(dir, 'uploads', `raw_${camera}.png`), 'utf8'), role);
+  }
+  body.append('front', new Blob(['phone']), 'selfie.jpg');
+  assert.equal((await submit(body)).status, 400);
+  const partial = new FormData();
+  const files = body.getAll('studio');
+  for (const file of files.slice(1)) partial.append('studio', file);
+  assert.equal((await submit(partial)).status, 400);
+  partial.append('studio', files[1]);
+  assert.equal((await submit(partial)).status, 400);
 });
 
 test('isolates user head builds, persists in SQLite, and streams the user GLB', async () => {

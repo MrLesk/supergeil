@@ -196,7 +196,9 @@ function addBaseLayer(mesh: SkinnedMesh, body: boolean) {
         if (arms[indices.getComponent(i, c)]) arm += weights.getComponent(i, c);
       }
       const shorts = Math.min(y - .66, 1.005 - y);
-      const neck = Math.hypot(x, (y - 1.51) * .65) - .085;
+      // Widen the vest neckline across the collarbones without lowering it
+      // on the chest. The straps stay behind the open hoodie collar.
+      const neck = Math.hypot(x * .72, (y - 1.51) * .65) - .085;
       const armhole = .177 - .044 * Math.min(1, Math.max(0, (y - 1.28) / .084)) - x;
       const tank = Math.min(y - .994, 1.53 - y, neck, armhole);
       mask[i] = Math.min((.4 - arm) * .1, Math.max(tank, shorts));

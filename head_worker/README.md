@@ -1,6 +1,6 @@
 # Local 3D worker
 
-The Node server sends avatar and garment jobs to this worker on `127.0.0.1:7788`. Both builds run on the CPU. The worker reads local uploads and makes no network requests during a build. Other features of the website have their own data rules. See the [server guide](../server/README.md).
+The Node server sends avatar and garment jobs to this worker on `127.0.0.1:7788`. Standard builds run on the CPU. A separate [studio option](#4k-studio-head) uses the graphics processor on an Apple silicon Mac. The worker reads local uploads and makes no network requests during a build. Other features of the website have their own data rules. See the [server guide](../server/README.md).
 
 ## What it needs
 
@@ -19,7 +19,7 @@ The setup script downloads two pinned MediaPipe models from Google and checks th
 - `face_landmarker.task` finds facial landmarks and estimates the direction a face is looking.
 - `selfie_multiclass_256x256.tflite` separates hair, skin, clothing and background.
 
-The body and head geometry comes from the mannequin assets in [web/public/mannequins](../web/public/mannequins/). Keep those files with the worker. A worker build does not require Blender, a graphics card or an API key.
+The standard body and head geometry comes from the mannequin assets in [web/public/mannequins](../web/public/mannequins/). Keep those files with the worker. Standard builds work without Blender, a graphics card or an API key.
 
 ## Start and test
 
@@ -52,6 +52,28 @@ The three-view surface adds individual strands directly to the measured hair. On
 
 The reference landmarks and texture layout are calibrated for `DefaultHead_male_Mesh` in `male_realistic.glb`. When replacing that asset, check the landmarks and texture layout as well as the neck fit. The browser reads the `features` field on the portrait mesh for eye and mouth centres in metres.
 
+## 4K studio head
+
+Use **Edit avatar → 4K studio head → Choose six PNGs** to rebuild a head from a Supergeil 1 studio session. Select all six prepared cutouts together. Check that they show the same person with a consistent expression. Use square PNGs with a transparent background, 512 to 2048 pixels wide. The first three must have the same dimensions.
+
+| View | File name |
+| --- | --- |
+| Front | `selfie_front_normalized.png` |
+| Left three-quarter | `selfie_left_normalized.png` |
+| Right three-quarter | `selfie_right_normalized.png` |
+| Left profile | `selfie_profile_left_90.png` |
+| Right profile | `selfie_profile_right_90.png` |
+| Back | `selfie_back_normalized.png` |
+
+This option reconstructs a new surface from the front view with Hunyuan3D. Blender cleans the mesh and lays it out for texturing. The worker then fits the six cameras, creates 4096 × 4096 surface maps and locates the eyes and mouth for animation. It uses the supplied views as they are, including any details estimated during the original studio session. The usual one-to-three photo workflow stays available for phone shots. To try an existing finished head without saving a change, choose **Open .glb** instead.
+
+The studio option appears when the local worker finds the additional tools. Use the existing Supergeil 1 installation or set up these dependencies in addition to the standard worker.
+
+1. Install Blender with the `blender` command on the worker's path. The tested version is 5.3.
+2. Place the Hunyuan3D-2 source tree under `models/src/Hunyuan3D-2-main/` so it contains `hy3dgen/shapegen/`. Use the source and weights from a trusted local installation.
+3. Place `config.yaml` and `model.fp16.safetensors` in each of `models/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-turbo/` and `models/Hunyuan3D-2mini/hunyuan3d-vae-v2-mini-turbo/`.
+4. Run `uv pip install --python .venv/bin/python -r head_worker/requirements-studio.txt` and restart the local server. The worker loads these models offline only when a studio build starts.
+
 ## Building a garment
 
 Use a single centred item, ideally a transparent cutout or a front view against a plain background. Keep the arms separate from the body. A descriptive file name helps the worker infer the cut, material and category. These are estimates.
@@ -66,8 +88,8 @@ Only the local server should call these routes. Keep the worker bound to the loo
 
 | Request | Purpose |
 | --- | --- |
-| `GET /health` | Check `ok`, `modelLoaded` and protocol version 2. |
-| `POST /jobs/head` | Queue `jobId`, `userDir` and a `faces` object with the supplied front, left and right file paths. |
+| `GET /health` | Check `ok`, `modelLoaded`, `studio` availability and protocol version 2. |
+| `POST /jobs/head` | Queue `jobId`, `userDir` and a `faces` object with the supplied front, left and right file paths. A complete studio set also includes `profile_left`, `profile_right` and `back`. |
 | `POST /jobs/garment` | Queue `jobId`, `workDir`, `imagePath` and optional `filename`. |
 | `GET /jobs/<jobId>` | Read the status, step, message and available results. A failed portrait may include a safe `errorCode`. |
 

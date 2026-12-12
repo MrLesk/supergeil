@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, Request, Response } from 'express';
+import { matchStudioViews, type StudioRole } from '../../shared/studioViews.ts';
 import type { ForSignedInUser } from './auth.ts';
 import { readMultipartForm, sendBytes, UploadError } from './binaryHttp.ts';
 import { AVATARS_DIR, HEAD_WORKER_URL } from './config.ts';
@@ -48,6 +49,9 @@ const BUILD_ERRORS = new Map([
   ['face_too_small', 'Move closer so your face fills more of the photo.'],
   ['need_front', 'Include a clear photo looking toward the camera.'],
   ['missing_models', 'The local face models are missing. See the worker setup guide.'],
+  ['studio_views', 'Use six square, transparent studio PNGs. The three face views must have the same size.'],
+  ['studio_missing', 'The studio tools are missing. Check the local worker setup.'],
+  ['studio_failed', 'The studio build failed. Check that the six views match and show the whole head.'],
   ['interrupted', 'The worker restarted during your build. Please upload your photos again.'],
 ]);
 const JOB_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -81,15 +85,30 @@ function streamFile(filePath: string, contentType: string, response: Response): 
   createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
 }
 
-/** The largest upload of face photos. Three phone photos have 2 to 6 MB each. */
+/** Shared limit for both phone photos and prepared studio views. */
 const MAX_FACE_UPLOAD_BYTES = 40 * 1024 * 1024;
 
+type UploadPaths = Partial<Record<StudioRole, string>>;
+
 /** Saves the uploaded face photos in uploadDir and returns their paths. Throws an UploadError for a bad upload. */
-async function parseUploadedFaceFiles(request: Request, uploadDir: string): Promise<Partial<Record<FaceAngle, string>>> {
+async function parseUploadedFaceFiles(request: Request, uploadDir: string): Promise<UploadPaths> {
   const form = await readMultipartForm(request, MAX_FACE_UPLOAD_BYTES);
   mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
 
-  const saved: Partial<Record<FaceAngle, string>> = {};
+  const saved: UploadPaths = {};
+  if (form.has('studio')) {
+    const files = form.getAll('studio');
+    const views = files.every(file => file instanceof File) && matchStudioViews(files);
+    if (!views || FACE_ANGLES.some(angle => form.has(angle))) {
+      throw new UploadError(400, 'Choose only the six named Supergeil studio PNGs.');
+    }
+    for (const role of Object.keys(views) as StudioRole[]) {
+      const target = join(uploadDir, `raw_${role}.png`);
+      writeFileSync(target, Buffer.from(await views[role].arrayBuffer()), { mode: 0o600 });
+      saved[role] = target;
+    }
+    return saved;
+  }
   for (const angle of FACE_ANGLES) {
     const entry = form.get(angle);
     if (entry instanceof File && entry.size > 0) {
@@ -126,7 +145,7 @@ export function registerAvatarRoutes(
     const jobId = randomUUID();
     const workDir = jobWorkDir(ownerKey, jobId);
     const uploadDir = join(workDir, 'uploads');
-    let faces: Partial<Record<FaceAngle, string>>;
+    let faces: UploadPaths;
     try {
       faces = await parseUploadedFaceFiles(request, uploadDir);
     } catch (error: unknown) {
@@ -308,6 +327,14 @@ export function registerAvatarRoutes(
   // --- Local Demo Studio endpoints (used only when visiting without signing in) ---
   // A visitor can build a head from their own photos and gets it for the current visit. The server has no saved and
   // no ready-made demo head: a visitor who has built nothing sees the plain mannequin head.
+  // The local editor only offers the six-view build on a machine configured for it.
+  app.get('/api/demo/avatar/studio', async (_request, response) => {
+    const health = await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(1500), redirect: 'error' })
+      .then(reply => reply.ok ? reply.json() as Promise<{ studio?: boolean }> : null)
+      .catch(() => null);
+    response.json({ available: health?.studio === true });
+  });
+
   app.post('/api/demo/avatar/face', (request, response) => startJobForOwner(null, request, response));
 
   app.get('/api/demo/avatar/jobs/:jobId', (request, response) => {

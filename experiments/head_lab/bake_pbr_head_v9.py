@@ -236,6 +236,64 @@ def fringe_clean_dilate_padding(img: np.ndarray, valid_mask: np.ndarray) -> np.n
     return v4._orig_dilate_uv_seam_padding(img, use_mask)
 
 
+def smooth_isolated_strands(vertices, faces, brow_y):
+    """Smooth thin, long spikes that run through many rings of small triangles."""
+    scalp = np.flatnonzero(vertices[:, 1] > brow_y + .01)
+    if len(scalp) < 320:
+        return vertices
+    center = np.array([0, brow_y, np.median(vertices[scalp, 2])])
+    tree = cKDTree(vertices)
+    tips = np.zeros(len(vertices), dtype=bool)
+    # A thin spike can have many adjacent vertices, but little support from
+    # nearby scalp. Measure its outward offset in 3D space, in small batches.
+    for batch in np.array_split(scalp, (len(scalp) // 1024) + 1):
+        points = vertices[batch]
+        radial = points - center
+        radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-6)
+        _, near = tree.query(points, k=320)
+        offset = points - vertices[near].mean(axis=1)
+        tips[batch] = np.sum(offset * radial, axis=1) > .004
+    if not tips.any():
+        return vertices
+    edges = (faces.ravel(), np.roll(faces, -1, axis=1).ravel())
+    graph = csr_matrix((np.ones(faces.size), edges), shape=(len(vertices), len(vertices)))
+    graph = graph + graph.T
+    graph.data[:] = 1
+    for _ in range(5):
+        tips |= (graph @ tips > 0) & (vertices[:, 1] > brow_y + .01)
+    # Relax only the affected patches. Keep the roots fixed and a small part
+    # of each original offset so thin tips retain distinct vertices.
+    neighborhood = graph[tips]
+    degree = np.maximum(np.asarray(neighborhood.sum(axis=1)), 1)
+    out = vertices.copy()
+    for _ in range(840):
+        out[tips] += .7 * ((neighborhood @ out) / degree - out[tips])
+    out[tips] += .02 * (vertices[tips] - out[tips])
+    return out
+
+
+def expression_points(vertices, normals, front, camera):
+    """Locate the two eyelids and lip corners on the exported surface, in metres."""
+    pixels, depth, rotation = v4.cam_project(vertices, camera, front.alpha.shape[0])
+    # Discard the back of the head before finding the surface under each landmark.
+    visible = (normals @ rotation[2] > 0) & (depth < np.median(depth))
+    if visible.sum() < 4:
+        return None
+    landmarks = front.landmarks_2d
+    targets = {
+        "leftEye": landmarks[[386, 374]].mean(axis=0),
+        "rightEye": landmarks[[159, 145]].mean(axis=0),
+        "leftLip": landmarks[291],
+        "rightLip": landmarks[61],
+    }
+    dist, index = cKDTree(pixels[visible]).query(list(targets.values()), k=4)
+    if np.any(dist[:, 0] > front.alpha.shape[0] * 0.02):
+        return None
+    points = vertices[visible][index]
+    return {key: np.average(points[i], weights=1 / np.maximum(dist[i], 0.1), axis=0).tolist()
+            for i, key in enumerate(targets)}
+
+
 def main():
     t0 = time.perf_counter()
     in_glb = Path(sys.argv[1]).resolve()
@@ -274,7 +332,8 @@ def main():
     print("[4/6] Aligning interior cameras + smooth hair bulk + posterior skull & ear calibration...")
     u_aligned, cams_face = v8.align_mesh_and_cameras_v8(u_despiked, lmk_3d, views)
     mid_check = (u_aligned[:, 1] > brow_y0 - 0.035) & (u_aligned[:, 1] < brow_y0 + 0.025)
-    if mid_check.any() and float(np.ptp(u_aligned[mid_check, 0])) > 0.195 and len(views) > 3:
+    wide_hair = mid_check.any() and float(np.ptp(u_aligned[mid_check, 0])) > 0.195 and len(views) > 3
+    if wide_hair:
         # Voluminous curly/bob hair: calibrate posterior Z depth directly from the 90-degree profile aspect ratio!
         py_fg, px_fg = np.nonzero(views[3].alpha > 0.45)
         gt_prof_aspect = float(px_fg.max() - px_fg.min()) / max(float(py_fg.max() - py_fg.min()), 1.0)
@@ -298,6 +357,9 @@ def main():
     u_ear_locked = intrinsic_graph_despike_and_taubin_welded(
         u_ear_locked, welded_faces, lmk_aligned, open_rings=5, taubin_steps=8
     )
+    if not wide_hair:
+        brow_y = float(lmk_aligned[[105, 334], 1].mean())
+        u_ear_locked = smooth_isolated_strands(u_ear_locked, welded_faces, brow_y)
 
     r_pinna_u, l_pinna_u = v7.classify_true_3d_ear_protrusion(u_ear_locked)
     synth_cams = v5.refit_turnaround_cameras(u_ear_locked, cams_face[0], views[3:])
@@ -317,7 +379,8 @@ def main():
     l_pinna_split = l_pinna_u[inv_idx]
 
     verts_final, smooth_nrms, albedo_u8, normal_u8, orm_u8 = v7.bake_pbr_maps_v7(
-        split_verts_locked, split_faces, uvs, split_nrms_locked, views, cams_final, r_pinna_split, l_pinna_split, atlas_res=4096
+        split_verts_locked, split_faces, uvs, split_nrms_locked, views, cams_final, r_pinna_split, l_pinna_split,
+        atlas_res=4096, protect_outer_hair=wide_hair,
     )
 
     # Sanity-check welded seam integrity before export
@@ -325,7 +388,9 @@ def main():
     print(f"  Seam integrity check: unique_verts={len(u_chk)} (expected {len(u_xyz)})")
 
     print("[6/6] Exporting head_v9_pbr.glb...")
-    v4.export_pbr_glb(verts_final, split_faces, uvs, smooth_nrms, albedo_u8, normal_u8, orm_u8, out_glb)
+    features = expression_points(verts_final, smooth_nrms, views[0], cams_face[0])
+    v4.export_pbr_glb(verts_final, split_faces, uvs, smooth_nrms, albedo_u8, normal_u8, orm_u8, out_glb,
+                      features=features)
     print(f"Done v9 in {time.perf_counter() - t0:.2f}s -> {out_glb}")
 
 
