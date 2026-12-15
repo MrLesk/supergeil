@@ -97,3 +97,41 @@ The script compares the original and new GLBs at the saved front camera before w
 The script renders the approved head at 60° left, 60° right, and straight back. Local FLUX edits each render with the matching style reference. The script uses the profile outlines to refine hair depth and smooths abrupt changes in neck depth that can stretch the skin when turned. It projects visible strands and exposed side skin onto the rear texture. The rear appearance is estimated from the available photos.
 
 To reuse the generated guides, keep `left-flux.png`, `right-flux.png`, and `back-flux.png` in the guides directory and omit `--style-views`. The output includes a before-and-after comparison and a pixel check at the saved front camera.
+
+## Local Dust 2B experiment
+
+[Dust 2B](https://huggingface.co/Sandflow/dust-research-v1-2b) writes a Python program that builds shapes with Sand3D. The weights have a CC BY-NC 4.0 license. [Sandflow lists limitations for people and textures](https://github.com/Sandflow-ai/comfyui-dust#limits). In our trial, three portraits produced a head without eyes. Four views of a finished head produced a face with misplaced features. A text description gave an editable mannequin that needed substantial manual shaping. Use the existing photo builds for likeness.
+
+The [experiment](../experiments/head_lab/dust_head.py) runs outside the app on Apple silicon. Install the standard project environment first. Keep the model and the Blender exporter separate from it.
+
+```sh
+uv venv --python 3.12 models/dust-env
+uv pip install --python models/dust-env/bin/python mlx-vlm==0.8.4 trimesh==4.12.2
+models/dust-env/bin/hf download Sandflow/dust-research-v1-2b \
+  --revision d5047525138039c800368888d3bb7713b209b3f0 --exclude 'assets/*' --local-dir models/dust-2b
+git clone https://github.com/Sandflow-ai/comfyui-dust.git models/comfyui-dust
+git -C models/comfyui-dust checkout 7f1299c365f0c254a5660881c7387cf643571c93
+uv venv --python 3.13 models/sand3d-env
+uv pip install --python models/sand3d-env/bin/python --require-hashes -r models/comfyui-dust/execute/requirements.lock
+```
+
+Choose one command per trial. Use one to four local images in the order you want Dust to see them, a single front-matched FLUX head, or an English description. The GLB option renders the four angles in the model card and measures the longest side in millimetres. For photos, omit `--size-mm` to let Dust estimate the size.
+
+```sh
+script=experiments/head_lab/dust_head.py
+models/dust-env/bin/python "$script" generate photos flux-front.png flux-right.png flux-left.png --size-mm 418
+models/dust-env/bin/python "$script" generate angles --head head-hair-detail.glb
+models/dust-env/bin/python "$script" generate mannequin --text "A fashion mannequin head with an oval face, short neck and long brown curls." --size-mm 330
+```
+
+Each run writes plain text under `experiments/head_lab/out/dust/`, which Git ignores. **Review the generated code before exporting.** Run it only through the separate Sandflow executor. It checks allowed operations, restricts imports and runs Blender in a temporary process. On macOS this does not provide full operating system isolation.
+
+```sh
+cat experiments/head_lab/out/dust/photos.txt
+.venv/bin/python "$script" export photos
+.venv/bin/python "$script" mirror photos --hair golden_curl loose_strand
+```
+
+Replace the example hair prefixes with the mesh names in your program. Omit `--hair` for a bald head. The converter keeps hair separate so its length cannot set face size. It uses the largest remaining part for skin colour and embeds the opaque solid colours as small textures. It simplifies material finishes and adds no expression controls. Inspect the result from several angles.
+
+In **Edit avatar → Open .glb**, select `photos-mirror.glb`. The original `photos.glb` keeps the Sand3D materials and hierarchy. Choose **Restore previous head** to end the local preview. For an edited version, copy the text to a new trial name before exporting.
