@@ -1,6 +1,6 @@
 # Supergeil
 
-**A virtual fitting mirror in your browser.** Layer clothes on a 3D model, turn it around and compare two outfits on the same movement. Start with the built-in wardrobe or make an avatar with your own proportions, face and hair.
+**A virtual fitting mirror in your browser.** Layer clothes on a 3D model, turn it around and replay the same movement in two outfits. Start with the built-in wardrobe or create an avatar with your own proportions, face and hair.
 
 [Run the demo](#run-the-demo) · [Try a look](#try-a-look) · [Make it yours](#make-it-yours) · [Set up FLAME + FLUX](head_worker/README.md#flame--flux)
 
@@ -8,7 +8,9 @@
 
 ## Run the demo
 
-Use **Node.js 24+** and npm on macOS or Linux. The demo includes a [synthetic studio model](docs/demo-packshots.md#studio-model), twelve garments and six stylist perspectives. You can try it without an account, API keys, Python or model downloads.
+You need **Git** and **[Node.js 24 or newer](https://nodejs.org/) with npm** on macOS or Linux. The demo works without an account, API keys, Python or a camera.
+
+Open a terminal and run these commands.
 
 ```sh
 git clone https://github.com/MrLesk/supergeil.git
@@ -18,48 +20,51 @@ npm ci --prefix web
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173) in a browser with WebGL 2 or WebGPU. Press **Ctrl+C** in the terminal to stop the app.
+Open [localhost:5173](http://localhost:5173) in a browser with WebGL 2 or WebGPU. On your first visit, you’ll see the [synthetic studio model](docs/demo-packshots.md#studio-model) in a blue hoodie and ecru trousers, with 12 garments in the wardrobe.
+
+> **Seeing `3D builds unavailable` in the terminal?** That’s expected if you skipped the optional Python setup. You can still try on every demo piece, adjust body measurements and ask the six stylists for suggestions.
+
+Keep the terminal open while you use the mirror. Press **Ctrl+C** to stop. Next time, run `npm run dev` from the `supergeil` folder.
 
 ## Try a look
 
-1. **Compare the cut.** Select **Fitted black tee**, then **Oversized black tee**. Choose **Compare looks** and switch between **Before** and **Now** to see how the sleeves and hem change.
-2. **Check the layers.** Add the **Cropped biker jacket**. Drag to turn, scroll or pinch to zoom, and use **Close-up** to check the collar. Change the light with **Street**, **Club** or **Gala**.
-3. **See it move.** Enable **Live movement** with a webcam. Turn your shoulders or raise an arm. Replay up to three seconds of motion to compare two looks on the same pose.
-4. **Get a second opinion.** Open **Ask stylists**, choose a suggestion and press **Try it**. Undo a change with **Ctrl/Cmd+Z**.
+1. Select **Fitted black tee**, then **Oversized black tee**. The second tee replaces the first.
+2. Open **Compare looks** and switch between **Before** and **Now**. Drag to turn the model and compare where the sleeves and hem fall.
+3. Close comparison and add the **Cropped biker jacket** over the tee. Scroll or pinch to zoom in on the collar. Select the jacket again to take it off.
 
-See the [illustrated walkthrough](docs/localhost-demo.md) for a second look with the camel coat.
+With a webcam, enable **Live movement** and raise an arm. Open **Compare looks** to replay up to three seconds of the same motion in each outfit.
+
+For another idea, open **Ask stylists** and select **Try it** on a suggestion. Undo with **Ctrl+Z** or **Cmd+Z**. The [illustrated walkthrough](docs/localhost-demo.md) shows a second look with a camel coat.
 
 ## Make it yours
 
-| What you want to do | In the mirror | What you need |
-| --- | --- | --- |
-| Change your proportions | **Edit avatar → Body details** or add a full-body photo | Browser only. Signed-in users edit measurements in **Account**. |
-| Preview a saved head | **Edit avatar → Open .glb** | A Supergeil head with embedded textures. **Restore previous head** ends the preview. |
-| Build a face and hair | **Edit avatar → Face · FLAME + FLUX** | [Local models on an Apple silicon Mac](head_worker/README.md#flame--flux) and three portraits |
-| Add your own clothes | **Add clothes** or drop a photo on the mirror | [Python worker](head_worker/README.md#install-the-worker) and one garment per image |
-| Keep a wardrobe across visits | Sign in before uploading | [Auth0 setup](web/README.md#auth0-settings) |
+**Guest uploads disappear from the wardrobe on reload.** To keep your avatar and clothes across visits, [configure Auth0](web/README.md#auth0-settings) in the project’s `.env` file using the [example settings](.env.example). Restart the app and sign in **before** uploading. Guest items won’t transfer to your account.
 
-### How your avatar is built
+### Without extra setup
 
-Take a front photo, then turn about 30° to each side. Keep your hair, chin and neck in frame and use even light. Select **Build avatar** and allow several minutes.
+- **Adjust your proportions.** Open **Edit avatar → Body details**, change your height or weight and select **Update body**. Signed-in users edit measurements in **Account**.
+- **Use a body photo.** In **Edit avatar**, add a **Full-body photo** with your feet visible and arms slightly apart. Select **Update body**. You can skip the face photos.
+- **Preview a saved head.** Choose **Edit avatar → Saved 3D head → Open .glb** and select a Supergeil head with embedded textures. **Restore previous head** ends the preview.
 
-**FLAME** fits a 3D head to facial landmarks across the three photos. The visible hair in the photos guides its shape and colour. **FLUX.2 Klein** refines the views on the local Mac. **Three.js** renders the finished head on the mannequin and adjusts its position as you change height. A separate body photo can improve the proportions.
+### With the optional Python worker
 
-The mirror is a visual guide. Unseen surfaces, hair volume and fabric movement are estimates. Clothing can overlap in extreme poses. The generated head turns with the body and keeps a fixed expression.
+- **Try your own clothes.** [Install the Python 3.12 worker](head_worker/README.md#install-the-worker) and restart the app. Select **Add clothes** or drop a photo on the mirror. Use one garment per image against a plain background.
+- **Build your face and hair.** On an Apple silicon Mac, [set up FLAME + FLUX](head_worker/README.md#flame--flux). Allow about 4.6 GB of disk space for the image model alone. Open **Edit avatar → Face · FLAME + FLUX**. If the setup message is still visible, select **Check again**.
 
-## Privacy and setup
+Take three photos in even light. Face the camera for the first, then turn your head about 30° to the left and right for the other two. Keep your hair, chin and neck in frame. Select **Build avatar** and allow several minutes.
 
-The browser processes live movement, full-body photos and local GLB previews. Face and garment uploads go to the server running the mirror. Guest builds are temporary in the interface. Some generated files can stay on the host. **Keep the guest upload routes private.** See [storage and retention](head_worker/README.md#jobs-and-privacy).
+## Privacy and limits
 
-Optional signed-in features can send garment cutouts, an outfit image or microphone audio to OpenAI. Optional voice playback sends stylist text to ElevenLabs. See the [API guide](server/README.md) and [example settings](.env.example) before enabling them.
+The mirror is a visual guide. Fabric movement, hair volume and hidden surfaces are estimates. Clothes can overlap in extreme poses. Generated heads turn with the body and keep a fixed expression.
 
-## Development
+Live movement, full-body photos and `.glb` previews stay in the browser. Face and garment uploads go to the server running the mirror. Generated files can stay on that computer after a guest session. **Keep guest upload routes private.** See [storage and retention](head_worker/README.md#jobs-and-privacy).
 
-| Component | Role | Local port |
-| --- | --- | --- |
-| [React + Three.js](web/README.md) | Mirror, wardrobe, camera and motion replay | 5173 |
-| [Node.js + SQLite](server/README.md) | Accounts, saved wardrobes and build requests | 8787 |
-| [Python worker](head_worker/README.md) | [FLAME + FLUX](docs/head-scripts.md) and 3D garments | 7788 |
+Optional signed-in features can send garment cutouts, outfit images or microphone audio to OpenAI. Optional voice playback sends stylist text to ElevenLabs. See the [API guide](server/README.md) before enabling them.
+
+<details>
+<summary>Developer guides and checks</summary>
+
+[Web app](web/README.md) · [Server](server/README.md) · [Python worker](head_worker/README.md) · [Head scripts](docs/head-scripts.md)
 
 ```sh
 npm run typecheck --prefix server
@@ -70,6 +75,8 @@ npm run build --prefix web
 .venv/bin/python -m unittest discover -s head_worker
 ```
 
+</details>
+
 ## Licenses
 
-Supergeil’s original source code is [MIT licensed](LICENSE). Third-party assets and model files have separate terms. Check [FLAME 2023 Open](https://flame.is.tue.mpg.de/modellicense.html), [FLUX.2 Klein](https://huggingface.co/mflux-community/flux2-klein-4b-mflux-q4) and the [landmark mapping source](https://github.com/Zielon/metrical-tracker/blob/c2a517244759d7eeaa0e84893d6748e75293f81a/LICENSE). **The mapping repository lists non-commercial research terms.** Check permission before commercial use. For heads saved with earlier releases, also check the terms of the model that produced them, including [Hunyuan3D-2mini](https://huggingface.co/tencent/Hunyuan3D-2mini/blob/main/LICENSE) where applicable.
+Supergeil’s original source code is [MIT licensed](LICENSE). Third-party models have separate terms. Check [FLAME 2023 Open](https://flame.is.tue.mpg.de/modellicense.html), [FLUX.2 Klein](https://huggingface.co/mflux-community/flux2-klein-4b-mflux-q4), [Hunyuan3D-2mini](https://huggingface.co/tencent/Hunyuan3D-2mini/blob/main/LICENSE) (earlier heads) and the [landmark mapping source](https://github.com/Zielon/metrical-tracker/blob/c2a517244759d7eeaa0e84893d6748e75293f81a/LICENSE). **The mapping repository lists non-commercial research terms.** Check permission before commercial use.
