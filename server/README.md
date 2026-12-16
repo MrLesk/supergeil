@@ -17,14 +17,7 @@ Use Node.js 24 or newer. The local demo starts without an `.env` file or API key
 value is missing, the website hides sign-in and private API routes reject every token. To enable
 accounts, set both values in `.env` using [the example](../.env.example) and restart both services.
 
-For local 3D builds on macOS or Linux, install Python 3.12 and run these setup commands once in
-the repository root. The last command downloads and checks the two MediaPipe models.
-
-```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python head_worker/setup_models.py
-```
+For garment uploads, [install the Python worker](../head_worker/README.md#install-the-worker) on macOS or Linux. For new heads, [set up FLAME + FLUX](../head_worker/README.md#flame--flux) on an Apple silicon Mac.
 
 Then start the API. Node runs the TypeScript files directly.
 
@@ -121,7 +114,7 @@ The demo studio has no account, so it cannot save clothes.
 ## The 3D head
 
 A signed-in user builds a 3D head from face photos. `src/avatarRoutes.ts` passes the photos to the Python worker
-in [`../head_worker/`](../head_worker/README.md), and the website asks about twice a second how far the build is.
+in [`../head_worker/`](../head_worker/README.md), and the website polls for progress less often during the longer FLUX stages.
 The worker processes the photos locally. Once the browser checks a completed build, the server saves
 the signed-in user's head in the database and removes the temporary 3D file. Starting another build
 prevents an older status request from replacing the newer head.
@@ -140,13 +133,15 @@ The calls of a build, for a signed-in user. A visitor of the demo studio uses th
 
 | Call | Answer |
 | --- | --- |
-| `POST /api/avatar/face` with one to three photos named `front`, `left` and `right` or six [studio PNGs](../head_worker/README.md#4k-studio-head) under the repeated `studio` field | Starts a build from a `multipart/form-data` body up to 40 MiB. Status 202 and `{ "jobId": "…", "status": "queued", "step": 0, "message": "…" }`. |
-| `GET /api/avatar/jobs/:jobId` | How far the build is: `status`, `step` and `message`. From step 1 on also `normalizedFaceUrls`. When the status is `ready`, the answer has `avatar` with `headUrl` and `neckSkinHex`. |
-| `GET /api/avatar/jobs/:jobId/faces/:angle` | A local preview of one face photo. `:angle` is `front`, `left` or `right`. |
+| `GET /api/avatar/availability` | Returns `{ "available": true }` when the worker reports that the FLAME + FLUX setup is ready. |
+| `POST /api/avatar/face` | Send one file for each of `front`, `left` and `right` in a multipart form up to 40 MiB. Returns 202 with a job ID, 400 for an incomplete or extra set, or 503 if FLAME + FLUX is unavailable. |
+| `GET /api/avatar/jobs/:jobId` | Check `status`, `step`, `message`, optional `normalizedFaceUrls` and `preview`. A ready result has an `avatar` with `headUrl` and `neckSkinHex`. |
+| `GET /api/avatar/jobs/:jobId/faces/:angle` | Preview the `front`, `left` or `right` cutout. |
+| `GET /api/avatar/jobs/:jobId/preview.glb` | Fetch the current 3D preview if the job is refining hair. |
 
-The local editor checks `GET /api/demo/avatar/studio` for two independent flags. `available` enables the six-view studio build. `flux` enables [FLAME + FLUX](../head_worker/README.md#flame--flux). For FLUX, send `flux=true` with exactly one file each for `front`, `left` and `right`. Omit this field for a standard build. A studio set cannot be combined with either photo method. Only the three face previews are available while building. Intermediate views stay in the private job folder and are removed with the uploads.
+The editor checks availability before asking for photos. The server verifies it again before writing any files. Intermediate views stay in the job folder and are removed with the uploads.
 
-When a signed-in user reloads the app, `GET /api/avatar` can also return `pending` with the latest uncollected `jobId` and its `flux` flag. The browser resumes polling that account's job and keeps the previous avatar if the build failed. Guests should keep the tab open.
+When a signed-in user reloads, `GET /api/avatar` can include `pending` with the latest uncollected `jobId`. The browser resumes polling that account’s job and keeps the previous avatar if the build failed. Guests should keep the tab open.
 
 ## 3D clothes
 

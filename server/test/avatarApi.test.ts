@@ -53,7 +53,7 @@ before(async () => {
   const workerServer = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ studio: true, flux: supportsFlux, modelLoaded: true }));
+      res.end(JSON.stringify({ flux: supportsFlux, modelLoaded: true }));
       return;
     }
     if (req.method === 'POST' && req.url === '/jobs/head') {
@@ -159,10 +159,9 @@ test('gives the head of a demo studio build only to the browser that knows the j
   assert.equal((await fetch(baseUrl + '/api/demo/avatar')).status, 404);
 });
 
-test('requires a complete set for FLUX and sends the chosen builder to the worker', async () => {
+test('only accepts three distinct photo slots and always requests FLAME + FLUX', async () => {
   const submit = (body: FormData) => fetch(baseUrl + '/api/demo/avatar/face', { method: 'POST', body });
   const body = new FormData();
-  body.set('flux', 'true');
   for (const role of ['front', 'left', 'right']) {
     body.set(role, new Blob([role], { type: 'image/png' }), role + '.png');
     if (role !== 'right') assert.equal((await submit(body)).status, 400);
@@ -184,31 +183,36 @@ test('requires a complete set for FLUX and sends the chosen builder to the worke
   assert.equal((await submit(body)).status, 400);
 });
 
-test('offers a local studio build and stages each named cutout in its own camera slot', async () => {
-  const info = await fetch(baseUrl + '/api/demo/avatar/studio');
-  assert.deepEqual(await info.json(), { available: true, flux: true });
-  const views = ['back_normalized', 'left_normalized', 'profile_right_90', 'right_normalized', 'profile_left_90', 'front_normalized'];
+test('shows only face availability and never dispatches another builder', async () => {
+  const availability = () => fetch(baseUrl + '/api/demo/avatar/availability');
+  assert.deepEqual(await (await availability()).json(), { available: true });
+  assert.equal((await fetch(baseUrl + '/api/avatar/availability')).status, 401);
+  const headers = { Authorization: 'Bearer ' + await tokenFor(ANNA) };
+  const signedIn = await fetch(baseUrl + '/api/avatar/availability', { headers });
+  assert.deepEqual(await signedIn.json(), { available: true });
+  assert.equal((await fetch(baseUrl + '/api/demo/avatar/studio')).status, 404);
+
   const submit = (body: FormData) => fetch(baseUrl + '/api/demo/avatar/face', { method: 'POST', body });
+  const count = workerJobs.size;
+  const old = new FormData();
+  for (let i = 0; i < 6; i++) old.append('studio', new Blob(['image']), i + '.png');
+  assert.equal((await submit(old)).status, 400);
+
   const body = new FormData();
-  for (const role of views) {
-    body.append('studio', new Blob([role], { type: 'image/png' }), `selfie_${role}.png`);
-  }
-  const result = await submit(body);
-  assert.equal(result.status, 202);
-  const { jobId } = await result.json() as { jobId: string };
-  const dir = workerJobs.get(jobId)!.userDir;
-  for (const role of views) {
-    const camera = role.replace(/_(normalized|90)$/, '');
-    assert.equal(readFileSync(join(dir, 'uploads', `raw_${camera}.png`), 'utf8'), role);
-  }
-  body.append('front', new Blob(['phone']), 'selfie.jpg');
+  for (const angle of FACE_ANGLES) body.set(angle, new Blob([angle]), angle + '.jpg');
+  body.set('flux', 'false');
   assert.equal((await submit(body)).status, 400);
-  const partial = new FormData();
-  const files = body.getAll('studio');
-  for (const file of files.slice(1)) partial.append('studio', file);
-  assert.equal((await submit(partial)).status, 400);
-  partial.append('studio', files[1]);
-  assert.equal((await submit(partial)).status, 400);
+  body.delete('flux');
+  try {
+    supportsFlux = false;
+    assert.deepEqual(await (await availability()).json(), { available: false });
+    assert.equal((await submit(body)).status, 503);
+    assert.equal(workerJobs.size, count);
+  } finally {
+    supportsFlux = true;
+  }
+  body.set('flux', 'true');
+  assert.equal((await submit(body)).status, 202);
 });
 
 test('isolates user head builds, persists in SQLite, and streams the user GLB', async () => {
@@ -278,10 +282,9 @@ test('isolates user head builds, persists in SQLite, and streams the user GLB', 
 const FACE_ANGLES = ['front', 'left', 'right'];
 
 /** Starts a head build. Leave the token out for the demo studio. */
-async function startBuild(token: string | null, flux = false): Promise<string> {
+async function startBuild(token: string | null): Promise<string> {
   const form = new FormData();
-  if (flux) form.set('flux', 'true');
-  for (const role of flux ? FACE_ANGLES : ['front']) {
+  for (const role of FACE_ANGLES) {
     form.append(role, new Blob(['jpeg-' + role], { type: 'image/jpeg' }), role + '.jpg');
   }
   const response = await fetch(baseUrl + (token ? '/api/avatar/face' : '/api/demo/avatar/face'), {
@@ -318,7 +321,7 @@ test('only the current FLUX job can preview a head and only the final head is sa
   const saved = () => fetch(baseUrl + '/api/avatar/head.glb', { headers }).then(response => response.text());
   const previous = await saved();
   for (const demo of [false, true]) {
-    const jobId = await startBuild(demo ? null : token, true);
+    const jobId = await startBuild(demo ? null : token);
     const path = (demo ? '/api/demo/avatar/jobs/' : '/api/avatar/jobs/') + jobId;
     const init = demo ? {} : { headers };
     const poll = async () => (await (await fetch(baseUrl + path, init)).json()) as JobAnswer;
@@ -404,9 +407,9 @@ test('keeps build ownership across restarts and prevents older polls replacing a
   await restartApi();
   const pending = async (token: string) => {
     const reply = await fetch(baseUrl + '/api/avatar', { headers: { Authorization: 'Bearer ' + token } });
-    return (await reply.json() as { pending?: { jobId: string; flux: boolean } }).pending;
+    return (await reply.json() as { pending?: { jobId: string } }).pending;
   };
-  assert.deepEqual(await pending(token), { jobId: current, flux: false });
+  assert.deepEqual(await pending(token), { jobId: current });
   assert.equal(await pending(await tokenFor(BEN)), undefined);
   assert.equal((await fetch(`${baseUrl}/api/demo/avatar/jobs/${current}`)).status, 404);
   assert.equal((await poll(demo)).status, 404);
@@ -436,12 +439,11 @@ test('a signed-in FLUX build can reconnect, and a failure leaves the previous he
   const headers = { Authorization: 'Bearer ' + token };
   const poll = (id: string) => fetch(`${baseUrl}/api/avatar/jobs/${id}`, { headers });
   const metadata = async () => (await fetch(baseUrl + '/api/avatar', { headers })).json() as
-    Promise<{ pending?: { jobId: string; flux: boolean }; avatar: unknown }>;
+    Promise<{ pending?: { jobId: string }; avatar: unknown }>;
   await poll(await startBuild(token));
   const before = await metadata();
   assert.ok(before.avatar);
   const body = new FormData();
-  body.set('flux', 'true');
   for (const role of ['front', 'left', 'right']) body.set(role, new Blob([role]), role + '.jpg');
   const submit = () => fetch(baseUrl + '/api/avatar/face', { method: 'POST', headers, body });
   // An older worker must never silently substitute the standard pipeline.
@@ -457,7 +459,7 @@ test('a signed-in FLUX build can reconnect, and a failure leaves the previous he
   const { jobId } = await response.json() as { jobId: string };
   playWorkerStep(jobId, 2);
   await restartApi();
-  assert.deepEqual((await metadata()).pending, { jobId, flux: true });
+  assert.deepEqual((await metadata()).pending, { jobId });
   const job = workerJobs.get(jobId)!;
   workerJobs.set(jobId, { ...job, status: 'failed', errorCode: 'flux_failed', result: null });
   const failed = await (await poll(jobId)).text();

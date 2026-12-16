@@ -41,10 +41,14 @@ class JobQueueTests(unittest.TestCase):
     def head(self):
         job_id = str(uuid4())
         folder = self.root / "avatars" / "demo" / job_id
-        photo = folder / "uploads" / "raw_front.jpg"
-        photo.parent.mkdir(parents=True)
-        photo.write_bytes(b"photo")
-        return {"jobId": job_id, "userDir": str(folder), "faces": {"front": str(photo)}}
+        uploads = folder / "uploads"
+        uploads.mkdir(parents=True)
+        faces = {}
+        for role in ("front", "left", "right"):
+            path = uploads / f"raw_{role}.jpg"
+            path.write_bytes(b"photo")
+            faces[role] = str(path)
+        return {"jobId": job_id, "userDir": str(folder), "faces": faces}
 
     def garment(self):
         job_id = str(uuid4())
@@ -54,31 +58,23 @@ class JobQueueTests(unittest.TestCase):
         photo.write_bytes(b"photo")
         return {"jobId": job_id, "workDir": str(folder), "imagePath": str(photo)}
 
-    def flux_head(self):
-        job = {**self.head(), "flux": True}
-        uploads = Path(job["userDir"]) / "uploads"
-        for role in ("left", "right"):
-            path = uploads / f"raw_{role}.jpg"
-            path.write_bytes(b"photo")
-            job["faces"][role] = str(path)
-        return job
-
     def test_flux_requires_three_views_and_survives_queue_restart(self):
-        job = self.flux_head()
+        job = self.head()
         with self.assertRaises(ValueError):
-            self.queue.submit("head", {**self.head(), "flux": True})
-        with self.assertRaises(ValueError):
-            self.queue.submit("head", {**job, "flux": "false"})
+            self.queue.submit("head", {**job, "faces": {"front": job["faces"]["front"]}})
+        for disabled in (False, "false", 1):
+            with self.assertRaises(ValueError):
+                self.queue.submit("head", {**job, "flux": disabled})
         self.queue.submit("head", job)
         self.restart()
         build = Mock(wraps=self.queue.handlers["head"])
         with patch.dict(self.queue.handlers, head=build):
             self.assertTrue(self.queue.run_next())
-        build.assert_called_once_with(job["jobId"], Path(job["userDir"]), job["faces"], True)
+        build.assert_called_once_with(job["jobId"], Path(job["userDir"]), job["faces"])
         self.assertFalse((Path(job["userDir"]) / "uploads").exists())
 
     def test_interrupted_flux_build_removes_its_private_guides(self):
-        job = self.flux_head()
+        job = self.head()
         uploads = Path(job["userDir"]) / "uploads"
         self.queue.submit("head", job)
         self.queue.update(job["jobId"], status="running", step=2)
@@ -89,22 +85,18 @@ class JobQueueTests(unittest.TestCase):
         self.assertFalse(uploads.exists())
         self.assertEqual(self.queue.get(job["jobId"])["errorCode"], "interrupted")
 
-    def test_six_views_must_stay_together_and_interrupted_studio_data_is_removed(self):
+    def test_extra_views_are_rejected(self):
+        job = self.head()
+        for role in ("profile_left", "profile_right", "back"):
+            path = Path(job["userDir"]) / "uploads" / f"raw_{role}.png"
+            path.write_bytes(b"extra")
+            job["faces"][role] = str(path)
+            with self.assertRaises(ValueError):
+                self.queue.submit("head", job)
+
+    def test_interrupted_legacy_jobs_still_clear_private_files(self):
         job = self.head()
         uploads = Path(job["userDir"]) / "uploads"
-        Path(job["faces"].pop("front")).unlink()
-        for role in ("front", "left", "right", "profile_left", "profile_right", "back"):
-            path = uploads / f"raw_{role}.png"
-            path.write_bytes(b"cutout")
-            job["faces"][role] = str(path)
-        incomplete = dict(job["faces"])
-        with self.assertRaises(ValueError):
-            self.queue.submit("head", {**job, "flux": True})
-        del incomplete["back"]
-        with self.assertRaises(ValueError):
-            self.queue.submit("head", {**job, "faces": incomplete})
-        with self.assertRaises(ValueError):
-            self.queue.submit("head", {**job, "faces": {**job["faces"], "back": incomplete["front"]}})
         self.queue.submit("head", job)
         self.queue.update(job["jobId"], status="running")
         stage = uploads / "studio-temp"

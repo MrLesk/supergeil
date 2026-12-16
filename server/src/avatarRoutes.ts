@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, Request, Response } from 'express';
-import { matchStudioViews, type StudioRole } from '../../shared/studioViews.ts';
 import type { ForSignedInUser } from './auth.ts';
 import { readMultipartForm, sendBytes, UploadError } from './binaryHttp.ts';
 import { AVATARS_DIR, HEAD_WORKER_URL } from './config.ts';
@@ -36,7 +35,7 @@ function userFolderName(userId: string): string {
 
 /**
  * Where the head worker saves the normalized photo of one face angle: in the owner's folder, under this name
- * (head_worker/head_pipeline.py). The worker writes all three photos during its first step.
+ * (head_worker/flux_head.py). The worker writes all three photos during its first step.
  */
 function normalizedFaceFile(workDir: string, angle: FaceAngle): string {
   return join(workDir, `selfie_${angle}_normalized.png`);
@@ -50,11 +49,8 @@ const BUILD_ERRORS = new Map([
   ['face_too_small', 'Move closer so your face fills more of the photo.'],
   ['need_front', 'Include a clear photo looking toward the camera.'],
   ['missing_models', 'The local face models are missing. See the worker setup guide.'],
-  ['studio_views', 'Use six square, transparent studio PNGs. The three face views must have the same size.'],
-  ['studio_missing', 'The studio tools are missing. Check the local worker setup.'],
-  ['studio_failed', 'The studio build failed. Check that the six views match and show the whole head.'],
   ['flux_views', 'Choose one front photo and both three-quarter views for FLAME + FLUX.'],
-  ['flux_missing', 'FLAME + FLUX is unavailable. Check the local models or use Standard.'],
+  ['flux_missing', 'FLAME + FLUX is unavailable. Check the local worker and models, then try again.'],
   ['flux_failed', 'FLAME + FLUX could not finish. Use three clear views with the whole head and neck visible.'],
   ['interrupted', 'The worker restarted during your build. Please upload your photos again.'],
 ]);
@@ -89,53 +85,37 @@ function streamFile(filePath: string, contentType: string, response: Response): 
   createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
 }
 
-/** Shared limit for both phone photos and prepared studio views. */
 const MAX_FACE_UPLOAD_BYTES = 40 * 1024 * 1024;
 
-type UploadPaths = Partial<Record<StudioRole, string>>;
-type HeadRequest = { faces: UploadPaths; flux: boolean };
+type FaceSet<T> = Record<FaceAngle, T>;
 
-/** Saves the uploaded face photos in uploadDir and returns their paths. Throws an UploadError for a bad upload. */
-async function parseUploadedFaceFiles(request: Request, uploadDir: string): Promise<HeadRequest> {
+/** Validate the whole form before touching disk. Older FLUX clients also send flux=true. */
+async function readFacePhotos(request: Request): Promise<FaceSet<File>> {
   const form = await readMultipartForm(request, MAX_FACE_UPLOAD_BYTES);
-  const flux = form.has('flux');
-  if (flux && (form.get('flux') !== 'true' || form.getAll('flux').length !== 1 || form.has('studio') ||
-      FACE_ANGLES.some(angle => {
-        const files = form.getAll(angle);
-        return files.length !== 1 || !(files[0] instanceof File) || !files[0].size;
-      }))) {
-    throw new UploadError(400, BUILD_ERRORS.get('flux_views')!);
+  const invalid = () => new UploadError(400, BUILD_ERRORS.get('flux_views')!);
+  if (form.has('flux')) {
+    if (form.getAll('flux').length !== 1 || form.get('flux') !== 'true') throw invalid();
+    form.delete('flux');
   }
-  mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
+  if ([...form.keys()].length !== FACE_ANGLES.length) throw invalid();
+  const photo = (angle: FaceAngle) => {
+    const file = form.get(angle);
+    if (!(file instanceof File) || !file.size) throw invalid();
+    return file;
+  };
+  return { front: photo('front'), left: photo('left'), right: photo('right') };
+}
 
-  const saved: UploadPaths = {};
-  if (form.has('studio')) {
-    const files = form.getAll('studio');
-    const views = files.every(file => file instanceof File) && matchStudioViews(files);
-    if (!views || FACE_ANGLES.some(angle => form.has(angle))) {
-      throw new UploadError(400, 'Choose only the six named Supergeil studio PNGs.');
-    }
-    for (const role of Object.keys(views) as StudioRole[]) {
-      const target = join(uploadDir, `raw_${role}.png`);
-      writeFileSync(target, Buffer.from(await views[role].arrayBuffer()), { mode: 0o600 });
-      saved[role] = target;
-    }
-    return { faces: saved, flux };
-  }
+async function saveFacePhotos(photos: FaceSet<File>, uploadDir: string): Promise<FaceSet<string>> {
+  mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
+  const paths = {} as FaceSet<string>;
   for (const angle of FACE_ANGLES) {
-    const entry = form.get(angle);
-    if (entry instanceof File && entry.size > 0) {
-      const ext = entry.type === 'image/png' ? '.png' : '.jpg';
-      const target = join(uploadDir, `raw_${angle}${ext}`);
-      const buf = Buffer.from(await entry.arrayBuffer());
-      writeFileSync(target, buf);
-      saved[angle] = target;
-    }
+    const file = photos[angle];
+    const ext = file.type === 'image/png' ? '.png' : '.jpg';
+    paths[angle] = join(uploadDir, `raw_${angle}${ext}`);
+    writeFileSync(paths[angle], Buffer.from(await file.arrayBuffer()), { mode: 0o600 });
   }
-  if (!saved.front && !saved.left && !saved.right) {
-    throw new UploadError(400, 'Attach at least one face photo (front, left, or right).');
-  }
-  return { faces: saved, flux };
+  return paths;
 }
 
 export function registerAvatarRoutes(
@@ -146,11 +126,15 @@ export function registerAvatarRoutes(
 ): void {
   const avatarsDir = options.avatarsDir ?? AVATARS_DIR;
   const workerUrl = options.workerUrl ?? HEAD_WORKER_URL;
-  async function capabilities() {
+  async function headAvailable() {
     const health = await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(1500), redirect: 'error' })
-      .then(reply => reply.ok ? reply.json() as Promise<{ studio?: boolean; flux?: boolean }> : null)
+      .then(reply => reply.ok ? reply.json() as Promise<{ flux?: boolean }> : null)
       .catch(() => null);
-    return { available: health?.studio === true, flux: health?.flux === true };
+    return health?.flux === true;
+  }
+
+  async function sendAvailability(response: Response) {
+    response.set('Cache-Control', 'no-store').json({ available: await headAvailable() });
   }
 
   // Every job gets an isolated folder. Only the authenticated user's hash or the demo
@@ -182,13 +166,11 @@ export function registerAvatarRoutes(
     const jobId = randomUUID();
     const workDir = jobWorkDir(ownerKey, jobId);
     const uploadDir = join(workDir, 'uploads');
-    let upload: HeadRequest;
+    let faces: FaceSet<string>;
     try {
-      upload = await parseUploadedFaceFiles(request, uploadDir);
-      // Older workers would silently treat three FLUX views as a standard build.
-      if (upload.flux && !(await capabilities()).flux) {
-        throw new UploadError(503, BUILD_ERRORS.get('flux_missing')!);
-      }
+      const photos = await readFacePhotos(request);
+      if (!await headAvailable()) throw new UploadError(503, BUILD_ERRORS.get('flux_missing')!);
+      faces = await saveFacePhotos(photos, uploadDir);
     } catch (error: unknown) {
       rmSync(workDir, { recursive: true, force: true });
       const status = error instanceof UploadError ? error.status : 400;
@@ -201,7 +183,8 @@ export function registerAvatarRoutes(
       workerResponse = await fetch(`${workerUrl}/jobs/head`, {
         method: 'POST', signal: AbortSignal.timeout(10_000), redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jobId, userDir: workDir, ...upload }),
+        // Protocol 2 workers need this explicit flag to select FLAME + FLUX.
+        body: JSON.stringify({ jobId, userDir: workDir, faces, flux: true }),
       });
     } catch {
       rmSync(uploadDir, { recursive: true, force: true });
@@ -216,7 +199,7 @@ export function registerAvatarRoutes(
     }
 
     const payload = (await workerResponse.json()) as WorkerJobResponse;
-    writeFileSync(join(workDir, 'submitted'), upload.flux ? 'flux' : '');
+    writeFileSync(join(workDir, 'submitted'), 'flux');
     if (ownerKey !== null) writeFileSync(currentBuild(ownerKey), jobId);
     response.status(202).json({
       jobId,
@@ -347,9 +330,7 @@ export function registerAvatarRoutes(
     // again. The ordinary poll route still checks ownership and supersession.
     const marker = currentBuild(user.userId);
     const jobId = existsSync(marker) ? readFileSync(marker, 'utf8') : '';
-    const pending = ownsJob(user.userId, jobId)
-      ? { jobId, flux: readFileSync(join(jobWorkDir(user.userId, jobId), 'submitted'), 'utf8') === 'flux' }
-      : undefined;
+    const pending = ownsJob(user.userId, jobId) ? { jobId } : undefined;
     response.json({
       pending,
       avatar: stored ? {
@@ -368,6 +349,7 @@ export function registerAvatarRoutes(
     sendBytes(response, headGlb, GLB_CONTENT_TYPE);
   }));
 
+  app.get('/api/avatar/availability', forSignedInUser((_user, _request, response) => sendAvailability(response)));
   app.post('/api/avatar/face', forSignedInUser((user, request, response) => startJobForOwner(user.userId, request, response)));
 
   app.get('/api/avatar/jobs/:jobId', forSignedInUser((user, request, response) => {
@@ -384,12 +366,7 @@ export function registerAvatarRoutes(
   }));
 
   // --- Local Demo Studio endpoints (used only when visiting without signing in) ---
-  // A visitor can build a head from their own photos and gets it for the current visit. The server has no saved and
-  // no ready-made demo head: a visitor who has built nothing sees the plain mannequin head.
-  // The local editor only offers optional builders installed on this machine.
-  app.get('/api/demo/avatar/studio', async (_request, response) => {
-    response.json(await capabilities());
-  });
+  app.get('/api/demo/avatar/availability', (_request, response) => sendAvailability(response));
 
   app.post('/api/demo/avatar/face', (request, response) => startJobForOwner(null, request, response));
 

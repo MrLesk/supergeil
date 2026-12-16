@@ -6,12 +6,13 @@ import { BackdropPicker } from '../components/overlay/BackdropPicker';
 import { Sheet } from '../components/overlay/Sheet';
 import type { BodyProfile } from '../services/bodyProfile';
 import type { AvatarFiles, FacePhotos, Mood, Photo } from '../types';
-import { AvatarCapture, hasPhotos, toAvatarFiles } from './AvatarCapture';
+import { AvatarCapture } from './AvatarCapture';
+import { avatarFiles } from './avatarFiles';
 import { BodyDetailsForm, EMPTY_BODY_DETAILS, toBodyProfile } from './BodyDetailsForm';
 
 const STEPS = [
   { title: 'Set your size.', description: 'Gender, height and weight shape your mannequin.' },
-  { title: 'Build your avatar.', description: 'Add a front photo, a full-body photo or both. You can update them later.' },
+  { title: 'Build your avatar.', description: 'Personalize your face or body now, or come back to this in Edit avatar.' },
   { title: 'Pick your backdrop.', description: 'Change it any time, right on the mirror.' },
 ];
 const BODY_STEP = 0;
@@ -29,6 +30,7 @@ export interface SetupResult {
 interface OnboardingProps {
   /** A signed-in user starts at the body step. A visitor starts at the sign-in step. */
   signedIn: boolean;
+  getIdToken: () => Promise<string>;
   /** Why the last sign-in failed, or null. Shown on the sign-in step. */
   signInError: string | null;
   /** The backdrop that is selected when the wizard opens. */
@@ -47,7 +49,7 @@ interface OnboardingProps {
 }
 
 /** Keep the mirror visible until sign-in. New accounts then set up their model in three steps. */
-export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnterDemo, onOpenCritics, onDone }: OnboardingProps) {
+export function Onboarding({ signedIn, getIdToken, signInError, initialMood, onSignIn, onEnterDemo, onOpenCritics, onDone }: OnboardingProps) {
   const [step, setStep] = useState(BODY_STEP);
   const [leavingForAuth0, setLeavingForAuth0] = useState(false);
   const [bodyDetails, setBodyDetails] = useState(EMPTY_BODY_DETAILS);
@@ -59,6 +61,8 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
 
   // Null while the body step is not filled in correctly.
   const bodyProfile = toBodyProfile(bodyDetails);
+  const files = avatarFiles(face, body);
+  const hasPhotos = files?.face || files?.body;
 
   const signIn = () => {
     setLeavingForAuth0(true);
@@ -86,7 +90,7 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
     setSaving(true);
     setSaveError(null);
     // On success the parent closes the wizard. Only a failure comes back here.
-    onDone({ bodyProfile, mood, avatarFiles: hasPhotos(face, body) ? toAvatarFiles(face, body) : null }).catch((error: unknown) => {
+    onDone({ bodyProfile, mood, avatarFiles: hasPhotos ? files : null }).catch((error: unknown) => {
       setSaving(false);
       setSaveError(error instanceof Error ? error.message : 'Try again.');
     });
@@ -112,7 +116,7 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
         {/* The key restarts the entry animation on every step. */}
         <div className="kit-onb__step" key={step}>
           {step === BODY_STEP ? <BodyDetailsForm value={bodyDetails} onChange={setBodyDetails} />
-            : step === AVATAR_STEP ? <AvatarCapture face={face} setFace={setFace} body={body} setBody={setBody} />
+            : step === AVATAR_STEP ? <AvatarCapture getIdToken={getIdToken} face={face} setFace={setFace} body={body} setBody={setBody} />
             : <BackdropPicker size="lg" value={mood} onChange={setMood} />}
           <div className="kit-onb__actions">
             {step === BODY_STEP ? (
@@ -120,8 +124,12 @@ export function Onboarding({ signedIn, signInError, initialMood, onSignIn, onEnt
               <Button size="lg" block disabled={!bodyProfile} onClick={() => setStep(AVATAR_STEP)}>Continue</Button>
             ) : step === AVATAR_STEP ? (
               <>
-                <Button size="lg" block disabled={!hasPhotos(face, body)} onClick={() => setStep(BACKDROP_STEP)}>Continue</Button>
-                <TextButton tone="quiet" onClick={() => setStep(BACKDROP_STEP)}>Skip for now</TextButton>
+                <Button size="lg" block disabled={!hasPhotos} onClick={() => setStep(BACKDROP_STEP)}>Continue</Button>
+                <TextButton tone="quiet" onClick={() => {
+                  setFace({});
+                  setBody(null);
+                  setStep(BACKDROP_STEP);
+                }}>Skip for now</TextButton>
               </>
             ) : (
               <>

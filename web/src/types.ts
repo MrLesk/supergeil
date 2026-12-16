@@ -135,8 +135,8 @@ export type FaceAngle = 'front' | 'left' | 'right';
 /** The face photos picked so far. A missing angle is simply not in the object. */
 export type FacePhotos = Partial<Record<FaceAngle, Photo>>;
 
-/** The FLUX option uses all three face angles. Body measurements are independent. */
+/** A new face needs all three angles. Body measurements are independent. */
 export interface AvatarFiles {
-  face: Partial<Record<FaceAngle, File>> & { studio?: File[]; flux?: boolean };
+  face?: Record<FaceAngle, File>;
   body?: File;
 }

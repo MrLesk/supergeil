@@ -194,43 +194,26 @@ def fit_head(vertices, faces, basis, photos):
     return fitted, views
 
 
-def glb(vertices, faces, uv, image, *, normals=None, face_only=False, hair=None, blend_seams=False):
-    material = PBRMaterial(baseColorTexture=image, roughnessFactor=0.92, metallicFactor=0, doubleSided=face_only)
+def glb(vertices, faces, uv, image, *, normals=None, hair=None, blend_seams=False):
+    material = PBRMaterial(baseColorTexture=image, roughnessFactor=0.92, metallicFactor=0, doubleSided=False)
     mesh = trimesh.Trimesh(
         vertices=vertices, faces=faces, vertex_normals=normals, process=False,
         visual=TextureVisuals(uv=uv, material=material),
     )
     scene = trimesh.Scene()
-    scene.add_geometry(mesh, geom_name="MediaPipe face surface" if face_only else "FLAME 2023 Open head")
+    scene.add_geometry(mesh, geom_name="FLAME 2023 Open head")
     if hair is not None:
-        photo_hair = hair.metadata.get("source") == "photos"
-        scene.add_geometry(hair, geom_name="Hair from photos" if photo_hair else "Layered brown curls")
-    if not face_only:
-        scene.metadata.update({
-            "headModel": "FLAME 2023 Open, Li, Bolkart, Black, Li and Romero, Max Planck Institute for Intelligent Systems",
-            "modelTerms": "https://flame.is.tue.mpg.de/modellicense.html",
-            "changes": "Shape fitted to portrait landmarks and textured from the supplied photos",
-        })
-        if blend_seams:
-            scene.metadata["changes"] += ", with blended skin transitions"
-        if hair is not None:
-            scene.metadata["changes"] += ", with hair fitted from photos" if photo_hair else ", and a separate procedural hairstyle"
+        scene.add_geometry(hair, geom_name="Hair from photos")
+    scene.metadata.update({
+        "headModel": "FLAME 2023 Open, Li, Bolkart, Black, Li and Romero, Max Planck Institute for Intelligent Systems",
+        "modelTerms": "https://flame.is.tue.mpg.de/modellicense.html",
+        "changes": "Shape fitted to portrait landmarks and textured from the supplied photos",
+    })
+    if blend_seams:
+        scene.metadata["changes"] += ", with blended skin transitions"
+    if hair is not None:
+        scene.metadata["changes"] += ", with hair fitted from photos"
     return trimesh.exchange.gltf.export_glb(scene)
-
-
-def face_preview(photo):
-    # Each three consecutive directed edges in the official tessellation form a triangle.
-    edges = FaceLandmarksConnections.FACE_LANDMARKS_TESSELATION
-    faces = np.array([edge.start for edge in edges]).reshape(-1, 3)
-    points = photo.points[:468]
-    vertices = (points - points.mean(axis=0)) * [1, -1, -1]
-    vertices *= 0.16 / np.ptp(vertices[:, 0])
-    triangle = vertices[faces]
-    if np.median(np.cross(triangle[:, 1] - triangle[:, 0], triangle[:, 2] - triangle[:, 0])[:, 2]) < 0:
-        faces = faces[:, [0, 2, 1]]
-    uv = points[:, :2] / [photo.image.width, photo.image.height]
-    uv[:, 1] = 1 - uv[:, 1]
-    return glb(vertices, faces, uv, photo.image, face_only=True)
 
 
 def photo_mask(photo, *, inset=0, feather=0.05):

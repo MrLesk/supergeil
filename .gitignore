@@ -29,6 +29,6 @@ desktop.ini
 # Local test photos for the head build and the clothes build. The selfies show a real person, and this repository is public.
 /selfie_*
 /hoodie.png
-# Photos and results of the head experiments. They show real people. Only scripts from that folder are committed.
-/experiments/head_lab/out/
-/experiments/head_lab/person2/
+# Keep private outputs from retired head experiments out of Git.
+/experiments/head_lab/
+/experiments/sharp-head/

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { Button } from '../components/core/Button';
 import { Eyebrow } from '../components/core/Eyebrow';
 import { TextButton } from '../components/core/TextButton';
 import { StatusCaption } from '../components/mirror/StatusCaption';
 import { UploadSlot } from '../components/overlay/UploadSlot';
-import type { AvatarFiles, FaceAngle, FacePhotos, Photo } from '../types';
+import { headAvailable } from '../services/avatar';
+import type { FaceAngle, FacePhotos, Photo } from '../types';
 import { GuidedBodyCapture } from './GuidedBodyCapture';
 import { GuidedFaceCapture } from './GuidedFaceCapture';
 
@@ -19,19 +19,6 @@ const FACE_SLOTS: { angle: FaceAngle; label: string }[] = [
 // because the user first has to find the right distance to the camera.
 const WEBCAM_ORDER: FaceAngle[] = ['front', 'left', 'right'];
 
-/** Side photos supplement a front photo. The body can be updated independently. */
-export function hasPhotos(face: FacePhotos, body: Photo | null): boolean {
-  return Boolean(face.front || (body && !face.left && !face.right));
-}
-
-/** The files to send to the backend, without the local preview URLs. */
-export function toAvatarFiles(face: FacePhotos, body: Photo | null): AvatarFiles {
-  return {
-    face: { front: face.front?.file, left: face.left?.file, right: face.right?.file },
-    body: body?.file,
-  };
-}
-
 /** The section of the form that the webcam takes photos for. */
 type CameraUse = 'face' | 'body';
 
@@ -39,8 +26,7 @@ type CameraUse = 'face' | 'body';
 type Camera = null | { use: CameraUse; stream: MediaStream | null; error: string | null };
 
 interface AvatarCaptureProps {
-  flux?: boolean;
-  onFluxChange?: (enabled: boolean) => void;
+  getIdToken?: () => Promise<string>;
   face: FacePhotos;
   setFace: Dispatch<SetStateAction<FacePhotos>>;
   body: Photo | null;
@@ -54,7 +40,18 @@ interface AvatarCaptureProps {
  * With the webcam, GuidedFaceCapture and GuidedBodyCapture tell the user how to stand and take the photos
  * by themselves. While the webcam is on, the form shows only that guide, so it does not grow tall.
  */
-export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFluxChange }: AvatarCaptureProps) {
+export function AvatarCapture({ face, setFace, body, setBody, getIdToken }: AvatarCaptureProps) {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    headAvailable(signal, getIdToken).catch(() => false).then(ready => {
+      if (!signal.aborted) setAvailable(ready);
+    });
+    return () => controller.abort();
+  }, [getIdToken, attempt]);
+
   const [camera, setCamera] = useState<Camera>(null);
   // The camera that is starting or running, or null when the webcam is off. `stream` stays null while the browser
   // is still opening the camera. This is a ref and not state, so that the code below can see at once that the
@@ -144,36 +141,42 @@ export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFl
   // webcam stops, and also when it could not start: the user then needs the slots to upload photos.
   const guideFor = camera && !camera.error ? camera.use : null;
   const showSlots = guideFor === null;
+  // Keep previously selected photos visible when returning from the backdrop step.
+  const showFace = available || emptyFaceSlots.length < FACE_SLOTS.length;
 
   return (
     <div className="kit-capture-set">
       {guideFor !== 'body' ? (
         <section className="kit-section">
           <div className="kit-section__head">
-            <Eyebrow as="h3">Face</Eyebrow>
-            <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('face')}>
-              {faceCamera ? 'Stop webcam' : emptyFaceSlots.length > 0 ? 'Use webcam' : 'Retake with webcam'}
-            </TextButton>
+            <Eyebrow as="h3">Face · FLAME + FLUX</Eyebrow>
+            {showFace ? (
+              <TextButton tone="quiet" icon="webcam" onClick={() => toggleCamera('face')}>
+                {faceCamera ? 'Stop webcam' : emptyFaceSlots.length > 0 ? 'Use webcam' : 'Retake with webcam'}
+              </TextButton>
+            ) : available === false && (
+              <TextButton onClick={() => { setAvailable(null); setAttempt(value => value + 1); }}>Check again</TextButton>
+            )}
           </div>
-          {showSlots && onFluxChange && (
-            <div className="kit-body-form__pair" role="radiogroup" aria-label="Face builder">
-              <Button role="radio" aria-checked={!flux} variant={flux ? 'outline' : 'solid'}
-                onClick={() => onFluxChange(false)}>Standard</Button>
-              <Button role="radio" aria-checked={flux} variant={flux ? 'solid' : 'outline'}
-                onClick={() => onFluxChange(true)}>FLAME + FLUX</Button>
-            </div>
-          )}
-          {showSlots && <p className="fit-guidance">
-            {flux ? 'Keep your hair, chin and neck in frame and wear your hair the same way in all three photos. FLUX uses these views to match your hairstyle. Allow several minutes.'
-              : 'Start with a front photo. Side views are optional.'}
-          </p>}
+          {showSlots && (showFace ? (
+            <p className="fit-guidance">
+              Add all three views. Turn 30° each way in even light. Keep your hair, chin and neck in frame.
+            </p>
+          ) : available === null ? (
+            <StatusCaption shimmer>Checking face setup</StatusCaption>
+          ) : (
+            <p className="fit-guidance" role="status">
+              To build a face from photos, <a href="https://github.com/MrLesk/supergeil/blob/main/head_worker/README.md#flame--flux"
+                target="_blank" rel="noreferrer">set up FLAME + FLUX</a> on an Apple silicon Mac. You can still update your body.
+            </p>
+          ))}
           {!faceCamera ? null
             : faceCamera.error ? <StatusCaption>{faceCamera.error}. Upload photos instead.</StatusCaption>
             : !faceCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>
             // anglesToTake is never empty here: the webcam turns off with its last photo.
             : anglesToTake.length > 0 ? <GuidedFaceCapture stream={faceCamera.stream} angle={anglesToTake[0]} onCapture={addWebcamFacePhoto} />
             : null}
-          {showSlots ? (
+          {showSlots && showFace ? (
             <div className="kit-slots">
               {FACE_SLOTS.map(slot => (
                 <UploadSlot
@@ -183,6 +186,12 @@ export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFl
               ))}
             </div>
           ) : null}
+          {showSlots && showFace && emptyFaceSlots.length < FACE_SLOTS.length && (
+            <p className="fit-guidance" role="status">
+              {emptyFaceSlots.length === 0 ? 'Three photos ready. Allow a few minutes to build.'
+                : `Add ${emptyFaceSlots.length === 1 ? 'one more photo' : 'two more photos'} or clear the face photos to update only your body.`}
+            </p>
+          )}
         </section>
       ) : null}
       {guideFor !== 'face' ? (
@@ -193,7 +202,7 @@ export function AvatarCapture({ face, setFace, body, setBody, flux = false, onFl
               {bodyCamera ? 'Stop webcam' : body ? 'Retake with webcam' : 'Use webcam'}
             </TextButton>
           </div>
-          {showSlots ? <p className="fit-guidance">Wear fitted clothes. Your browser estimates proportions from this photo. Only the proportions are saved when signed in.</p> : null}
+          {showSlots ? <p className="fit-guidance">Wear fitted clothes. This photo stays on your device.</p> : null}
           {!bodyCamera ? null
             : bodyCamera.error ? <StatusCaption>{bodyCamera.error}. Upload a photo instead.</StatusCaption>
             : !bodyCamera.stream ? <StatusCaption shimmer>Starting camera</StatusCaption>

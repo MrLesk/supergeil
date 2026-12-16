@@ -136,7 +136,7 @@ def photo_hair(vertices, faces, photos, views):
             guides.append(Guide(camera, image, hair, skin, depth, None, None))
     if sum(np.count_nonzero(g.hair > .60) >= 150 for g in guides) < 2:
         return None
-    parts = [piece for piece in (visible_hair_hull(None, guides), scalp_coverage(head, guides)) if piece is not None]
+    parts = [piece for piece in (visible_hair_hull(guides), scalp_coverage(head, guides)) if piece is not None]
     if not parts:
         return None
     hair = trimesh.util.concatenate(parts)
@@ -146,7 +146,7 @@ def photo_hair(vertices, faces, photos, views):
     return hair
 
 
-def visible_hair_hull(scaffold, guides):
+def visible_hair_hull(guides):
     """Intersect hair silhouettes while allowing hair behind skin occlusions."""
     try:
         from skimage.measure import marching_cubes
@@ -154,12 +154,8 @@ def visible_hair_hull(scaffold, guides):
         raise PreviewError('Install scikit-image as described in docs/head-scripts.md.') from error
 
     pitch = .0032
-    if scaffold is None:
-        # Bound the search to the head and upper neck. No preset determines
-        # the cut, the volume or which side of the scalp is covered.
-        lower, upper = [-.175, -.235, -.207], [.175, .21, .115]
-    else:
-        lower, upper = scaffold.bounds + [[-.010, -.012, -.012], [.010, .018, .012]]
+    # Bound the search to the head and upper neck.
+    lower, upper = [-.175, -.235, -.207], [.175, .21, .115]
     axes = [np.arange(low, high+pitch, pitch) for low, high in zip(lower, upper)]
     grid = np.stack(np.meshgrid(*axes, indexing='ij'), -1).reshape(-1, 3)
     support = np.ones(len(grid), dtype=np.float32)
@@ -173,24 +169,17 @@ def visible_hair_hull(scaffold, guides):
         support = np.minimum(support, np.maximum(hair, occluded*skin*.8))
         front_votes = np.maximum(front_votes, hair)
     eligible = (support > .26) & (front_votes > .48)
-    if scaffold is not None:
-        distance, _ = cKDTree(scaffold.vertices).query(grid[eligible], distance_upper_bound=.041, workers=-1)
-        eligible[eligible] = np.isfinite(distance)
     occupancy = np.pad(eligible.reshape([len(axis) for axis in axes]), 1)
     labels, count = label(occupancy)
     if not count:
-        if scaffold is None:
-            return None
-        raise PreviewError('The generated views did not form a common hair volume.')
+        return None
     sizes = np.bincount(labels.ravel())
     sizes[0] = 0
-    minimum = max(45, sizes.max() * .025) if scaffold is None else 45
+    minimum = max(45, sizes.max() * .025)
     occupancy = sizes[labels] > minimum
     field = gaussian_filter(occupancy.astype(np.float32), sigma=.85)
     if field.max() <= .37:
-        if scaffold is None:
-            return None
-        raise PreviewError('The common hair volume was too small.')
+        return None
     vertices, faces, _, _ = marching_cubes(field, level=.37, spacing=(pitch,)*3, allow_degenerate=False)
     mesh = trimesh.Trimesh(vertices=vertices+lower-pitch, faces=faces, process=False)
     trimesh.repair.fix_normals(mesh, multibody=True)
@@ -274,17 +263,6 @@ def bake_skin(head, guides):
     head.visual.material.baseColorTexture = Image.fromarray(atlas)
 
 
-def close_rear_scalp(hair, scaffold, head):
-    """Keep the rear skull covered where the front-biased edits leave a gap."""
-    components = trimesh.graph.connected_components(scaffold.face_adjacency, nodes=np.arange(len(scaffold.faces)))
-    cap = max(components, key=len)
-    centers = scaffold.triangles_center[cap]
-    back = cap[centers[:, 2] < head.bounds.mean(axis=0)[2] + .026]
-    backing = scaffold.submesh([back], append=True, repair=False)
-    backing.visual = trimesh.visual.ColorVisuals(backing)
-    return trimesh.util.concatenate((hair, backing))
-
-
 def prepare_guides(folder, photos, head, scaffold, views):
     edits = []
     for index, ((name, _), camera) in enumerate(zip(VIEWS, views)):
@@ -317,7 +295,7 @@ def preview_sheet(output, head, hair, views):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scaffold', type=Path, help='GLB produced by head_pipeline.py with --hair photo or curls.')
+    parser.add_argument('scaffold', type=Path, help='GLB produced by head_pipeline.py with --hair photo.')
     parser.add_argument('--guides', type=Path, required=True, help='Directory for matching rendered and FLUX-edited views.')
     parser.add_argument('--photos', type=Path, nargs=3, metavar=('FRONT', 'LEFT', 'RIGHT'))
     parser.add_argument('-o', '--output', type=Path, required=True)
@@ -328,11 +306,10 @@ def main():
             raise PreviewError('Choose new output filenames. Existing results are kept.')
         scene = trimesh.load(args.scaffold, force='scene')
         head = scene.geometry['FLAME 2023 Open head']
-        preset = scene.geometry.get('Layered brown curls')
-        scaffold = preset if preset is not None else scene.geometry.get('Hair from photos')
+        hair = scene.geometry.get('Hair from photos')
         views = cameras(scene)
         args.guides.mkdir(parents=True, exist_ok=True)
-        prepare_guides(args.guides, args.photos, head, scaffold, views)
+        prepare_guides(args.guides, args.photos, head, hair, views)
         options = mp.tasks.vision.ImageSegmenterOptions(
             base_options=mp.tasks.BaseOptions(model_asset_path=str(SEGMENTER)),
             output_confidence_masks=True,
@@ -340,17 +317,9 @@ def main():
         with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
             guides = [align_guide(args.guides/f'{name}-render.png', args.guides/f'{name}-generated.png', camera, head, segmenter)
                       for (name, _), camera in zip(VIEWS, views)]
-        if preset is not None:
-            hair = close_rear_scalp(visible_hair_hull(preset, guides), preset, head)
-            if not bake_hair(head, hair, guides):
-                raise PreviewError('Could not project generated colors onto the new hairstyle.')
-            scene.delete_geometry('Layered brown curls')
-        else:
-            # The real silhouettes are already fitted. Keep their geometry
-            # and colour as the depth reference for the generated views.
-            hair = scaffold
-            if hair is not None:
-                scene.delete_geometry('Hair from photos')
+        # Keep the photo-derived shape and colour as the depth reference.
+        if hair is not None:
+            scene.delete_geometry('Hair from photos')
         bake_skin(head, guides)
         if hair is not None:
             scene.add_geometry(hair, geom_name='Hair from FLUX view edits')

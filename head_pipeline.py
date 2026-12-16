@@ -8,7 +8,6 @@ import sys
 os.environ.setdefault("MPLCONFIGDIR", str(Path(__file__).resolve().parent / "models" / "matplotlib"))
 
 import normalization
-from hair import layered_curls
 from reconstruction import (
     FLAME_NAME, PreviewError, detect_photos, find_flame, fit_head, load_flame,
     read_photo, textured_head,
@@ -43,10 +42,6 @@ def normalize_photo(args):
 
 
 def build_head(args):
-    if len(args.photos) > 3:
-        raise PreviewError("Choose one to three photos of the same person.")
-    if args.hair == "photo" and len(args.photos) != 3:
-        raise PreviewError("Photo hair needs a front and two turned views.")
     if args.texture and len(args.texture) != len(args.photos):
         raise PreviewError("Supply one --texture per photo, in the same order.")
     flame = args.flame or find_flame()
@@ -71,15 +66,8 @@ def build_head(args):
             raise PreviewError(f"Texture {number} must match photo {number}'s decoded dimensions ({photo.image.size}).")
         photo.image = image
 
-    hairstyle = None
-    if args.hair == "photo":
-        from head_imagegen import photo_hair
-        hairstyle = photo_hair(vertices, faces, photos, views)
-    elif args.hair == "curls":
-        try:
-            hairstyle = layered_curls(vertices, faces)
-        except ValueError as error:
-            raise PreviewError(str(error)) from error
+    from head_imagegen import photo_hair
+    hairstyle = photo_hair(vertices, faces, photos, views)
     head = textured_head(vertices, faces, photos, views, hair=hairstyle, blend_seams=args.blend_seams)
     with args.output.open("wb" if args.overwrite else "xb") as output:
         output.write(head)
@@ -94,10 +82,10 @@ def main():
     normalize.set_defaults(run=normalize_photo)
 
     build = commands.add_parser("build", help="Fit a textured FLAME head and export GLB.")
-    build.add_argument("photos", type=Path, nargs="+", help="One to three original portraits. Put the front view first.")
+    build.add_argument("photos", type=Path, nargs=3, metavar="PHOTO", help="Front, left and right portraits.")
     build.add_argument("--flame", type=Path, help="Path to the official FLAME 2023 Open model or ZIP.")
-    build.add_argument("--hair", choices=["photo", "curls"],
-                       help="Match hair from three photos or explicitly add the layered curl preset.")
+    build.add_argument("--hair", choices=["photo"], default="photo",
+                       help="Fit hair from the three photos.")
     build.add_argument("--blend-seams", action="store_true", help="Blend the photographed skin into the scalp and neck.")
     textures = build.add_mutually_exclusive_group()
     textures.add_argument("--normalize", action="store_true", help="Use local FLUX to normalize the textures.")

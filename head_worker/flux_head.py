@@ -12,10 +12,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 if __package__:
-    from .head_pipeline import PortraitError, ROLES, _preview, _read_view
+    from .portrait import PortraitError, ROLES, _preview, _read_view
 else:
-    from head_pipeline import PortraitError, ROLES, _preview, _read_view
-    # service.py runs as a script. Keep the worker's head_pipeline first.
+    from portrait import PortraitError, ROLES, _preview, _read_view
+    # service.py runs as a script. The FLAME and FLUX modules live in the project root.
     sys.path.append(str(ROOT))
 
 

@@ -62,9 +62,9 @@ class PhotoHairTests(unittest.TestCase):
         widths = []
         for radius, color, channel in [(27, [160, 50, 20], 0), (46, [20, 50, 160], 2)]:
             views = guides(radius, color)
-            hair = head_imagegen.visible_hair_hull(None, views)
+            hair = head_imagegen.visible_hair_hull(views)
             self.assertTrue(head_imagegen.bake_hair(head, hair, views))
             widths.append(hair.extents[0])
             self.assertEqual(hair.visual.vertex_colors[:, :3].mean(axis=0).argmax(), channel)
         self.assertGreater(widths[1], 1.4*widths[0])
-        self.assertIsNone(head_imagegen.visible_hair_hull(None, guides(0, [0, 0, 0])))
+        self.assertIsNone(head_imagegen.visible_hair_hull(guides(0, [0, 0, 0])))

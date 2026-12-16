@@ -38,9 +38,9 @@ def remove_background(rgb):
     # Cluttered photos containing people can use the same local segmenter as avatars.
     try:
         if __package__:
-            from .head_pipeline import segment_portrait
+            from .portrait import segment_portrait
         else:
-            from head_pipeline import segment_portrait
+            from portrait import segment_portrait
         mask = segment_portrait(rgb)
     except (ImportError, ValueError, RuntimeError):
         mask = None

@@ -31,25 +31,13 @@ export interface ExplainerBubbleText {
 export const EXPLAINER_BUBBLES = {
   headNormalize: {
     title: 'Reading your photos',
-    text: 'Finding your eyes, nose, jaw and mouth on this computer.',
+    text: 'Checking your face and the direction you turned in each photo.',
     place: 'build',
     kind: 'step',
   },
   headShape: {
     title: 'Shaping your head',
-    text: 'Your facial features guide the shape of the model.',
-    place: 'build',
-    kind: 'step',
-  },
-  headUnwrap: {
-    title: 'Matching skin and hair',
-    text: 'The clearest views supply the colour and detail. Unseen areas are estimated.',
-    place: 'build',
-    kind: 'step',
-  },
-  headPaint: {
-    title: 'Saving your head',
-    text: 'Preparing your 3D model for the mirror.',
+    text: 'FLAME fits one 3D head to the features in all three photos.',
     place: 'build',
     kind: 'step',
   },
@@ -124,10 +112,9 @@ export type BubbleId = keyof typeof EXPLAINER_BUBBLES;
  * (head_worker/service.py). The status lines on the mirror use the same numbers: BUILD_STATUS_LINES in
  * components/mirror/MirrorViewport.tsx. A new step in the worker needs a new entry here and there.
  */
-const HEAD_BUILD_STEP_BUBBLES: BubbleId[] = ['headNormalize', 'headShape', 'headUnwrap', 'headPaint'];
-const FLUX_BUILD_STEP_BUBBLES: BubbleId[] = ['headNormalize', 'headShape', 'fluxFace', 'fluxHair'];
+const HEAD_BUILD_STEP_BUBBLES: BubbleId[] = ['headNormalize', 'headShape', 'fluxFace', 'fluxHair'];
 
 /** The bubble that explains the given step of the head build. Null for a step number this file does not know. */
-export function bubbleForHeadBuildStep(step: number, flux = false): BubbleId | null {
-  return (flux ? FLUX_BUILD_STEP_BUBBLES : HEAD_BUILD_STEP_BUBBLES)[step] ?? null;
+export function bubbleForHeadBuildStep(step: number): BubbleId | null {
+  return HEAD_BUILD_STEP_BUBBLES[step] ?? null;
 }

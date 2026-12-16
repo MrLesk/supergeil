@@ -1121,6 +1121,8 @@
   left: calc((100% - var(--mirror-inset-right)) / 2);
   transform: translateX(-50%);
 }
+.sg-sheet:has(.kit-capture-set) { gap: var(--space-4); }
+.fit-guidance a { color: var(--text-primary); text-underline-offset: 3px; }
 .fit-guidance { margin: 0; color: var(--text-secondary); font: var(--type-caption); }
 [data-focus="true"] :is(.kit-top, .kit-bottom, .kit-qr-open, .kit-floaters--free) { display: none; }
 [data-focus="true"] .mirror-tools { right: var(--mirror-gutter); }

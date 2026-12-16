@@ -133,7 +133,6 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
   const [tagFilter, setTagFilter] = useState<GarmentTag[]>([]);
   // Index of the avatar build step in progress, or null when no avatar is being built.
   const [buildStep, setBuildStep] = useState<number | null>(null);
-  const [buildingFlux, setBuildingFlux] = useState(false);
   const [avatarReady, setAvatarReady] = useState(false);
   const reviewUnavailable = wizardOpen ? 'Finish setup and open the mirror to review your outfit.'
     : buildStep !== null ? 'Your avatar is still building. The review starts when it is visible.'
@@ -172,9 +171,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     let resumed = false;
     (async () => {
       try {
-        const saved = await loadSavedAvatarHead(await getIdToken(), (step, flux) => {
+        const saved = await loadSavedAvatarHead(await getIdToken(), step => {
           resumed = true;
-          setBuildingFlux(flux);
           setBuildStep(step);
         }, stopped, setInterimHead);
         if (stopped()) {
@@ -399,9 +397,9 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
 
   // --- Avatar build ---
   /** Runs about once a second while the head is built: moves the status lines on and shows the bubble of the step. */
-  const showHeadBuildProgress = (progress: HeadBuildProgress, flux?: boolean) => {
+  const showHeadBuildProgress = (progress: HeadBuildProgress) => {
     setBuildStep(progress.step);
-    const bubble = bubbleForHeadBuildStep(progress.step, flux);
+    const bubble = bubbleForHeadBuildStep(progress.step);
     // The normalized photos are ready when the "shape" step starts. Only its bubble shows them.
     if (bubble) explainer.show(bubble, bubble === 'headShape' ? progress.normalizedFaceUrls : []);
   };
@@ -410,10 +408,8 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     if (buildStep !== null) return;
     setSheet(null);
     setNotice(null);
-    const hasFaceAngles = Boolean(files.face.front || files.face.left || files.face.right || files.face.studio?.length);
-    if (hasFaceAngles) headRequest.current++;
-    setBuildingFlux(!!files.face.flux);
-    const playReadySound = preparedSound ?? (hasFaceAngles || files.body ? prepareAvatarReadySound() : undefined);
+    if (files.face) headRequest.current++;
+    const playReadySound = preparedSound ?? (files.face || files.body ? prepareAvatarReadySound() : undefined);
     let headIsNew = false;
     try {
       if (files.body) {
@@ -425,17 +421,14 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       } else if (demoProfile) {
         setBodyProfile(demoProfile);
       }
-      if (!hasFaceAngles && demoProfile?.gender === 'female' && baseHead === STUDIO_MODEL) setBaseHead(null);
-      if (hasFaceAngles) {
+      if (!files.face && demoProfile?.gender === 'female' && baseHead === STUDIO_MODEL) setBaseHead(null);
+      if (files.face) {
         setBuildStep(0);
         const token = signedIn ? await getIdToken() : null;
-        const nextHead = await buildAvatarHead(files.face, token,
-          progress => showHeadBuildProgress(progress, files.face.flux), setInterimHead);
-        if (nextHead) {
-          setPreviewHead(null);
-          setBaseHead(nextHead);
-          headIsNew = true;
-        }
+        const nextHead = await buildAvatarHead(files.face, token, showHeadBuildProgress, setInterimHead);
+        setPreviewHead(null);
+        setBaseHead(nextHead);
+        headIsNew = true;
       }
       if (headIsNew || files.body) playReadySound?.();
     } catch (error) {
@@ -510,7 +503,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
     chooseMood(result.mood);
     setWizardOpen(false);
     // The avatar is hidden while it is built. So the bubble about the body comes after the build.
-    if (result.avatarFiles && Object.values(result.avatarFiles.face).some(Boolean)) {
+    if (result.avatarFiles?.face) {
       await buildAvatar({ face: result.avatarFiles.face }, playReadySound);
     } else {
       playReadySound?.();
@@ -557,7 +550,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       <MirrorViewport
         className="kit-mirror" mood={preferences.mood}
         style={{ '--mirror-inset-bottom': inset.bottom + 'px', '--mirror-inset-right': inset.right + 'px' } as CSSProperties}
-        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={interimHead ? null : buildStep} buildingFlux={buildingFlux} livePose={livePose}
+        equippedGarments={wornGarments} cameraMove={cameraMove} buildStep={interimHead ? null : buildStep} livePose={livePose}
         renderAvatar={context => (
           <MannequinAvatar
             ref={avatarRef}
@@ -649,7 +642,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
             onClose={() => setSheet(null)} onSignOut={onSignOut}
           />
         ) : null}
-        {sheet === 'avatar' ? <EditAvatarSheet onClose={() => setSheet(null)} onBuild={(files, profile) => buildAvatar(files, undefined, profile)}
+        {sheet === 'avatar' ? <EditAvatarSheet getIdToken={signedIn ? getIdToken : undefined} onClose={() => setSheet(null)} onBuild={(files, profile) => buildAvatar(files, undefined, profile)}
           previewing={!!previewHead} onPreview={file => {
             setPreviewHead(file ? { blobUrl: URL.createObjectURL(file), neckSkinHex: '#bc9075' } : null);
             setSheet(null);
@@ -686,7 +679,7 @@ export function Studio({ session, signInError, onSignIn, onSignOut, savedBodyPro
       </MirrorViewport>
       {wizardOpen ? (
         <Onboarding
-          signedIn={signedIn} signInError={signInError} initialMood={preferences.mood}
+          getIdToken={getIdToken} signedIn={signedIn} signInError={signInError} initialMood={preferences.mood}
           onSignIn={onSignIn} onEnterDemo={() => setWizardOpen(false)} onDone={finishSetup}
           onOpenCritics={signedIn ? openCritics : undefined}
         />

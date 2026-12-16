@@ -10,7 +10,7 @@ import time
 import traceback
 from uuid import UUID
 
-STUDIO_ROLES = {"front", "left", "right", "profile_left", "profile_right", "back"}
+FACE_ROLES = {"front", "left", "right"}
 
 
 class JobQueue:
@@ -59,18 +59,13 @@ class JobQueue:
 
         if kind == "head":
             faces = inputs["faces"]
-            if not isinstance(faces, dict) or not faces:
-                raise ValueError("Invalid face upload")
-            studio = set(faces) == STUDIO_ROLES
-            flux = inputs.get("flux", False)
-            if not isinstance(flux, bool) or (flux and set(faces) != {"front", "left", "right"}):
-                raise ValueError("Invalid FLUX upload")
-            if not studio and set(faces) - {"front", "left", "right"}:
-                raise ValueError("Incomplete studio upload")
-            extensions = {".png"} if studio else {".jpg", ".png"}
-            paths = {role: str(upload(name, folder / "uploads" / f"raw_{role}", extensions))
+            # Older queued requests can explicitly opt out of FLUX. Never run
+            # those photos through a different model after an upgrade.
+            if not isinstance(faces, dict) or set(faces) != FACE_ROLES or inputs.get("flux", True) is not True:
+                raise ValueError("Expected three FLAME + FLUX views")
+            paths = {role: str(upload(name, folder / "uploads" / f"raw_{role}", {".jpg", ".png"}))
                      for role, name in faces.items()}
-            return job_id, folder, paths, flux
+            return job_id, folder, paths
         source = upload(inputs["image"], folder / "source", {".jpg", ".png", ".webp"})
         return job_id, folder, source, inputs["filename"]
 
@@ -81,7 +76,7 @@ class JobQueue:
             faces = payload["faces"]
             if Path(payload["userDir"]) != folder or not isinstance(faces, dict):
                 raise ValueError("Invalid face upload")
-            return {"flux": payload.get("flux", False),
+            return {"flux": payload.get("flux", True),
                     "faces": {role: str(Path(path).relative_to(folder / "uploads"))
                               for role, path in faces.items()}}
         if Path(payload["workDir"]) != folder:
@@ -142,11 +137,10 @@ class JobQueue:
             if row["kind"] == "head":
                 uploads = folder / "uploads"
                 if uploads.is_dir() and not uploads.is_symlink():
-                    # A killed build may leave private meshes and generated views.
-                    if inputs.get("flux") or set(inputs["faces"]) == STUDIO_ROLES:
-                        for stage in uploads.glob("flux-*" if inputs.get("flux") else "studio-*"):
-                            if stage.is_dir() and not stage.is_symlink():
-                                shutil.rmtree(stage)
+                    # Clear private intermediates even for jobs interrupted before an upgrade.
+                    for stage in uploads.iterdir():
+                        if stage.name.startswith(("flux-", "studio-")) and stage.is_dir() and not stage.is_symlink():
+                            shutil.rmtree(stage)
                     for name in inputs["faces"].values():
                         (uploads / name).unlink(missing_ok=True)
                     uploads.rmdir()

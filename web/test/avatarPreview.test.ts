@@ -9,7 +9,7 @@ const hooks = registerHooks({
     return next(['./pollBuild', './privateFile'].includes(specifier) ? specifier + '.ts' : specifier, context);
   },
 });
-const { loadSavedAvatarHead } = await import('../src/services/avatar.ts');
+const { headAvailable, buildAvatarHead, loadSavedAvatarHead } = await import('../src/services/avatar.ts');
 hooks.deregister();
 
 for (const available of [true, false]) {
@@ -21,7 +21,7 @@ for (const available of [true, false]) {
     t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer test');
       calls.push(path);
-      if (path === '/api/avatar') return Response.json({ pending: { jobId: 'test', flux: true } });
+      if (path === '/api/avatar') return Response.json({ pending: { jobId: 'test' } });
       if (path === '/api/avatar/jobs/test') return Response.json(++polls < 3
         ? { status: 'running', step: 3, preview: { headUrl: '/preview', neckSkinHex: '#abcdef' } }
         : { status: 'ready', step: 3, avatar: { headUrl: '/final', neckSkinHex: '#abcdef' } });
@@ -38,3 +38,30 @@ for (const available of [true, false]) {
     for (const url of [...previews, result.blobUrl]) URL.revokeObjectURL(url);
   });
 }
+
+test('the editor checks face availability using the right identity', async t => {
+  const calls: [string, string | null][] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    calls.push([path, new Headers(init.headers).get('authorization')]);
+    return Response.json({ available: path === '/api/avatar/availability' });
+  });
+  const { signal } = new AbortController();
+  assert.equal(await headAvailable(signal), false);
+  assert.equal(await headAvailable(signal, async () => 'private'), true);
+  assert.deepEqual(calls, [
+    ['/api/demo/avatar/availability', null],
+    ['/api/avatar/availability', 'Bearer private'],
+  ]);
+});
+
+test('head builds send only the three face files and surface setup errors', async t => {
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    assert.equal(path, '/api/demo/avatar/face');
+    assert.ok(init.body instanceof FormData);
+    assert.deepEqual([...init.body.keys()], ['front', 'left', 'right']);
+    return Response.json({ error: 'FLAME + FLUX is unavailable.' }, { status: 503 });
+  });
+  const picture = new File(['portrait'], 'example.jpg');
+  await assert.rejects(buildAvatarHead({ front: picture, left: picture, right: picture },
+    null, () => {}), /FLAME \+ FLUX is unavailable/);
+});

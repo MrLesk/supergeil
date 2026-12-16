@@ -27,7 +27,7 @@ export interface HeadBuildProgress {
 const FACE_ANGLES: FaceAngle[] = ['front', 'left', 'right'];
 
 interface AvatarMetadataResponse {
-  pending?: { jobId: string; flux: boolean };
+  pending?: { jobId: string };
   avatar: {
     headUrl: string;
     neckSkinHex: string;
@@ -81,7 +81,7 @@ async function downloadNormalizedFaces(urls: Record<FaceAngle, string>, idToken:
  */
 export async function loadSavedAvatarHead(
   idToken: string,
-  onResume: (step: number, flux: boolean) => void,
+  onResume: (step: number) => void,
   stopped: () => boolean,
   onPreview?: (head: LoadedAvatarHead) => void,
 ): Promise<LoadedAvatarHead | null> {
@@ -92,8 +92,8 @@ export async function loadSavedAvatarHead(
     const pending = data.pending;
     if (pending && !stopped()) {
       try {
-        return await waitForHead(pending.jobId, idToken, progress => onResume(progress.step, pending.flux), {
-          flux: pending.flux, stopped, showPreviews: false, onPreview,
+        return await waitForHead(pending.jobId, idToken, progress => onResume(progress.step), {
+          stopped, showPreviews: false, onPreview,
         });
       } catch {
         // A failed or expired build must not hide the previously saved portrait.
@@ -108,30 +108,23 @@ export async function loadSavedAvatarHead(
   }
 }
 
-export async function headBuildOptions(signal: AbortSignal) {
-  const response = await fetch('/api/demo/avatar/studio', { signal });
-  const options = response.ok ? await response.json() : null;
-  return { studio: options?.available === true, flux: options?.flux === true };
+/** Check before collecting portraits. Signed-in users can also use the mirror through a tunnel. */
+export async function headAvailable(signal: AbortSignal, getIdToken?: () => Promise<string>): Promise<boolean> {
+  const token = getIdToken ? await getIdToken() : null;
+  const path = token ? '/api/avatar/availability' : '/api/demo/avatar/availability';
+  const response = await fetch(path, { signal, headers: authHeaders(token) });
+  return response.ok && (await response.json()).available === true;
 }
 
-/**
- * Uploads phone photos or a complete studio set, polls progress, and downloads the finished .glb.
- * The longer FLUX stages are checked less often.
- */
+/** Upload the three portraits, poll progress and download the finished .glb. */
 export async function buildAvatarHead(
-  face: AvatarFiles['face'],
+  face: NonNullable<AvatarFiles['face']>,
   idToken: string | null,
   onProgress: (progress: HeadBuildProgress) => void,
   onPreview?: (head: LoadedAvatarHead) => void,
-): Promise<LoadedAvatarHead | null> {
-  if (!face.front && !face.left && !face.right && !face.studio?.length) return null;
-
+): Promise<LoadedAvatarHead> {
   const form = new FormData();
-  if (face.flux) form.append('flux', 'true');
-  for (const file of face.studio ?? []) form.append('studio', file);
-  if (face.front) form.append('front', face.front);
-  if (face.left) form.append('left', face.left);
-  if (face.right) form.append('right', face.right);
+  for (const angle of FACE_ANGLES) form.append(angle, face[angle]);
 
   const startUrl = idToken ? '/api/avatar/face' : '/api/demo/avatar/face';
   const startRes = await fetch(startUrl, {
@@ -146,15 +139,15 @@ export async function buildAvatarHead(
 
   const started = (await startRes.json()) as JobPollResponse;
   onProgress({ step: started.step ?? 0, normalizedFaceUrls: [] });
-  return waitForHead(started.jobId, idToken, onProgress, { flux: face.flux, showPreviews: true, onPreview });
+  return waitForHead(started.jobId, idToken, onProgress, { showPreviews: true, onPreview });
 }
 
 async function waitForHead(
   jobId: string,
   idToken: string | null,
   onProgress: (progress: HeadBuildProgress) => void,
-  { flux, stopped, showPreviews, onPreview }: {
-    flux?: boolean; stopped?: () => boolean; showPreviews: boolean; onPreview?: (head: LoadedAvatarHead) => void;
+  { stopped, showPreviews, onPreview }: {
+    stopped?: () => boolean; showPreviews: boolean; onPreview?: (head: LoadedAvatarHead) => void;
   },
 ): Promise<LoadedAvatarHead> {
   let normalizedFaceUrls: string[] = [];
@@ -171,7 +164,7 @@ async function waitForHead(
     const pollRes = await pollBuild(pollUrl, authHeaders(idToken), stopped);
     if (!pollRes.ok) throw new Error(`Lost connection to avatar build job (${pollRes.status})`);
     const job = (await pollRes.json()) as JobPollResponse;
-    if (flux && job.step >= 2) interval = 2500;
+    if (job.step >= 2) interval = 2500;
     if (showPreviews && job.status === 'running' && job.normalizedFaceUrls && !askedForNormalizedFaces) {
       askedForNormalizedFaces = true;
       normalizedFaceUrls = await downloadNormalizedFaces(job.normalizedFaceUrls, idToken);
@@ -181,7 +174,7 @@ async function waitForHead(
 
     // The preview is optional and may disappear as the final model replaces it.
     // Never let a failed preview interrupt polling or replace the saved head.
-    if (flux && job.status === 'running' && job.preview && onPreview && !askedForHead) {
+    if (job.status === 'running' && job.preview && onPreview && !askedForHead) {
       askedForHead = true;
       const blobUrl = await fetchAsBlobUrl(job.preview.headUrl, idToken).catch(() => null);
       if (blobUrl) {
